@@ -1770,3 +1770,143 @@ body {
         width: 100% !important;
     }
 }
+
+/* ============================================================
+   ACOLHIMENTO — BARRA DE FILTROS E PAGINAÇÃO
+   ============================================================ */
+
+/* 1. Cabeçalho do Card de Acolhimento */
+.card-header.bg-white {
+    border-bottom: 1px solid #e5e7eb;
+    padding: 1rem 1.25rem;
+}
+
+/* 2. Barra de Filtros (selects, inputs e botões) */
+#tab-acolhimento .card-header select,
+#tab-acolhimento .card-header input[type="text"],
+#tab-acolhimento .card-header .btn {
+    height: 38px;
+    font-size: 0.875rem;
+    border-radius: 8px;
+    border: 1px solid #d1d5db;
+    box-shadow: none !important;
+    transition: all 0.2s ease;
+}
+
+/* Força o fundo branco e texto escuro nos campos (para não herdar o vermelho) */
+#tab-acolhimento .card-header select,
+#tab-acolhimento .card-header input[type="text"] {
+    background-color: #ffffff !important;
+    color: #374151 !important;
+    padding-left: 12px;
+    padding-right: 12px;
+}
+
+/* Foco dos campos */
+#tab-acolhimento .card-header select:focus,
+#tab-acolhimento .card-header input[type="text"]:focus {
+    border-color: #e11d48; /* Vermelho do seu tema */
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(225, 29, 72, 0.15) !important;
+}
+
+/* Botão Limpar */
+#tab-acolhimento .card-header .btn-outline-secondary {
+    background-color: #f3f4f6 !important;
+    color: #4b5563 !important;
+    border: 1px solid #d1d5db !important;
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+#tab-acolhimento .card-header .btn-outline-secondary:hover {
+    background-color: #e5e7eb !important;
+    color: #1f2937 !important;
+}
+
+/* 3. Info de Paginação no Cabeçalho */
+#infoPaginacaoAcolhedores {
+    font-size: 0.8rem;
+    color: #6b7280;
+    font-weight: 500;
+    background: #f3f4f6;
+    padding: 4px 10px;
+    border-radius: 12px;
+    display: inline-block;
+    margin-left: 10px;
+}
+
+/* 4. Tabela */
+#tab-acolhimento .table th {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #6b7280;
+    font-weight: 600;
+    background-color: #f9fafb;
+    border-bottom: 1px solid #e5e7eb;
+    padding: 12px 16px;
+}
+
+#tab-acolhimento .table td {
+    padding: 12px 16px;
+    vertical-align: middle;
+    font-size: 0.875rem;
+    color: #374151;
+}
+
+/* Botões de ação na tabela */
+#tab-acolhimento .table .btn-sm {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.75rem;
+    border-radius: 6px;
+    margin: 0 2px;
+}
+
+/* 5. Paginação no Rodapé */
+#tab-acolhimento .card-footer {
+    padding: 1rem 1.25rem;
+    background-color: #f9fafb;
+    border-top: 1px solid #e5e7eb;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+}
+
+#paginacaoAcolhedores {
+    margin: 0;
+    gap: 4px;
+}
+
+#paginacaoAcolhedores .page-item .page-link {
+    border: 1px solid #e5e7eb;
+    color: #4b5563;
+    border-radius: 6px !important;
+    padding: 6px 12px;
+    font-size: 0.875rem;
+    transition: all 0.15s ease;
+    min-width: 36px;
+    text-align: center;
+}
+
+#paginacaoAcolhedores .page-item .page-link:hover {
+    background-color: #f3f4f6;
+    color: #e11d48; /* Vermelho do tema */
+    border-color: #fbcfe8;
+}
+
+#paginacaoAcolhedores .page-item.active .page-link {
+    background-color: #e11d48 !important;
+    border-color: #e11d48 !important;
+    color: #ffffff !important;
+    font-weight: 600;
+}
+
+#paginacaoAcolhedores .page-item.disabled .page-link {
+    background-color: #f9fafb;
+    color: #d1d5db;
+    border-color: #f3f4f6;
+    cursor: not-allowed;
+}

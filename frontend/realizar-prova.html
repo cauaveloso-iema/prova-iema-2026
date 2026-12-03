@@ -2648,6 +2648,18 @@
         } else {
             document.getElementById('provaDuracao').textContent = (prova.duracaoMinutos || 30) + ' minutos';
         }
+
+         // 🆕 Aviso se a prova tem discursivas
+        if (prova.temDiscursivas) {
+            const metaLeft = document.querySelector('.meta-left');
+            if (metaLeft && !metaLeft.querySelector('.meta-discursivas-aviso')) {
+                const badge = document.createElement('div');
+                badge.className = 'meta-item meta-discursivas-aviso';
+                badge.style.cssText = 'background:#fef3c7;color:#92400e;padding:4px 10px;border-radius:20px;font-size:12px;font-weight:600;';
+                badge.innerHTML = '<i class="fas fa-pen-fancy"></i> Contém questões discursivas';
+                metaLeft.appendChild(badge);
+            }
+        }
         
         questaoAtualIndex = 0;
         totalQuestoes = prova.questoes ? prova.questoes.length : 0;
@@ -2901,67 +2913,135 @@
     function carregarQuestaoAtual() {
         const container = document.getElementById('questaoAtualContainer');
         const questao = prova.questoes[questaoAtualIndex];
-        
-        // Atualizar contadores
+
         document.getElementById('questaoAtualNumero').textContent = questaoAtualIndex + 1;
         document.getElementById('questaoAtualNumero2').textContent = questaoAtualIndex + 1;
-        
-        // 🔥 ATUALIZAR MENU RÁPIDO
+
         atualizarMenuRapido();
-        
-        // 🔥 ATUALIZAR ESTADO DOS BOTÕES DE NAVEGAÇÃO
+
         document.getElementById('btnAnterior').disabled = questaoAtualIndex === 0;
         document.getElementById('btnAnterior2').disabled = questaoAtualIndex === 0;
         document.getElementById('btnProxima').disabled = questaoAtualIndex === totalQuestoes - 1;
         document.getElementById('btnProxima2').disabled = questaoAtualIndex === totalQuestoes - 1;
-        
-        // Renderizar a questão atual
+
+        const tipoQuestao = questao.tipo === 'discursiva' ? 'discursiva' : 'multipla_escolha';
+        const temResposta = respostas[questaoAtualIndex] != null &&
+                            String(respostas[questaoAtualIndex]).trim() !== '';
+
+        // ===== HEADER da questão (badge DENTRO do círculo do número) =====
         let html = `
             <div class="questao-card" id="questao-atual-card">
-                <div class="questao-numero">${questaoAtualIndex + 1}</div>
+                <div class="questao-header-row">
+                    <div class="questao-numero">
+                        ${questaoAtualIndex + 1}
+                        ${temResposta ? '<div class="indicador-resposta" title="Questão respondida"><i class="fas fa-check"></i></div>' : ''}
+                    </div>
+                    <div style="flex:1;min-width:0;">
+                        <div class="questao-tipo-badge ${tipoQuestao === 'discursiva' ? 'discursiva' : 'mc'}">
+                            ${tipoQuestao === 'discursiva'
+                                ? `<i class="fas fa-pen-fancy"></i> Discursiva • ${questao.pontuacaoMaxima || 10} pts`
+                                : '<i class="fas fa-list-ul"></i> Múltipla escolha'}
+                        </div>
+                    </div>
+                </div>
                 <div class="questao-texto">${questao.pergunta}</div>
                 <div class="opcoes-container" id="opcoes-atual"></div>
             </div>
         `;
-        
         container.innerHTML = html;
-        
-        // Adicionar indicador se já foi respondida
-        if (respostas[questaoAtualIndex]) {
-            const questaoCard = document.getElementById('questao-atual-card');
-            const indicador = document.createElement('div');
-            indicador.className = 'indicador-resposta';
-            indicador.title = 'Questão respondida';
-            indicador.innerHTML = '<i class="fas fa-check"></i>';
-            questaoCard.querySelector('.questao-numero').appendChild(indicador);
-        }
-        
-        // Renderizar opções
+
         const opcoesContainer = document.getElementById('opcoes-atual');
-        questao.opcoes.forEach((opcao, opcaoIndex) => {
-            const letra = String.fromCharCode(65 + opcaoIndex);
-            const selecionada = respostas[questaoAtualIndex] === letra ? 'selecionada' : '';
-            
-            const opcaoDiv = document.createElement('div');
-            opcaoDiv.className = 'opcao ' + selecionada;
-            opcaoDiv.id = 'opcao-atual-' + opcaoIndex;
-            opcaoDiv.onclick = () => selecionarRespostaAtual(opcaoIndex);
-            
-            opcaoDiv.innerHTML = `
-                <div class="opcao-letra">${letra}</div>
-                <div class="opcao-texto">${opcao}</div>
+
+        if (tipoQuestao === 'discursiva') {
+            // 🆕 TEXTAREA para discursiva
+            const linhas = questao.linhasResposta || 8;
+            const pontuacao = questao.pontuacaoMaxima || 10;
+            const valorAtual = respostas[questaoAtualIndex] || '';
+
+            opcoesContainer.innerHTML = `
+                <div class="discursiva-container">
+                    <div class="meta-discursiva">
+                        <span><i class="fas fa-align-left"></i> Até ${linhas} linhas</span>
+                        <span><i class="fas fa-star"></i> Vale ${pontuacao} ponto${pontuacao > 1 ? 's' : ''}</span>
+                        <span><i class="fas fa-info-circle"></i> Será corrigida pelo professor</span>
+                    </div>
+                    <label for="resposta-discursiva-input"><i class="fas fa-pen"></i> Sua resposta:</label>
+                    <textarea
+                        id="resposta-discursiva-input"
+                        class="resposta-discursiva"
+                        rows="${linhas}"
+                        placeholder="Escreva sua resposta aqui..."
+                        maxlength="5000"
+                        data-index="${questaoAtualIndex}"
+                        data-seguro="true"
+                        data-ignorar-monitoramento="true">${valorAtual}</textarea>
+                    <div class="contador-caracteres" id="contadorCaracteresDiscursiva">
+                        ${valorAtual.length} / 5000 caracteres
+                    </div>
+                </div>
             `;
-            
-            opcoesContainer.appendChild(opcaoDiv);
-        });
-        
-        // 🔥 GARANTIR QUE O CONTADOR DE PROGRESSO ESTÁ ATUALIZADO
+
+            const textarea = document.getElementById('resposta-discursiva-input');
+            const contador = document.getElementById('contadorCaracteresDiscursiva');
+
+            textarea.addEventListener('input', () => {
+                const valor = textarea.value;
+                if (valor.trim()) respostas[questaoAtualIndex] = valor;
+                else delete respostas[questaoAtualIndex];
+
+                // Atualiza badge dentro do número
+                const numeroDiv = document.querySelector('#questao-atual-card .questao-numero');
+                if (numeroDiv) {
+                    let indicador = numeroDiv.querySelector('.indicador-resposta');
+                    if (respostas[questaoAtualIndex]) {
+                        if (!indicador) {
+                            indicador = document.createElement('div');
+                            indicador.className = 'indicador-resposta';
+                            indicador.title = 'Questão respondida';
+                            indicador.innerHTML = '<i class="fas fa-check"></i>';
+                            numeroDiv.appendChild(indicador);
+                        }
+                    } else if (indicador) indicador.remove();
+                }
+
+                const len = textarea.value.length;
+                contador.textContent = `${len} / 5000 caracteres`;
+                if (len > 4500) contador.classList.add('limite');
+                else contador.classList.remove('limite');
+
+                atualizarProgresso();
+                salvarRespostasLocalmente();
+                atualizarMenuRapido();
+                forcarAtualizacaoMenu();
+            });
+
+            textarea.addEventListener('paste', () => {
+                window.acessibilidadeAtiva = true;
+                setTimeout(() => { window.acessibilidadeAtiva = false; }, 200);
+            });
+
+            setTimeout(() => { try { textarea.focus(); } catch (_) {} }, 150);
+
+        } else {
+            // Múltipla escolha
+            questao.opcoes.forEach((opcao, opcaoIndex) => {
+                const letra = String.fromCharCode(65 + opcaoIndex);
+                const selecionada = respostas[questaoAtualIndex] === letra ? 'selecionada' : '';
+
+                const opcaoDiv = document.createElement('div');
+                opcaoDiv.className = 'opcao ' + selecionada;
+                opcaoDiv.id = 'opcao-atual-' + opcaoIndex;
+                opcaoDiv.onclick = () => selecionarRespostaAtual(opcaoIndex);
+                opcaoDiv.innerHTML = `
+                    <div class="opcao-letra">${letra}</div>
+                    <div class="opcao-texto">${opcao}</div>
+                `;
+                opcoesContainer.appendChild(opcaoDiv);
+            });
+        }
+
         atualizarProgresso();
-        
-        // Focar na questão
-        setTimeout(() => {
-            container.scrollTop = 0;
-        }, 100);
+        setTimeout(() => { container.scrollTop = 0; }, 100);
     }
 
     // ============ FUNÇÃO PARA FORÇAR SINCRONIZAÇÃO COMPLETA ============
@@ -2974,13 +3054,15 @@
         // 2. Atualizar progresso
         atualizarProgresso();
         
-        // 3. Verificar e atualizar indicadores visuais
+        // 3. Verificar e atualizar indicador DENTRO do círculo do número
         const questaoCard = document.getElementById('questao-atual-card');
         if (questaoCard) {
             const numeroQuestao = questaoCard.querySelector('.questao-numero');
             const indicadorExistente = numeroQuestao?.querySelector('.indicador-resposta');
-            
-            if (respostas[questaoAtualIndex]) {
+            const temResp = respostas[questaoAtualIndex] != null &&
+                            String(respostas[questaoAtualIndex]).trim() !== '';
+
+            if (temResp) {
                 if (!indicadorExistente) {
                     const novoIndicador = document.createElement('div');
                     novoIndicador.className = 'indicador-resposta';
@@ -2988,10 +3070,8 @@
                     novoIndicador.innerHTML = '<i class="fas fa-check"></i>';
                     numeroQuestao?.appendChild(novoIndicador);
                 }
-            } else {
-                if (indicadorExistente) {
-                    indicadorExistente.remove();
-                }
+            } else if (indicadorExistente) {
+                indicadorExistente.remove();
             }
         }
         
@@ -3019,15 +3099,17 @@
             opcaoSelecionada.classList.add('selecionada');
             
             // Adicionar/atualizar indicador de resposta
-            const questaoCard = document.getElementById('questao-atual-card');
-            let indicador = questaoCard.querySelector('.indicador-resposta');
-            
-            if (!indicador) {
-                indicador = document.createElement('div');
-                indicador.className = 'indicador-resposta';
-                indicador.title = 'Questão respondida';
-                indicador.innerHTML = '<i class="fas fa-check"></i>';
-                questaoCard.querySelector('.questao-numero').appendChild(indicador);
+            // Adicionar/atualizar indicador DENTRO do círculo do número
+            const numeroDiv = document.querySelector('#questao-atual-card .questao-numero');
+            if (numeroDiv) {
+                let indicador = numeroDiv.querySelector('.indicador-resposta');
+                if (!indicador) {
+                    indicador = document.createElement('div');
+                    indicador.className = 'indicador-resposta';
+                    indicador.title = 'Questão respondida';
+                    indicador.innerHTML = '<i class="fas fa-check"></i>';
+                    numeroDiv.appendChild(indicador);
+                }
             }
         }
         
@@ -3115,7 +3197,7 @@
             btn.classList.remove('respondida', 'atual');
             
             // Adicionar classe 'respondida' se a questão foi respondida
-            if (respostas[index]) {
+            if (respostas[index] != null && String(respostas[index]).trim() !== '') {
                 btn.classList.add('respondida');
             }
             
@@ -3126,7 +3208,9 @@
         });
         
         // 🔥 ATUALIZAR TAMBÉM O CONTADOR DE PROGRESSO
-        const respondidas = Object.keys(respostas).length;
+        const respondidas = Object.keys(respostas).filter(k =>
+            respostas[k] != null && String(respostas[k]).trim() !== ''
+        ).length;
         const total = prova.questoes.length;
         const porcentagem = total > 0 ? Math.round((respondidas / total) * 100) : 0;
         
@@ -3305,7 +3389,10 @@
     
     function atualizarProgresso() {
         const total = prova.questoes.length;
-        const respondidas = Object.keys(respostas).length;
+        const respondidas = Object.keys(respostas).filter(k =>
+            respostas[k] != null && String(respostas[k]).trim() !== ''
+        ).length;
+
         const porcentagem = total > 0 ? Math.round((respondidas / total) * 100) : 0;
         
         const textoProgresso = respondidas + ' de ' + total + ' questões respondidas (' + porcentagem + '%)';
@@ -3356,128 +3443,126 @@
         // ============ VERIFICAR SE JÁ FOI FINALIZADA ============
         if (provaFinalizada) {
             console.log('⏭️ Prova já foi finalizada anteriormente');
-            
+
             const finalizadaStorage = localStorage.getItem('provaFinalizada_' + prova._id) === 'true';
             if (finalizadaStorage) {
                 console.log('✅ Prova marcada como finalizada no localStorage');
-                
-                // Desativar proteções antes de redirecionar
+
                 window.onbeforeunload = null;
                 window._permitirSaidaProva = true;
-                
+
                 if (typeof showToast === 'function') {
                     showToast('Você já finalizou esta prova. Redirecionando...', 'info');
                 } else {
                     console.log('Você já finalizou esta prova. Redirecionando...');
                 }
-                
+
                 setTimeout(() => {
                     window.location.replace('/aluno.html?prova_finalizada=true&prova_id=' + encodeURIComponent(prova._id));
                 }, 1500);
                 return;
             }
         }
-        
+
         console.log('🚀 INICIANDO PROCESSO DE FINALIZAÇÃO DA PROVA');
-        
-        // 🔥 FLAG GLOBAL: PERMITE SAÍDA DA PÁGINA
-        // (os listeners de beforeunload checam este flag)
+
         window._permitirSaidaProva = false;
-        
-        // Variáveis de controle
+
         let processoCancelado = false;
         let estadoRestaurado = false;
         let canceladoPeloUsuario = false;
-        
+
         // 1. SALVAR ESTADO ORIGINAL
         const estadoOriginal = {
             onbeforeunload: window.onbeforeunload,
             timerInterval: timerInterval,
             provaSendoFinalizada: monitoramento ? monitoramento.provaSendoFinalizada : false
         };
-        
-        // 2. DESATIVAR PROTEÇÕES TEMPORARIAMENTE (para mostrar confirmação)
+
+        // 2. DESATIVAR PROTEÇÕES TEMPORARIAMENTE
         window.onbeforeunload = null;
-        
+
         if (monitoramento) {
             monitoramento.provaSendoFinalizada = true;
             console.log('✅ Monitoramento pausado para finalização');
         }
-        
+
         if (timerInterval) {
             clearInterval(timerInterval);
             timerInterval = null;
             console.log('⏹️ Timer principal parado');
         }
-        
+
         if (monitoramento && monitoramento.timerPerdaFoco) {
             clearInterval(monitoramento.timerPerdaFoco);
             monitoramento.timerPerdaFoco = null;
         }
-        
-        // 3. CALCULAR ESTATÍSTICAS
+
+        // 3. CALCULAR ESTATÍSTICAS (contando APENAS respostas não vazias)
         const totalQuestoes = prova.questoes.length;
-        const respondidas = Object.keys(respostas).length;
+        const respondidas = Object.keys(respostas).filter(k =>
+            respostas[k] != null && String(respostas[k]).trim() !== ''
+        ).length;
         const porcentagem = totalQuestoes > 0 ? Math.round((respondidas / totalQuestoes) * 100) : 0;
-        
+
         console.log(`📊 Estatísticas da prova:`);
         console.log(`   • Total de questões: ${totalQuestoes}`);
         console.log(`   • Respondidas: ${respondidas}`);
         console.log(`   • Porcentagem: ${porcentagem}%`);
-        
+
         // ============ FUNÇÃO AUXILIAR PARA RESTAURAR ESTADO ============
         const restaurarEstado = () => {
             if (estadoRestaurado) return;
-            
+
             estadoRestaurado = true;
             console.log('🔄 Restaurando estado original...');
-            
+
             window.onbeforeunload = estadoOriginal.onbeforeunload;
             window._permitirSaidaProva = false;
-            
+
             if (monitoramento) {
                 monitoramento.provaSendoFinalizada = estadoOriginal.provaSendoFinalizada;
             }
-            
+
             if (!timerInterval && estadoOriginal.timerInterval) {
                 timerInterval = setInterval(atualizarTimer, 1000);
                 console.log('⏰ Timer restaurado');
             }
         };
-        
+
         // ============ FUNÇÃO AUXILIAR PARA MOSTRAR CONFIRMAÇÃO SEGURA ============
         const mostrarConfirmacaoSegura = (mensagem) => {
             return new Promise((resolve) => {
                 console.log(`📍 Exibindo confirmação: ${mensagem.substring(0, 50)}...`);
-                
+
                 window.acessibilidadeAtiva = true;
                 window.acessibilidadeClicada = true;
-                
-                const modal = document.querySelector('.modal-saida.active') || 
+
+                const modal = document.querySelector('.modal-saida.active') ||
                             document.querySelector('.modal-warning.active');
                 if (modal) {
                     modal.setAttribute('data-seguro', 'true');
                     modal.setAttribute('data-ignorar-monitoramento', 'true');
                 }
-                
+
                 document.querySelectorAll('.btn-saida, .btn-return, .modal-close, button').forEach(btn => {
                     btn.setAttribute('data-seguro', 'true');
                     btn.setAttribute('data-ignorar-monitoramento', 'true');
                 });
-                
+
                 setTimeout(async () => {
                     try {
                         const resultado = await confirm(mensagem);
-                        
+
                         if (!resultado) {
                             canceladoPeloUsuario = true;
                             console.log('🔴 USUÁRIO CANCELOU A AÇÃO');
                         }
-                        
+
                         setTimeout(() => {
                             window.acessibilidadeAtiva = false;
                             window.acessibilidadeClicada = false;
-                            
+
                             console.log(`✅ Confirmação: ${resultado ? 'ACEITA' : 'RECUSADA'}`);
                             resolve(resultado);
                         }, 150);
@@ -3490,13 +3575,13 @@
                 }, 100);
             });
         };
-        
+
         // ============ ETAPA 1: CONFIRMAÇÃO DE QUESTÕES PENDENTES ============
         try {
             if (respondidas < totalQuestoes) {
                 console.log('⚠️  AVISO: Existem questões não respondidas');
-                
-                const mensagemConfirmacao1 = 
+
+                const mensagemConfirmacao1 =
                     `📋 RESUMO DA PROVA\n` +
                     `────────────────────\n` +
                     `• Prova: ${prova.titulo}\n` +
@@ -3506,21 +3591,21 @@
                     `• Conclusão: ${porcentagem}%\n\n` +
                     `⚠️  Você ainda não respondeu todas as questões!\n\n` +
                     `Deseja finalizar a prova mesmo assim?`;
-                
+
                 const confirmarComPendentes = await mostrarConfirmacaoSegura(mensagemConfirmacao1);
-                
+
                 if (!confirmarComPendentes) {
                     console.log('↩️  Usuário cancelou: questões pendentes');
                     processoCancelado = true;
                     canceladoPeloUsuario = true;
-                    
+
                     restaurarEstado();
                     document.getElementById('provaContent').style.display = 'flex';
-                    
+
                     console.log('✅ Cancelamento ignorado - volta normal à prova');
                     return;
                 }
-                
+
                 console.log('✅ Usuário confirmou continuar com questões pendentes');
             } else {
                 console.log('✅ Todas as questões foram respondidas');
@@ -3532,41 +3617,47 @@
             restaurarEstado();
             return;
         }
-        
+
         // ============ ETAPA 2: CONFIRMAÇÃO FINAL ============
         try {
             console.log('🎯 ETAPA 2: Confirmação final');
-            
+
             canceladoPeloUsuario = false;
-            
-            const mensagemConfirmacao2 = 
+
+            // 🆕 Se a prova tem discursivas, avisa o aluno
+            const avisoDiscursivas = (prova && prova.temDiscursivas)
+                ? `\n📝 ATENÇÃO: Esta prova contém questões DISCURSIVAS.\n   Elas serão corrigidas manualmente pelo professor.\n`
+                : '';
+
+            const mensagemConfirmacao2 =
                 `🚀 CONFIRMAÇÃO FINAL\n` +
                 `────────────────────\n` +
                 `📝 PROVA: ${prova.titulo}\n` +
                 `✅ STATUS: ${respondidas}/${totalQuestoes} questões respondidas\n` +
-                `⏱️  TEMPO: Aproximadamente ${Math.ceil(tempoTotal / 60)} minutos\n\n` +
-                `⚠️  ATENÇÃO CRÍTICA:\n` +
+                `⏱️  TEMPO: Aproximadamente ${Math.ceil(tempoTotal / 60)} minutos\n` +
+                avisoDiscursivas +
+                `\n⚠️  ATENÇÃO CRÍTICA:\n` +
                 `• Esta ação é IRREVERSÍVEL\n` +
                 `• As respostas serão enviadas para correção\n` +
                 `• Não será possível alterar após confirmação\n\n` +
                 `Tem CERTEZA ABSOLUTA que deseja FINALIZAR a prova agora?`;
-            
+
             const confirmacaoFinal = await mostrarConfirmacaoSegura(mensagemConfirmacao2);
-            
+
             if (!confirmacaoFinal) {
                 console.log('↩️  Usuário cancelou na confirmação final');
                 processoCancelado = true;
                 canceladoPeloUsuario = true;
-                
+
                 restaurarEstado();
                 document.getElementById('provaContent').style.display = 'flex';
-                
+
                 console.log('✅ Cancelamento na confirmação final ignorado');
                 return;
             }
-            
+
             console.log('✅ Confirmação final ACEITA');
-            
+
         } catch (error) {
             console.error('❌ Erro na confirmação final:', error);
             processoCancelado = true;
@@ -3574,56 +3665,60 @@
             restaurarEstado();
             return;
         }
-        
+
         // ============ SE CHEGOU AQUI, USUÁRIO CONFIRMOU ============
         console.log('🎯 USUÁRIO CONFIRMOU - PROSSEGUINDO COM FINALIZAÇÃO');
-        
-        // 🔥 MARCAR PROVA COMO FINALIZADA
+
         provaFinalizada = true;
         window.provaFinalizada = true;
-        
+
         if (prova && prova._id) {
             localStorage.setItem('provaFinalizada_' + prova._id, 'true');
         }
-        
+
         // ============ ETAPA 3: ENVIO DAS RESPOSTAS ============
         let tempoGastoMinutos = Math.max(1, Math.ceil(tempoTotal / 60));
-        
+
         try {
             console.log('📤 ETAPA 3: Preparação e envio das respostas');
-            
-            // Mostrar tela de loading
+
             document.getElementById('provaContent').style.display = 'none';
             document.getElementById('loadingScreen').style.display = 'flex';
-            
+
             atualizarMensagemLoading('Preparando envio das respostas...');
             await new Promise(resolve => setTimeout(resolve, 500));
-            
-            // Preparar array de respostas
+
+            // 🆕 Preparar array respeitando o TIPO de cada questão:
+            //   - Múltipla escolha → letra ('A'..'E') ou null
+            //   - Discursiva      → texto (string, podendo ser vazia)
             atualizarMensagemLoading('Organizando respostas...');
             const respostasArray = [];
             for (let i = 0; i < totalQuestoes; i++) {
-                respostasArray.push(respostas[i] || null);
+                const q = prova.questoes[i];
+                const r = respostas[i];
+                if (q && q.tipo === 'discursiva') {
+                    respostasArray.push(r != null ? String(r) : '');
+                } else {
+                    respostasArray.push(r != null ? r : null);
+                }
             }
-            
+
             console.log(`📦 Respostas preparadas: ${respostasArray.length} itens`);
             console.log(`⏱️ Tempo total gasto: ${tempoGastoMinutos} minutos`);
-            
-            // Verificar token
+
             atualizarMensagemLoading('Verificando autenticação...');
             const authToken = localStorage.getItem('auth_token');
-            
+
             if (!authToken) {
                 throw new Error('Sessão expirada. É necessário fazer login novamente.');
             }
-            
+
             console.log('🔑 Token de autenticação encontrado');
-            
-            // Enviar para o servidor
+
             atualizarMensagemLoading('Enviando respostas para o servidor...');
-            
+
             console.log('🌐 Enviando dados para:', `${API_BASE_URL}/provas/${prova._id}/responder`);
-            
+
             const dadosEnvio = {
                 respostas: respostasArray,
                 tempoGasto: tempoGastoMinutos,
@@ -3631,7 +3726,7 @@
                 totalQuestoes: totalQuestoes,
                 respondidas: respondidas
             };
-            
+
             const response = await fetch(`${API_BASE_URL}/provas/${prova._id}/responder`, {
                 method: 'POST',
                 headers: {
@@ -3640,46 +3735,77 @@
                 },
                 body: JSON.stringify(dadosEnvio)
             });
-            
+
             if (!response.ok) {
                 const errorText = await response.text();
                 console.error('❌ Erro HTTP:', response.status, errorText);
                 throw new Error(`Erro ao enviar respostas (${response.status})`);
             }
-            
+
             const data = await response.json();
-            
+
             if (!data.success) {
                 console.error('❌ Erro na resposta do servidor:', data);
                 throw new Error(data.error || 'Resposta do servidor indica erro');
             }
-            
+
             console.log('✅ Respostas enviadas com sucesso!');
             console.log('📊 Resposta do servidor:', data);
-            
+
             // Limpar dados locais
             localStorage.removeItem(`prova_${prova._id}`);
             localStorage.removeItem(`tempo_prova_${prova._id}`);
             localStorage.removeItem(`hora_entrada_${prova._id}`);
-            
+
             console.log('🗑️ Dados locais removidos');
-            
+
+            // 🆕 LIBERAR SAÍDA E MOSTRAR FEEDBACK FINAL
+            window._permitirSaidaProva = true;
+            window.onbeforeunload = null;
+            if (monitoramento && monitoramento.bloqueioNavegacao) {
+                monitoramento.bloqueioNavegacao.permitirSaida();
+            }
+            if (monitoramento) {
+                monitoramento.provaCancelada = true; // impede recancelamentos
+            }
+
+            // 🆕 MENSAGEM DE SUCESSO ADAPTADA
+            let mensagemSucesso = '✅ PROVA FINALIZADA COM SUCESSO!\n\n';
+            if (data.precisaCorrecao) {
+                mensagemSucesso +=
+                    '📝 Sua prova contém questões DISCURSIVAS.\n\n' +
+                    'Ela será enviada ao professor para correção manual.\n\n' +
+                    '⏳ Você será notificado quando a nota for liberada.';
+            } else if (data.notaLiberada) {
+                mensagemSucesso +=
+                    `🎉 Sua nota: ${data.nota}\n\n` +
+                    'Parabéns!';
+            } else {
+                mensagemSucesso +=
+                    '⏳ Aguarde a liberação da nota pelo professor.';
+            }
+
+            alert(mensagemSucesso);
+
+            // Redirecionar
+            window.location.replace('/aluno.html?prova_finalizada=true&prova_id=' + encodeURIComponent(prova._id));
+            return;
+
         } catch (error) {
             console.error('❌ ERRO CRÍTICO NO ENVIO:', error);
-            
-            // Restaurar estado em caso de erro
+
             restaurarEstado();
-            
+
             document.getElementById('loadingScreen').style.display = 'none';
             document.getElementById('provaContent').style.display = 'flex';
-            
+
             // 🔥 REVERTER FLAG DE FINALIZAÇÃO
             provaFinalizada = false;
             window.provaFinalizada = false;
             if (prova && prova._id) {
                 localStorage.removeItem('provaFinalizada_' + prova._id);
             }
-            
+
             // Mostrar erro SEM bloquear
             const loadingScreen = document.getElementById('loadingScreen');
             loadingScreen.innerHTML = `
@@ -3713,238 +3839,6 @@
             `;
             return;
         }
-        
-        // ============ ETAPA 4: TELA DE SUCESSO E REDIRECIONAMENTO ============
-        console.log('✅ ETAPA 4: Tela de sucesso e redirecionamento');
-        
-        // 🔥 1. DESATIVAR TODAS AS PROTEÇÕES (PRIORIDADE MÁXIMA)
-        window.onbeforeunload = null;
-        window._permitirSaidaProva = true;
-        
-        if (monitoramento) {
-            monitoramento.provaSendoFinalizada = true;
-            monitoramento.provaCancelada = false;
-            
-            if (monitoramento.timerPerdaFoco) {
-                clearInterval(monitoramento.timerPerdaFoco);
-                monitoramento.timerPerdaFoco = null;
-            }
-            
-            // Desativar bloqueio de navegação
-            if (monitoramento.bloqueioNavegacao) {
-                monitoramento.bloqueioNavegacao.saidaConfirmada = true;
-                if (typeof monitoramento.bloqueioNavegacao.permitirSaida === 'function') {
-                    monitoramento.bloqueioNavegacao.permitirSaida();
-                }
-                console.log('🔓 Bloqueio de navegação desativado');
-            }
-        }
-        
-        if (timerInterval) {
-            clearInterval(timerInterval);
-            timerInterval = null;
-        }
-        
-        // 🔥 2. SAIR DO FULLSCREEN
-        if (document.exitFullscreen) {
-            try {
-                await document.exitFullscreen();
-                console.log('🖥️ Fullscreen finalizado');
-            } catch (e) {}
-        } else if (document.webkitExitFullscreen) {
-            try {
-                document.webkitExitFullscreen();
-            } catch (e) {}
-        } else if (document.msExitFullscreen) {
-            try {
-                document.msExitFullscreen();
-            } catch (e) {}
-        }
-        
-        // 🔥 3. MOSTRAR TELA DE SUCESSO (SEM ALERT BLOQUEANTE)
-        const loadingScreen = document.getElementById('loadingScreen');
-        if (loadingScreen) {
-            loadingScreen.style.display = 'flex';
-            loadingScreen.innerHTML = `
-                <div style="text-align: center; padding: 40px; max-width: 500px; animation: fadeIn 0.5s ease;">
-                    <div style="
-                        width: 120px;
-                        height: 120px;
-                        background: linear-gradient(135deg, #10b981, #059669);
-                        border-radius: 50%;
-                        display: flex;
-                        align-items: center;
-                        justify-content: center;
-                        margin: 0 auto 25px;
-                        box-shadow: 0 10px 30px rgba(16, 185, 129, 0.4);
-                        animation: scaleIn 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
-                    ">
-                        <i class="fas fa-check" style="font-size: 60px; color: white;"></i>
-                    </div>
-                    
-                    <h2 style="color: #10b981; margin-bottom: 15px; font-size: 1.8rem;">
-                        🎉 Prova Finalizada!
-                    </h2>
-                    
-                    <p style="color: #1f2937; font-size: 1.1rem; font-weight: 600; margin-bottom: 8px;">
-                        ${prova.titulo}
-                    </p>
-                    
-                    <!-- RESUMO DA PROVA -->
-                    <div style="background: #f0fdf4; border-radius: 12px; padding: 20px; margin: 20px 0; border-left: 4px solid #10b981;">
-                        <div style="display: flex; justify-content: space-around; text-align: center;">
-                            <div>
-                                <div style="font-size: 1.6rem; font-weight: 700; color: #10b981;">${respondidas}</div>
-                                <div style="font-size: 0.8rem; color: #6b7280; margin-top: 3px;">Respondidas</div>
-                            </div>
-                            <div style="border-left: 1px solid #d1fae5; padding-left: 15px;">
-                                <div style="font-size: 1.6rem; font-weight: 700; color: #4b5563;">${totalQuestoes}</div>
-                                <div style="font-size: 0.8rem; color: #6b7280; margin-top: 3px;">Total</div>
-                            </div>
-                            <div style="border-left: 1px solid #d1fae5; padding-left: 15px;">
-                                <div style="font-size: 1.6rem; font-weight: 700; color: #3b82f6;">${tempoGastoMinutos}</div>
-                                <div style="font-size: 0.8rem; color: #6b7280; margin-top: 3px;">Minutos</div>
-                            </div>
-                        </div>
-                        
-                        <!-- Barra de conclusão -->
-                        <div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid #d1fae5;">
-                            <div style="display: flex; justify-content: space-between; font-size: 0.8rem; color: #6b7280; margin-bottom: 6px;">
-                                <span>Conclusão</span>
-                                <span><strong style="color: #10b981;">${porcentagem}%</strong></span>
-                            </div>
-                            <div style="height: 8px; background: #e5e7eb; border-radius: 4px; overflow: hidden;">
-                                <div style="height: 100%; width: ${porcentagem}%; background: linear-gradient(90deg, #10b981, #059669); border-radius: 4px; transition: width 1s ease;"></div>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    <p style="color: #6b7280; margin-bottom: 25px; font-size: 0.95rem;">
-                        <i class="fas fa-info-circle"></i> Aguarde a correção do professor.
-                    </p>
-                    
-                    <!-- 🔥 CONTAGEM REGRESSIVA VISÍVEL -->
-                    <div id="redirectContainer" style="
-                        display: flex;
-                        align-items: center;
-                        justify-content: center;
-                        gap: 12px;
-                        color: #4b5563;
-                        font-weight: 600;
-                        padding: 15px;
-                        background: #f9fafb;
-                        border-radius: 10px;
-                        margin-bottom: 20px;
-                        transition: all 0.3s;
-                    ">
-                        <div style="
-                            width: 24px;
-                            height: 24px;
-                            border: 3px solid #e5e7eb;
-                            border-top-color: #10b981;
-                            border-radius: 50%;
-                            animation: spin 0.8s linear infinite;
-                        "></div>
-                        <span>Redirecionando em <strong id="countdownRedirect" style="color: #10b981;">8</strong>s...</span>
-                    </div>
-                    
-                    <button onclick="window.location.replace('/aluno.html?prova_finalizada=true&prova_id=${prova._id}')" style="
-                        padding: 14px 30px;
-                        background: linear-gradient(135deg, #4f46e5, #7c3aed);
-                        color: white;
-                        border: none;
-                        border-radius: 12px;
-                        font-weight: 600;
-                        font-size: 1rem;
-                        cursor: pointer;
-                        box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
-                    ">
-                        <i class="fas fa-arrow-left"></i> Ir Agora
-                    </button>
-                </div>
-                
-                <style>
-                    @keyframes fadeIn {
-                        from { opacity: 0; }
-                        to { opacity: 1; }
-                    }
-                    @keyframes scaleIn {
-                        from { transform: scale(0.3); opacity: 0; }
-                        to { transform: scale(1); opacity: 1; }
-                    }
-                    @keyframes spin {
-                        from { transform: rotate(0deg); }
-                        to { transform: rotate(360deg); }
-                    }
-                </style>
-            `;
-            
-            // 🔥 CONTAGEM REGRESSIVA: 8 → 0
-            let segundosRestantes = 8;
-            const countdownEl = document.getElementById('countdownRedirect');
-            const redirectContainer = document.getElementById('redirectContainer');
-            
-            const countdownInterval = setInterval(() => {
-                segundosRestantes--;
-                
-                if (countdownEl) {
-                    countdownEl.textContent = segundosRestantes;
-                    
-                    // Aviso visual quando chegar nos últimos 3s
-                    if (segundosRestantes <= 3) {
-                        countdownEl.style.color = '#ef4444';
-                        if (redirectContainer) {
-                            redirectContainer.style.background = '#fef2f2';
-                            redirectContainer.style.borderLeft = '3px solid #ef4444';
-                        }
-                    }
-                }
-                
-                if (segundosRestantes <= 0) {
-                    clearInterval(countdownInterval);
-                }
-            }, 1000);
-        }
-        
-        // 🔥 4. REDIRECIONAR COM MÚLTIPLOS FALLBACKS
-        // O aluno tem 8 segundos para ver o resumo antes do redirect automático
-        
-        const urlDestino = '/aluno.html?prova_finalizada=true&prova_id=' + encodeURIComponent(prova._id);
-        
-        console.log('🌍 Redirecionando para:', urlDestino, '(em 8 segundos)');
-        
-        // setTimeout 1: Primeira tentativa (8s) - deixa o aluno ver o resumo
-        setTimeout(() => {
-            console.log('🔄 Tentativa 1: location.replace');
-            try {
-                window.location.replace(urlDestino);
-            } catch (e) {
-                console.warn('⚠️ Falha no replace:', e);
-            }
-        }, 8000);
-        
-        // setTimeout 2: Fallback (10s) - se ainda estiver aqui, usa href
-        setTimeout(() => {
-            console.log('🔄 Tentativa 2: location.href');
-            try {
-                window.location.href = urlDestino;
-            } catch (e) {
-                console.warn('⚠️ Falha no href:', e);
-            }
-        }, 10000);
-        
-        // setTimeout 3: Fallback final (12s) - força redirecionamento
-        setTimeout(() => {
-            console.log('🔄 Tentativa 3: Fallback final');
-            try {
-                window.location.assign(urlDestino);
-            } catch (e) {
-                console.warn('⚠️ Falha no assign, forçando via document');
-                document.location.href = urlDestino;
-            }
-        }, 12000);
-        
-        console.log('✅ Processo de finalização completo. Redirecionamentos agendados (8s, 10s, 12s).');
     }
         
         function atualizarMensagemLoading(mensagem) {

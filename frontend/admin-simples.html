@@ -328,7 +328,27 @@
     </div>
 
     <!-- JS -->
-    <script src="js/admin-simples.js"></script>
+     <!-- Módulos do painel admin (carregam ANTES do admin-simples.js) -->
+    <script src="js/admin-simples/adaptar-documento.js" defer></script>
+    <script src="js/admin-simples/notificacoes.js" defer></script>
+    <script src="js/admin-simples/notificacoes-massa.js" defer></script>
+    <script src="js/admin-simples/dashboard.js" defer></script>
+    <script src="js/admin-simples/usuarios.js" defer></script>
+    <script src="js/admin-simples/usuarios-form.js" defer></script>
+    <script src="js/admin-simples/turmas.js" defer></script>
+    <script src="js/admin-simples/turmas-alunos.js" defer></script>
+    <script src="js/admin-simples/eixos.js" defer></script>
+    <script src="js/admin-simples/cursos.js" defer></script>
+    <script src="js/admin-simples/provas-lista.js" defer></script>
+    <script src="js/admin-simples/provas-criar.js" defer></script>
+    <script src="js/admin-simples/provas-acoes.js" defer></script>
+    <script src="js/admin-simples/provas-impressao.js" defer></script>
+    <script src="js/admin-simples/resultados.js" defer></script>
+    <script src="js/admin-simples/resultados-exportacao.js" defer></script>
+
+    <!-- Núcleo (classe, acoplamento dos módulos e instância adminSimples) -->
+    <script src="js/admin-simples/admin-simples.js" defer></script>
+
     <script src="js/vlibras-oficial.js"></script>
     <script src="js/acessibilidade.js"></script>
     <script src="js/toggle-buttons.js"></script>

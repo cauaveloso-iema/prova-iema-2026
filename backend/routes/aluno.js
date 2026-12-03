@@ -255,18 +255,18 @@ router.get('/provas/pendentes', authenticateTokenLocal, verificarAluno, async (r
       });
     }
 
+    // 🔥 CORREÇÃO: Removido 'status: ativa' e 'enviadaParaAlunos: true'
     const provas = await Prova.find({
       turmaId: { $in: turmaIds },
-      status: 'ativa',
       publicada: true,
-      enviadaParaAlunos: true
+      cancelada: { $ne: true }
     })
       .populate('turmaId', 'nome disciplina ativa')
       .populate('userId', 'nome')
       .select(
         '+tipoProva +adaptada +alternativas +titulo +conteudo +duracaoMinutos ' +
         '+dataLimite +horarioInicio +horarioTermino +quantidadeQuestoes ' +
-        '+dificuldade +codigo +enviadaParaAlunos'
+        '+dificuldade +codigo +enviadaParaAlunos +publicada'
       )
       .lean();
 
@@ -334,6 +334,8 @@ router.get('/provas/pendentes', authenticateTokenLocal, verificarAluno, async (r
             horarioTermino: prova.horarioTermino,
             quantidadeQuestoes: prova.quantidadeQuestoes,
             dificuldade: prova.dificuldade,
+            publicada: prova.publicada, // 🔥 Envia a flag booleana para o frontend
+            status: 'ativa', // 🔥 Status fixo para a tela
             turma: prova.turmaId ? {
               id: prova.turmaId._id,
               nome: prova.turmaId.nome,
@@ -386,9 +388,11 @@ router.get('/provas', authenticateTokenLocal, verificarAluno, async (req, res) =
     const turmas = await Turma.find({ alunos: alunoId });
     const turmaIds = turmas.map(t => t._id);
 
+    // 🔥 CORREÇÃO: Busca todas as provas publicadas (sem filtrar por status)
     const provas = await Prova.find({
       turmaId: { $in: turmaIds },
-      status: 'ativa'
+      publicada: true,
+      cancelada: { $ne: true }
     })
       .populate('turmaId', 'nome disciplina')
       .populate('userId', 'nome')
@@ -398,7 +402,7 @@ router.get('/provas', authenticateTokenLocal, verificarAluno, async (req, res) =
       return res.json({
         success: true,
         provas: [],
-        mensagem: 'Você não está em nenhuma turma com provas ativas'
+        mensagem: 'Você não está em nenhuma turma com provas publicadas'
       });
     }
 
@@ -427,7 +431,7 @@ router.get('/provas', authenticateTokenLocal, verificarAluno, async (req, res) =
       let nota = null;
       let tempoGasto = 0;
       let dataRealizacao = null;
-      let statusExibicao = 'aguardando_correcao';
+      let statusExibicao = 'ativa'; // 🔥 Padrão inicial é 'ativa' (prova nova)
       let statusCorrecao = 'pendente';
       let notaLiberada = false;
 
@@ -457,33 +461,27 @@ router.get('/provas', authenticateTokenLocal, verificarAluno, async (req, res) =
         if (resultado.notaLiberada === true) notaLiberada = true;
       }
 
+      // Só muda o status se o aluno já fez a prova ou foi cancelada
       if (provaCancelada) {
         statusExibicao = 'cancelada';
-
-        if (flagViolacao ||
-          (motivoCancelamento &&
-            (motivoCancelamento.toLowerCase().includes('violação') ||
-              motivoCancelamento.toLowerCase().includes('violacao') ||
-              motivoCancelamento.toLowerCase().includes('multiplas') ||
-              motivoCancelamento.toLowerCase().includes('múltiplas')))) {
+        if (flagViolacao || (motivoCancelamento && motivoCancelamento.toLowerCase().includes('viola'))) {
           statusExibicao = 'cancelada_violacao';
-        } else if (motivoCancelamento &&
-          (motivoCancelamento.toLowerCase().includes('prazo') ||
-            motivoCancelamento.toLowerCase().includes('expirado') ||
-            motivoCancelamento.toLowerCase().includes('data limite'))) {
+        } else if (motivoCancelamento && (motivoCancelamento.toLowerCase().includes('prazo') || motivoCancelamento.toLowerCase().includes('expirado'))) {
           statusExibicao = 'cancelada_prazo';
         }
-
         nota = 0;
         statusCorrecao = 'cancelada';
         notaLiberada = true;
-      }
-      else if (notaLiberada && nota !== null) {
-        statusCorrecao = 'corrigida';
-        statusExibicao = 'concluida';
-      } else {
-        statusCorrecao = 'pendente';
-        statusExibicao = 'aguardando_correcao';
+      } else if (provaRealizada || resultado) {
+        if (notaLiberada && nota !== null) {
+          statusCorrecao = 'corrigida';
+          statusExibicao = 'concluida';
+        } else {
+          statusCorrecao = 'pendente';
+          statusExibicao = 'aguardando_correcao';
+        }
+      } else if (prova.dataLimite && new Date(prova.dataLimite) < new Date()) {
+        statusExibicao = 'expirada';
       }
 
       provasComStatus.push({
@@ -499,12 +497,8 @@ router.get('/provas', authenticateTokenLocal, verificarAluno, async (req, res) =
         dataLimite: prova.dataLimite,
         duracaoMinutos: prova.duracaoMinutos,
         horarioInicio: prova.horarioInicio,
-        horarioTermino: prova.duracaoTermino,
-        turma: prova.turmaId ? {
-          nome: prova.turmaId.nome,
-          disciplina: prova.turmaId.disciplina
-        } : null,
-        professor: prova.userId ? prova.userId.nome : 'Professor',
+        horarioTermino: prova.horarioTermino,
+        publicada: prova.publicada, // 🔥 Envia a flag
         status: statusExibicao,
         nota: nota,
         statusCorrecao: statusCorrecao,
@@ -515,6 +509,10 @@ router.get('/provas', authenticateTokenLocal, verificarAluno, async (req, res) =
         estatisticasCancelamento: estatisticasCancelamento,
         dataRealizacao: dataRealizacao,
         tempoGasto: tempoGasto,
+        turma: prova.turmaId ? {
+          nome: prova.turmaId.nome,
+          disciplina: prova.turmaId.disciplina
+        } : null,
         _fonte: provaRealizada ? 'ProvaRealizada' : 'Resultado'
       });
     }
@@ -571,19 +569,48 @@ router.get('/provas/:provaId/correcao-detalhada', authenticateTokenLocal, verifi
       });
     }
 
+    // ------------------------------------------------------------------
+    // 👇 AQUI ESTÁ A CORREÇÃO — inclui "tipo" e campos de discursiva
+    // ------------------------------------------------------------------
+    const questoesCompletas = prova.questoes.map((q, index) => {
+      const isDiscursiva = q.tipo === 'discursiva';
+
+      const base = {
+        _id: q._id,
+        numero: index + 1,
+        tipo: q.tipo || 'multipla_escolha',      // 👈 ESSENCIAL
+        pergunta: q.pergunta,
+        explicacao: q.explicacao || ''
+      };
+
+      if (isDiscursiva) {
+        return {
+          ...base,
+          opcoes: [],
+          respostaCorreta: null,
+          respostaEsperada: q.respostaEsperada || '',
+          palavrasChave: Array.isArray(q.palavrasChave) ? q.palavrasChave : [],
+          pontuacaoMaxima: q.pontuacaoMaxima ?? 10,
+          linhasResposta: q.linhasResposta || 8
+        };
+      }
+
+      return {
+        ...base,
+        opcoes: q.opcoes || [],
+        respostaCorreta: q.respostaCorreta
+      };
+    });
+
     res.json({
       success: true,
       prova: {
         id: prova._id,
         titulo: prova.titulo,
-        conteudo: prova.conteudo
+        conteudo: prova.conteudo,
+        temDiscursivas: prova.questoes.some(q => q.tipo === 'discursiva')
       },
-      questoes: prova.questoes.map(q => ({
-        pergunta: q.pergunta,
-        opcoes: q.opcoes,
-        respostaCorreta: q.respostaCorreta,
-        explicacao: q.explicacao
-      })),
+      questoes: questoesCompletas,
       nota: resultado ? resultado.nota : provaRealizada.nota,
       acertos: resultado ? resultado.acertos : null,
       total: resultado ? resultado.total : prova.questoes.length,
@@ -773,18 +800,19 @@ router.get('/provas/:provaId/detalhes-cancelamento', authenticateTokenLocal, ver
 
 // ============================================================================
 // GET /api/aluno/provas/:provaId/resultado
+// — Nota + correção detalhada (MC + Discursivas)
 // ============================================================================
 router.get('/provas/:provaId/resultado', authenticateTokenLocal, verificarAluno, async (req, res) => {
   try {
     const provaId = req.params.provaId;
     const alunoId = req.userId;
 
-    let resultado = await Resultado.findOne({ provaId: provaId, userId: alunoId })
-      .populate('provaId', 'titulo conteudo turmaId')
+    const resultado = await Resultado.findOne({ provaId, userId: alunoId })
+      .populate('provaId', 'titulo conteudo turmaId questoes temDiscursivas')
       .populate('userId', 'nome email');
 
-    const provaRealizada = await ProvaRealizada.findOne({ provaId: provaId, alunoId: alunoId })
-      .populate('provaId', 'titulo conteudo turmaId')
+    const provaRealizada = await ProvaRealizada.findOne({ provaId, alunoId })
+      .populate('provaId', 'titulo conteudo turmaId questoes temDiscursivas')
       .populate('alunoId', 'nome email');
 
     if (!resultado && !provaRealizada) {
@@ -794,78 +822,208 @@ router.get('/provas/:provaId/resultado', authenticateTokenLocal, verificarAluno,
       });
     }
 
-    let notaLiberada = false;
+    // ------------------------------------------------------------------
+    // 1) Descobrir qual fonte tem a nota liberada (prioriza Resultado)
+    // ------------------------------------------------------------------
+    let fonte = null;            // 'resultado' | 'prova_realizada'
+    let doc = null;
     let nota = null;
-    let dadosCompletos = null;
+    let notaLiberada = false;
 
-    if (resultado) {
-      if (resultado.notaLiberada === true && resultado.nota !== null && resultado.nota !== undefined) {
-        notaLiberada = true;
-        nota = resultado.nota;
-        dadosCompletos = { tipo: 'resultado', dados: resultado };
-      }
+    if (resultado && resultado.notaLiberada === true &&
+        resultado.nota !== null && resultado.nota !== undefined) {
+      fonte = 'resultado';
+      doc = resultado;
+      nota = resultado.nota;
+      notaLiberada = true;
+    } else if (provaRealizada && provaRealizada.notaLiberada === true &&
+               provaRealizada.nota !== null && provaRealizada.nota !== undefined) {
+      fonte = 'prova_realizada';
+      doc = provaRealizada;
+      nota = provaRealizada.nota;
+      notaLiberada = true;
     }
 
-    if (!notaLiberada && provaRealizada) {
-      if (provaRealizada.notaLiberada === true && provaRealizada.nota !== null && provaRealizada.nota !== undefined) {
-        notaLiberada = true;
-        nota = provaRealizada.nota;
-        dadosCompletos = { tipo: 'prova_realizada', dados: provaRealizada };
-      }
-    }
+    // ------------------------------------------------------------------
+    // 2) Dados de prova / aluno (para os dois caminhos)
+    // ------------------------------------------------------------------
+    const prova = resultado?.provaId || provaRealizada?.provaId || null;
+    const aluno = resultado?.userId  || provaRealizada?.alunoId || null;
 
-    if (notaLiberada && nota !== null) {
-      const prova = resultado?.provaId || provaRealizada?.provaId;
-      const aluno = resultado?.userId || provaRealizada?.alunoId;
+    const provaPublica = {
+      id: prova?._id,
+      titulo: prova?.titulo || 'Prova',
+      conteudo: prova?.conteudo || '',
+      temDiscursivas: !!prova?.temDiscursivas,
+      quantidadeQuestoes: Array.isArray(prova?.questoes) ? prova.questoes.length : 0,
+      turma: prova?.turmaId ? {
+        nome: prova.turmaId.nome,
+        disciplina: prova.turmaId.disciplina
+      } : null
+    };
 
-      let acertos = resultado?.acertos;
-      let total = resultado?.total;
-      let porcentagem = resultado?.porcentagem;
+    const alunoPublico = {
+      nome: aluno?.nome || 'Aluno',
+      email: aluno?.email || ''
+    };
 
-      if (!acertos && prova?.questoes) {
-        total = prova.questoes.length;
-        acertos = Math.round((nota / 10) * total);
-        porcentagem = ((acertos / total) * 100).toFixed(1);
-      }
-
+    // ------------------------------------------------------------------
+    // 3) Ainda não liberada → devolve status pendente
+    // ------------------------------------------------------------------
+    if (!notaLiberada) {
       return res.json({
         success: true,
-        status: 'corrigida',
-        notaLiberada: true,
-        nota: nota,
-        acertos: acertos,
-        total: total,
-        porcentagem: porcentagem,
+        status: 'pendente',
+        notaLiberada: false,
+        mensagem: 'Sua prova ainda está sendo corrigida pelo professor.',
         dataEntrega: resultado?.createdAt || provaRealizada?.dataRealizacao,
         tempoGasto: resultado?.tempoGasto || provaRealizada?.tempoGasto || 0,
-        prova: {
-          titulo: prova?.titulo || 'Prova',
-          conteudo: prova?.conteudo || '',
-          turma: prova?.turmaId ? {
-            nome: prova.turmaId.nome,
-            disciplina: prova.turmaId.disciplina
-          } : null
-        },
-        aluno: {
-          nome: aluno?.nome || 'Aluno',
-          email: aluno?.email || ''
-        },
-        modelo: dadosCompletos?.tipo,
-        mensagem: 'Nota disponível'
+        prova: provaPublica,
+        aluno: alunoPublico
       });
     }
 
+    // ------------------------------------------------------------------
+    // 4) Nota liberada → montar payload completo de correção
+    // ------------------------------------------------------------------
+    const questoesProva = Array.isArray(prova?.questoes) ? prova.questoes : [];
+
+    // respostas brutas do aluno (formato antigo: array por índice)
+    const respostasBrutas = doc?.respostas || [];
+
+    // resultadoDetalhado já gravado no documento (pode estar vazio)
+    const detalhadoExistente = Array.isArray(doc?.resultadoDetalhado)
+      ? doc.resultadoDetalhado
+      : [];
+
+    // correções discursivas gravadas à parte (se seu modelo tiver esse campo)
+    const discursivasGravadas = Array.isArray(doc?.correcoesDiscursivas)
+      ? doc.correcoesDiscursivas
+      : (doc?.discursivas || []);
+
+    // ---- helper: achar correção discursiva gravada por número/questaoId
+    function acharCorrecaoDiscursiva(numero, questaoId) {
+      return discursivasGravadas.find(c =>
+        (questaoId && String(c.questaoId) === String(questaoId)) ||
+        (c.questaoNumero !== undefined && Number(c.questaoNumero) === Number(numero)) ||
+        (c.questaoIndex !== undefined && Number(c.questaoIndex) === Number(numero - 1))
+      ) || null;
+    }
+
+    // ---- monta resultadoDetalhado enriquecido
+    const resultadoDetalhado = questoesProva.map((q, index) => {
+      const numero = index + 1;
+      const respostaAluno = respostasBrutas[index];
+
+      // já existe detalhe gravado? aproveita para MC
+      const detalheAntigo = detalhadoExistente[index] || {};
+
+      // ---------------- DISCURSIVA ----------------
+      if (q.tipo === 'discursiva') {
+        const correcao = acharCorrecaoDiscursiva(numero, q._id);
+
+        // usa dado gravado no detalhado (se houver) ou na coleção de correções
+        const corrigida =
+          detalheAntigo.corrigida === true ||
+          correcao?.corrigida === true ||
+          (correcao?.nota !== undefined && correcao?.nota !== null);
+
+        const pontuacaoObtida = corrigida
+          ? (detalheAntigo.pontuacaoObtida ??
+             correcao?.nota ??
+             correcao?.pontuacaoObtida ??
+             0)
+          : null;
+
+        const respostaTexto =
+          detalheAntigo.respostaTexto ||
+          (typeof respostaAluno === 'string' ? respostaAluno : '') ||
+          '';
+
+        return {
+          questaoId: q._id,
+          questaoNumero: numero,
+          questaoIndex: index,
+          tipo: 'discursiva',
+          pergunta: q.pergunta || '',
+          respostaTexto,
+          respostaEsperada: q.respostaEsperada || '',
+          palavrasChave: Array.isArray(q.palavrasChave) ? q.palavrasChave : [],
+          pontuacaoMaxima: q.pontuacaoMaxima ?? 10,
+          pontuacaoObtida,
+          corrigida,
+          observacaoProfessor:
+            detalheAntigo.observacaoProfessor ||
+            correcao?.observacao ||
+            correcao?.observacaoProfessor ||
+            '',
+          sugestaoIA: detalheAntigo.sugestaoIA || correcao?.sugestaoIA || null,
+          explicacao: q.explicacao || ''
+        };
+      }
+
+      // ---------------- MÚLTIPLA ESCOLHA ----------------
+      const respostaAlunoLetra = respostaAluno
+        ? String(respostaAluno).toUpperCase().trim()
+        : null;
+      const respostaCorretaLetra = (typeof q.respostaCorreta === 'number')
+        ? String.fromCharCode(65 + q.respostaCorreta)
+        : String(q.respostaCorreta || '').toUpperCase();
+      const correto = respostaAlunoLetra === respostaCorretaLetra;
+
+      return {
+        questaoId: q._id,
+        questaoNumero: numero,
+        questaoIndex: index,
+        tipo: 'multipla_escolha',
+        pergunta: q.pergunta || '',
+        respostaAluno: respostaAlunoLetra || 'Não respondida',
+        respostaCorreta: respostaCorretaLetra,
+        correto,
+        explicacao: q.explicacao || detalheAntigo.explicacao || ''
+      };
+    });
+
+    // ------------------------------------------------------------------
+    // 5) Estatísticas (acertos, total, porcentagem)
+    // ------------------------------------------------------------------
+    const totalQuestoes = questoesProva.length;
+    const acertosMC = resultadoDetalhado
+      .filter(d => d.tipo === 'multipla_escolha' && d.correto).length;
+    const totalMC = resultadoDetalhado.filter(d => d.tipo === 'multipla_escolha').length;
+
+    let acertos = doc?.acertos;
+    let total = doc?.total;
+    let porcentagem = doc?.porcentagem;
+
+    if (acertos === undefined || acertos === null) acertos = acertosMC;
+    if (total === undefined || total === null) total = totalMC || totalQuestoes;
+    if (porcentagem === undefined || porcentagem === null) {
+      porcentagem = total > 0 ? ((acertos / total) * 100).toFixed(1) : '0.0';
+    }
+
+    // ------------------------------------------------------------------
+    // 6) Resposta final
+    // ------------------------------------------------------------------
     return res.json({
       success: true,
-      status: 'pendente',
-      notaLiberada: false,
-      mensagem: 'Sua prova ainda está sendo corrigida pelo professor.',
-      dataEntrega: resultado?.createdAt || provaRealizada?.dataRealizacao,
-      tempoGasto: resultado?.tempoGasto || provaRealizada?.tempoGasto || 0,
-      prova: {
-        titulo: (resultado?.provaId || provaRealizada?.provaId)?.titulo || 'Prova',
-        conteudo: (resultado?.provaId || provaRealizada?.provaId)?.conteudo || ''
-      }
+      status: 'corrigida',
+      notaLiberada: true,
+      nota,
+      acertos,
+      total,
+      porcentagem,
+      dataEntrega: doc.createdAt || doc.dataRealizacao,
+      tempoGasto: doc.tempoGasto || 0,
+      prova: provaPublica,
+      aluno: alunoPublico,
+      modelo: fonte,
+
+      // 👇 NOVOS CAMPOS — usados pelo resultado-aluno.html
+      respostas: respostasBrutas,
+      resultadoDetalhado,
+
+      mensagem: 'Nota disponível'
     });
 
   } catch (error) {
@@ -894,44 +1052,119 @@ router.get('/resultados', authenticateTokenLocal, verificarAluno, async (req, re
 
     const resultados = await Resultado.find({ userId: alunoId })
       .populate('provaId', 'titulo conteudo turmaId')
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
 
     const provasRealizadas = await ProvaRealizada.find({ alunoId: alunoId })
       .populate('provaId', 'titulo conteudo turmaId')
-      .sort({ dataRealizacao: -1 });
+      .sort({ dataRealizacao: -1 })
+      .lean();
 
     const todosResultados = [];
 
+    // Helper para mapear resultadoDetalhado
+    const mapResultadoDetalhado = (detArr) => (detArr || []).map(d => ({
+      questaoNumero: d.questaoNumero,
+      tipo: d.tipo,
+      pergunta: d.pergunta,
+      opcoes: d.opcoes,
+      respostaAluno: d.respostaAluno,
+      respostaCorreta: d.respostaCorreta,
+      correto: d.correto,
+      explicacao: d.explicacao,
+      // Campos de discursiva
+      respostaTexto: d.respostaTexto,
+      respostaEsperada: d.respostaEsperada,
+      palavrasChave: d.palavrasChave,
+      pontuacaoMaxima: d.pontuacaoMaxima,
+      pontuacaoObtida: d.pontuacaoObtida,
+      corrigida: d.corrigida === true,
+      observacaoProfessor: d.observacaoProfessor,
+      corrigidaEm: d.corrigidaEm
+    }));
+
+    const mapCorrecoesDiscursivas = (arr) => (arr || []).map(c => ({
+      questaoIndex: c.questaoIndex,
+      nota: c.nota,
+      observacao: c.observacao,
+      corrigidaEm: c.corrigidaEm
+    }));
+
     resultados.forEach(r => {
+      if (!r.provaId) return;
       todosResultados.push({
         id: r._id,
         provaId: r.provaId._id,
         provaTitulo: r.provaId.titulo,
         provaConteudo: r.provaId.conteudo,
+
         nota: r.nota,
         acertos: r.acertos,
         total: r.total,
         porcentagem: r.porcentagem,
         tempoGasto: r.tempoGasto,
         dataEntrega: r.createdAt,
+
+        // ✅ Metadados de status
+        status: r.status || 'pendente',
+        notaLiberada: r.notaLiberada === true,
+        temDiscursivas: r.temDiscursivas === true,
+        discursivasTotal: r.discursivasTotal || 0,
+        discursivasCorrigidas: r.discursivasCorrigidas || 0,
+        completa: r.completa === true,
+        notaAutomatica: r.notaAutomatica,
+        notaDiscursivas: r.notaDiscursivas,
+        notaManual: r.notaManual ?? null,
+        notaManualLiberada: r.notaManualLiberada === true,
+        tipoNota: r.tipoNota || 'automatica',
+        cancelada: r.cancelada === true,
+
+        // ✅ ESSENCIAIS para a tela de correção do aluno
+        resultadoDetalhado: mapResultadoDetalhado(r.resultadoDetalhado),
+        correcoesDiscursivas: mapCorrecoesDiscursivas(r.correcoesDiscursivas),
+
         tipo: 'resultado'
       });
     });
 
     provasRealizadas.forEach(pr => {
+      if (!pr.provaId) return;
       const jaExiste = todosResultados.some(r =>
-        r.provaId.toString() === pr.provaId._id.toString()
+        r.provaId?.toString() === pr.provaId._id?.toString()
       );
 
-      if (!jaExiste && pr.provaId) {
+      if (!jaExiste) {
         todosResultados.push({
           id: pr._id,
           provaId: pr.provaId._id,
           provaTitulo: pr.provaId.titulo,
           provaConteudo: pr.provaId.conteudo,
+
           nota: pr.nota,
+          acertos: pr.acertos,
+          total: pr.total,
+          porcentagem: pr.porcentagem,
           tempoGasto: pr.tempoGasto,
           dataEntrega: pr.dataRealizacao,
+
+          // ✅ Metadados de status
+          status: pr.status || 'pendente',
+          notaLiberada: pr.notaLiberada === true,
+          temDiscursivas: pr.temDiscursivas === true,
+          discursivasTotal: pr.discursivasTotal || 0,
+          discursivasCorrigidas: pr.discursivasCorrigidas || 0,
+          completa: pr.completa === true,
+          notaAutomatica: pr.notaAutomatica,
+          notaDiscursivas: pr.notaDiscursivas,
+          notaManual: pr.notaManual ?? null,
+          notaManualLiberada: pr.notaManualLiberada === true,
+          tipoNota: pr.tipoNota || 'automatica',
+          cancelada: pr.cancelada === true,
+
+          // ✅ ESSENCIAIS para a tela de correção do aluno
+          resultadoDetalhado: mapResultadoDetalhado(pr.resultadoDetalhado),
+          correcoesDiscursivas: mapCorrecoesDiscursivas(pr.correcoesDiscursivas),
+
           tipo: 'prova_realizada'
         });
       }

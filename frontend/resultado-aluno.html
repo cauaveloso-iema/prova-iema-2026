@@ -8,33 +8,72 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="EducaPleno">
 
-    <!-- FAVICON LOCAL (NÃO DEPENDE DE INTERNET) -->
+    <!-- FAVICON LOCAL -->
     <link rel="icon" type="image/x-icon" href="/icons/favicon.ico">
     <link rel="shortcut icon" href="/icons/favicon.ico">
     <link rel="apple-touch-icon" href="/icons/favicon.ico">
-    
+
     <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('/sw.js')
-          .then(registration => {
-            console.log('✅ Service Worker registrado:', registration.scope);
-          })
-          .catch(error => {
-            console.log('❌ Service Worker falhou:', error);
-          });
+          .then(registration => console.log('✅ Service Worker registrado:', registration.scope))
+          .catch(error => console.log('❌ Service Worker falhou:', error));
       });
     }
     </script>
+
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
     <title>Minha Nota - EducaPleno</title>
+
     <link rel="stylesheet" href="css/styles.css">
+    <link rel="stylesheet" href="css/resultado-aluno.css">
+    <link rel="stylesheet" href="css/mobile.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 
-    <!-- CSS GLOBAL -->
-    <link rel="stylesheet" href="css/resultado-aluno.css">
-
+    <!-- Estilos extras para discursivas (inline para garantir funcionamento mesmo sem CSS externo) -->
+    <style>
+        .questao-corrigida.discursiva { border-left: 4px solid #f59e0b; }
+        .badge-discursiva {
+            background: #f59e0b; color: #fff; padding: 2px 8px;
+            border-radius: 10px; font-size: .72rem; font-weight: 700;
+            margin-left: 8px; letter-spacing: .3px;
+        }
+        .resposta-texto.discursiva {
+            white-space: pre-wrap; line-height: 1.5; min-height: 60px;
+            padding: 12px; background: #f9fafb; border: 1px solid #e5e7eb;
+            border-radius: 6px; font-size: .9rem;
+        }
+        .resposta-texto.esperada {
+            background: #fffbeb; border-color: #fcd34d; font-size: .9rem;
+        }
+        .palavras-chave-lista {
+            display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;
+        }
+        .palavra-chave-tag {
+            background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe;
+            border-radius: 999px; padding: 2px 10px; font-size: .75rem;
+        }
+        .discursiva-pontuacao {
+            display: inline-flex; align-items: center; gap: 6px;
+            background: #d1fae5; color: #065f46; padding: 4px 12px;
+            border-radius: 999px; font-weight: 700; font-size: .85rem;
+        }
+        .discursiva-pontuacao.pendente {
+            background: #fef3c7; color: #92400e;
+        }
+        .observacao-professor {
+            margin-top: 12px; padding: 10px 14px; background: #f0fdf4;
+            border-left: 3px solid #10b981; border-radius: 6px;
+            font-size: .87rem; color: #065f46;
+        }
+        .sugestao-ia {
+            margin-top: 12px; padding: 10px 14px; background: #eff6ff;
+            border-left: 3px solid #3b82f6; border-radius: 6px;
+            font-size: .82rem; color: #1e40af;
+        }
+    </style>
 </head>
 <body>
     <div class="container">
@@ -43,7 +82,7 @@
             <h1><i class="fas fa-chart-line"></i> Minha Nota</h1>
             <p id="provaTitulo">Carregando informações da prova...</p>
         </div>
-        
+
         <!-- Conteúdo principal -->
         <div id="conteudoPrincipal">
             <!-- Loading -->
@@ -51,17 +90,13 @@
                 <i class="fas fa-spinner fa-spin loading-spinner"></i>
                 <p>Carregando sua nota...</p>
             </div>
-            
-            <!-- Nota -->
-            <div id="notaContainer" style="display: none;">
-                <!-- Aqui será mostrada a nota do aluno -->
-            </div>
 
-            <!-- Nova seção para correção da prova -->
-            <div id="correcaoContainer" class="correcao-container" style="display: none;">
-                <!-- Conteúdo da correção será carregado aqui -->
-            </div>
-            
+            <!-- Nota -->
+            <div id="notaContainer" style="display: none;"></div>
+
+            <!-- Correção -->
+            <div id="correcaoContainer" class="correcao-container" style="display: none;"></div>
+
             <!-- Sem nota -->
             <div id="semNotaContainer" class="sem-nota" style="display: none;">
                 <i class="fas fa-hourglass-half"></i>
@@ -71,13 +106,11 @@
                     <i class="fas fa-info-circle"></i> Você será notificado quando sua nota for liberada.
                 </p>
             </div>
-            
+
             <!-- Erro -->
-            <div id="errorContainer" class="error-message" style="display: none;">
-                <!-- Mensagem de erro será exibida aqui -->
-            </div>
+            <div id="errorContainer" class="error-message" style="display: none;"></div>
         </div>
-        
+
         <!-- Botão voltar -->
         <div style="text-align: center; padding: 30px;">
             <a href="aluno.html" class="btn-voltar">
@@ -85,1177 +118,927 @@
             </a>
         </div>
     </div>
-    
+
     <script>
-        // Configuração da API
-        // ============ DETECTAR AMBIENTE DINAMICAMENTE ============
-        const IS_LOCALHOST = window.location.hostname === 'localhost' || 
-                            window.location.hostname === '127.0.0.1';
-        const IS_RENDER = window.location.hostname.includes('render.com') || 
-                        window.location.hostname.includes('sistema-avaliativo');
+    /* ============================================================
+       CONFIGURAÇÃO DE AMBIENTE / API
+       ============================================================ */
+    const IS_LOCALHOST = window.location.hostname === 'localhost' ||
+                         window.location.hostname === '127.0.0.1';
+    const IS_RENDER = window.location.hostname.includes('render.com') ||
+                      window.location.hostname.includes('sistema-avaliativo');
 
-        // URL base da API - AUTO-DETECTADA
-        let API_BASE_URL;
+    let API_BASE_URL;
+    if (IS_LOCALHOST) {
+        API_BASE_URL = 'http://localhost:3000/api';
+        console.log('🔧 Modo: DESENVOLVIMENTO LOCAL');
+    } else if (IS_RENDER) {
+        API_BASE_URL = window.location.origin + '/api';
+        console.log('🚀 Modo: PRODUÇÃO (Render)');
+    } else {
+        API_BASE_URL = '/api';
+        console.log('⚙️ Modo: FALLBACK');
+    }
+    window.API_BASE_URL = API_BASE_URL;
+    console.log('📡 Host:', window.location.hostname);
+    console.log('🌐 API URL:', API_BASE_URL);
 
-        if (IS_LOCALHOST) {
-            // Desenvolvimento local
-            API_BASE_URL = 'http://localhost:3000/api';
-            console.log('🔧 Modo: DESENVOLVIMENTO LOCAL');
-        } else if (IS_RENDER) {
-            // Produção no Render
-            API_BASE_URL = window.location.origin + '/api';
-            console.log('🚀 Modo: PRODUÇÃO (Render)');
-        } else {
-            // Fallback
-            API_BASE_URL = '/api';
-            console.log('⚙️ Modo: FALLBACK');
+    /* ============================================================
+       ESTADO GLOBAL
+       ============================================================ */
+    let provaIdAtual = null;
+    let correcaoExpandida = false;
+    let dadosResultadoGlobal = null; // guarda o payload principal
+
+    /* ============================================================
+       HELPERS
+       ============================================================ */
+    function stripHtml(html) {
+        if (!html) return '';
+        return String(html).replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
+    }
+
+    function letraDoIndice(i) {
+        return String.fromCharCode(65 + i);
+    }
+
+    /* ============================================================
+       FETCH COM TRATAMENTO DE ERROS
+       ============================================================ */
+    async function fetchComTratamento(url, options = {}) {
+        try {
+            console.log(`🔍 Fetch: ${url}`);
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+            const response = await fetch(url, { ...options, signal: controller.signal });
+            clearTimeout(timeoutId);
+
+            console.log(`📡 Status: ${response.status}`);
+
+            if (!response.ok) {
+                const errorText = await response.text();
+                console.error('Erro HTTP:', response.status, errorText.substring(0, 200));
+
+                if (errorText.includes('<!DOCTYPE') || errorText.includes('<html')) {
+                    throw new Error(`Servidor retornou HTML (erro ${response.status}). Verifique a API.`);
+                }
+
+                let msg = `Erro ${response.status}`;
+                try {
+                    const j = JSON.parse(errorText);
+                    msg = j.error || j.message || msg;
+                } catch { msg = errorText.substring(0, 120) || msg; }
+                throw new Error(msg);
+            }
+
+            const contentType = response.headers.get('content-type') || '';
+            console.log('Content-Type:', contentType);
+
+            if (!contentType.includes('application/json')) {
+                const text = await response.text();
+                if (text.trim().startsWith('<!DOCTYPE') || text.trim().startsWith('<html')) {
+                    throw new Error('Servidor retornou HTML em vez de JSON.');
+                }
+                try { return JSON.parse(text); }
+                catch { throw new Error('Resposta não é JSON válido'); }
+            }
+
+            return await response.json();
+        } catch (error) {
+            console.error('Erro no fetch:', error);
+            if (error.name === 'AbortError') {
+                throw new Error('Timeout: o servidor não respondeu em 15s.');
+            }
+            if (error.message.includes('Failed to fetch')) {
+                throw new Error('Erro de conexão. Verifique sua internet.');
+            }
+            throw error;
+        }
+    }
+
+    /* ============================================================
+       TESTAR CONEXÃO COM API
+       ============================================================ */
+    async function testarConexaoAPI() {
+        try {
+            const endpoints = ['/health', '/status', '/'];
+            for (const ep of endpoints) {
+                try {
+                    const r = await fetch(`${API_BASE_URL}${ep}`, { method: 'GET' });
+                    if (r.ok) { console.log(`✅ API responde em ${ep}`); return true; }
+                } catch { /* tenta próximo */ }
+            }
+            return false;
+        } catch { return false; }
+    }
+
+    /* ============================================================
+       INICIALIZAÇÃO
+       ============================================================ */
+    document.addEventListener('DOMContentLoaded', async function () {
+        console.log('📊 Página de nota do aluno - Inicializando...');
+        console.log('🌐 URL atual:', window.location.href);
+
+        const urlParams = new URLSearchParams(window.location.search);
+        provaIdAtual = urlParams.get('provaId');
+
+        if (!provaIdAtual) {
+            mostrarErro('ID da prova não encontrado na URL. Verifique se você acessou a página corretamente.');
+            return;
+        }
+        console.log('📝 Prova ID:', provaIdAtual);
+
+        const apiOk = await testarConexaoAPI();
+        if (!apiOk) {
+            mostrarErro(
+                'Não foi possível conectar ao servidor. Verifique:<br>' +
+                '1. Se o servidor está rodando<br>' +
+                '2. Sua conexão com a internet<br>' +
+                '3. Se não há bloqueios de firewall'
+            );
+            return;
         }
 
-        // Para debugging
-        console.log('📡 Host:', window.location.hostname);
-        console.log('🌐 API URL:', API_BASE_URL);
+        await verificarAutenticacaoECarregarNota(provaIdAtual);
+    });
 
-        // Exportar para uso global
-        window.API_BASE_URL = API_BASE_URL;
+    /* ============================================================
+       AUTENTICAÇÃO
+       ============================================================ */
+    async function verificarAutenticacaoECarregarNota(provaId) {
+        const token = localStorage.getItem('auth_token');
+        if (!token) {
+            mostrarErro('Usuário não autenticado. Faça login novamente.');
+            setTimeout(() => window.location.href = 'login.html', 3000);
+            return;
+        }
 
-        // Variáveis globais
-        let provaIdAtual = null;
-        let correcaoExpandida = false;
+        try {
+            const data = await fetchComTratamento(`${API_BASE_URL}/auth/me`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
 
-        // Inicialização
-        document.addEventListener('DOMContentLoaded', async function() {
-            console.log('📊 Página de nota do aluno - Inicializando...');
-            
-            // Mostrar informações de debug
-            console.log('🌐 URL atual:', window.location.href);
-            console.log('🏷️ User Agent:', navigator.userAgent);
-            
-            // Obter ID da prova da URL
-            const urlParams = new URLSearchParams(window.location.search);
-            provaIdAtual = urlParams.get('provaId');
-            
-            if (!provaIdAtual) {
-                mostrarErro('ID da prova não encontrado na URL. Verifique se você acessou a página corretamente.');
-                return;
+            if (data.success && data.user && data.user.role === 'aluno') {
+                await carregarNotaProva(provaId);
+            } else {
+                mostrarErro('Acesso negado. Apenas alunos podem ver esta página.');
             }
-            
-            console.log('📝 Prova ID:', provaIdAtual);
-            
-            // Testar conexão com API
-            try {
-                const apiOk = await testarConexaoAPI();
-                if (!apiOk) {
-                    mostrarErro(
-                        'Não foi possível conectar ao servidor. Verifique:<br>' +
-                        '1. Se o servidor está rodando<br>' +
-                        '2. Sua conexão com a internet<br>' +
-                        '3. Se não há bloqueios de firewall'
-                    );
-                    return;
+        } catch (error) {
+            console.error('Erro na autenticação:', error);
+            if (error.message.includes('401') || error.message.includes('403')) {
+                mostrarErro('Sessão expirada. Faça login novamente.');
+                setTimeout(() => window.location.href = 'login.html', 3000);
+            } else {
+                mostrarErro('Erro na autenticação: ' + error.message);
+            }
+        }
+    }
+
+    /* ============================================================
+       CARREGAR NOTA
+       ============================================================ */
+    async function carregarNotaProva(provaId) {
+        try {
+            const token = localStorage.getItem('auth_token');
+            console.log(`📊 Carregando nota da prova ${provaId}...`);
+
+            const data = await fetchComTratamento(
+                `${API_BASE_URL}/aluno/provas/${provaId}/resultado`,
+                { headers: { 'Authorization': `Bearer ${token}` } }
+            );
+
+            if (!data.success) {
+                throw new Error(data.error || data.message || 'Erro ao carregar nota');
+            }
+
+            document.getElementById('loading').style.display = 'none';
+            dadosResultadoGlobal = data;
+
+            if (data.status === 'corrigida' && data.nota !== null && data.nota !== undefined) {
+                mostrarNotaAluno(data, provaId);
+            } else if (data.status === 'pendente') {
+                document.getElementById('semNotaContainer').style.display = 'block';
+                if (data.prova && data.prova.titulo) {
+                    document.getElementById('provaTitulo').textContent = data.prova.titulo;
                 }
-            } catch (error) {
-                console.error('Erro no teste de API:', error);
-                mostrarErro('Erro ao testar conexão com o servidor');
-                return;
+            } else {
+                mostrarErro('Nota não disponível para esta prova.');
             }
-            
-            // Verificar autenticação e carregar nota
-            await verificarAutenticacaoECarregarNota(provaIdAtual);
+        } catch (error) {
+            console.error('Erro ao carregar nota:', error);
+            mostrarErro(`Erro ao carregar sua nota: ${error.message}`);
+        }
+    }
+
+    /* ============================================================
+       MOSTRAR NOTA DO ALUNO
+       ============================================================ */
+    function mostrarNotaAluno(dados, provaId) {
+        const nota = Number(dados.nota);
+        const acertos = dados.acertos;
+        const total = dados.total;
+        const porcentagem = dados.porcentagem;
+        const tempoGasto = dados.tempoGasto;
+        const dataEntrega = dados.dataEntrega;
+
+        let conceito, notaClass, conceitoClass;
+        if (nota >= 9.0)      { conceito = 'Excelente (A)';     notaClass = 'nota-A'; conceitoClass = 'conceito-A'; }
+        else if (nota >= 7.0) { conceito = 'Bom (B)';           notaClass = 'nota-B'; conceitoClass = 'conceito-B'; }
+        else if (nota >= 5.0) { conceito = 'Regular (C)';       notaClass = 'nota-C'; conceitoClass = 'conceito-C'; }
+        else                  { conceito = 'Insuficiente (D)';  notaClass = 'nota-D'; conceitoClass = 'conceito-D'; }
+
+        const dataFormatada = dataEntrega
+            ? new Date(dataEntrega).toLocaleDateString('pt-BR', {
+                day: '2-digit', month: '2-digit', year: 'numeric',
+                hour: '2-digit', minute: '2-digit'
+            })
+            : '--';
+
+        const tempoFormatado = tempoGasto
+            ? `${Math.floor(tempoGasto / 60)}:${String(tempoGasto % 60).padStart(2, '0')} min`
+            : '--';
+
+        document.getElementById('provaTitulo').textContent = dados.prova?.titulo || 'Prova';
+
+        const notaHTML = `
+            <div class="nota-container">
+                <div class="nota-card">
+                    <h2>Sua Nota</h2>
+                    <div class="nota-valor ${notaClass}">${nota.toFixed(1)}</div>
+                    <div class="nota-conceito ${conceitoClass}">${conceito}</div>
+
+                    <div class="prova-info">
+                        <h3><i class="fas fa-info-circle"></i> Detalhes da Prova</h3>
+                        ${acertos !== undefined && total !== undefined ? `
+                        <div class="info-item">
+                            <span>Acertos:</span>
+                            <span><strong>${acertos}/${total}</strong> (${porcentagem}%)</span>
+                        </div>` : ''}
+                        <div class="info-item">
+                            <span>Tempo gasto:</span>
+                            <span>${tempoFormatado}</span>
+                        </div>
+                        <div class="info-item">
+                            <span>Data de realização:</span>
+                            <span>${dataFormatada}</span>
+                        </div>
+                        <div class="info-item">
+                            <span>Status:</span>
+                            <span style="color: #10b981; font-weight: 600;">
+                                <i class="fas fa-check-circle"></i> Nota Liberada
+                            </span>
+                        </div>
+                    </div>
+
+                    <div style="margin-top: 20px; text-align: center;">
+                        <button onclick="carregarCorrecaoProva('${provaId}')" class="btn-ver-correcao">
+                            <i class="fas fa-file-check"></i> Ver Correção da Prova
+                        </button>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        const notaContainer = document.getElementById('notaContainer');
+        notaContainer.innerHTML = notaHTML;
+        notaContainer.style.display = 'block';
+
+        // Carrega correção automaticamente após 800ms
+        setTimeout(() => carregarCorrecaoProva(provaId), 800);
+    }
+
+    /* ============================================================
+       MOSTRAR ERRO
+       ============================================================ */
+    function mostrarErro(mensagem, debugInfo = null) {
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('notaContainer').style.display = 'none';
+        document.getElementById('semNotaContainer').style.display = 'none';
+        document.getElementById('correcaoContainer').style.display = 'none';
+
+        let debugHTML = '';
+        if (debugInfo) {
+            debugHTML = `
+                <div class="debug-info" style="text-align: left; margin-top: 15px;">
+                    <button class="debug-toggle" onclick="toggleDebugInfo()">
+                        <i class="fas fa-chevron-down"></i> Mostrar detalhes técnicos
+                    </button>
+                    <div id="debugContent" class="debug-content" style="display: none; margin-top: 10px;">
+                        <pre style="background: #f3f4f6; padding: 10px; border-radius: 5px; font-size: 12px; overflow: auto;">${JSON.stringify(debugInfo, null, 2)}</pre>
+                    </div>
+                </div>`;
+        }
+
+        const currentUrl = window.location.href;
+        const errorHTML = `
+            <div style="text-align: center; padding: 40px;">
+                <i class="fas fa-exclamation-triangle" style="font-size: 4rem; color: #ef4444; margin-bottom: 20px;"></i>
+                <h2 style="color: #7f1d1d; margin-bottom: 15px;">Ops! Algo deu errado</h2>
+                <div style="background: #fef2f2; border: 2px solid #fecaca; border-radius: 10px; padding: 20px; margin-bottom: 20px; display: inline-block; text-align: left; max-width: 600px;">
+                    <p style="color: #7f1d1d; margin-bottom: 10px;">${mensagem}</p>
+                    <hr style="margin: 15px 0; border-color: #fca5a5;">
+                    <p style="color: #6b7280; font-size: 0.9rem; margin-bottom: 5px;">
+                        <strong>URL atual:</strong><br>
+                        <code style="background: #f3f4f6; padding: 2px 5px; border-radius: 3px; font-size: 0.85rem; word-break: break-all;">${currentUrl}</code>
+                    </p>
+                    <p style="color: #6b7280; font-size: 0.9rem; margin-bottom: 5px;">
+                        <strong>API URL:</strong><br>
+                        <code style="background: #f3f4f6; padding: 2px 5px; border-radius: 3px; font-size: 0.85rem;">${API_BASE_URL}</code>
+                    </p>
+                    <p style="color: #6b7280; font-size: 0.9rem;">
+                        <strong>Prova ID:</strong> ${provaIdAtual || 'Não encontrado'}
+                    </p>
+                </div>
+                ${debugHTML}
+                <div style="display: flex; gap: 10px; justify-content: center; margin-top: 30px; flex-wrap: wrap;">
+                    <button onclick="window.history.back()" class="btn-secondary">
+                        <i class="fas fa-arrow-left"></i> Voltar
+                    </button>
+                    <button onclick="location.reload()" style="padding: 12px 24px; background: #f59e0b; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                        <i class="fas fa-redo"></i> Tentar Novamente
+                    </button>
+                    <a href="aluno.html" style="padding: 12px 24px; background: #4f46e5; color: white; text-decoration: none; border-radius: 8px; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                        <i class="fas fa-home"></i> Painel do Aluno
+                    </a>
+                </div>
+            </div>`;
+
+        const errContainer = document.getElementById('errorContainer');
+        errContainer.innerHTML = errorHTML;
+        errContainer.style.display = 'block';
+    }
+
+    function toggleDebugInfo() {
+        const debugContent = document.getElementById('debugContent');
+        const toggleBtn = document.querySelector('.debug-toggle');
+        if (!debugContent || !toggleBtn) return;
+
+        if (debugContent.style.display === 'none') {
+            debugContent.style.display = 'block';
+            toggleBtn.innerHTML = '<i class="fas fa-chevron-up"></i> Ocultar detalhes técnicos';
+        } else {
+            debugContent.style.display = 'none';
+            toggleBtn.innerHTML = '<i class="fas fa-chevron-down"></i> Mostrar detalhes técnicos';
+        }
+    }
+
+    /* ============================================================
+       CARREGAR CORREÇÃO (MC + DISCURSIVAS)
+       ============================================================ */
+    async function carregarCorrecaoProva(provaIdParam = null) {
+        const provaId = provaIdParam || provaIdAtual;
+        if (!provaId) { mostrarErro('ID da prova não disponível'); return; }
+
+        const container = document.getElementById('correcaoContainer');
+
+        // Toggle se já estiver expandida
+        if (correcaoExpandida) {
+            const content = document.getElementById('correcaoContent');
+            const toggleBtn = document.querySelector('.btn-ver-correcao');
+            if (content) {
+                if (content.style.display === 'none') {
+                    content.style.display = 'block';
+                    if (toggleBtn) {
+                        toggleBtn.innerHTML = '<i class="fas fa-chevron-up"></i> Ocultar Correção';
+                        toggleBtn.classList.add('expanded');
+                    }
+                } else {
+                    content.style.display = 'none';
+                    if (toggleBtn) {
+                        toggleBtn.innerHTML = '<i class="fas fa-chevron-down"></i> Ver Correção Completa';
+                        toggleBtn.classList.remove('expanded');
+                    }
+                }
+            }
+            return;
+        }
+
+        container.innerHTML = `
+            <div style="text-align: center; padding: 30px;">
+                <i class="fas fa-spinner fa-spin" style="font-size: 2rem; color: #4f46e5; margin-bottom: 15px;"></i>
+                <p>Carregando correção da prova...</p>
+            </div>`;
+        container.style.display = 'block';
+
+        try {
+            const token = localStorage.getItem('auth_token');
+
+            // 1) Tenta rota dedicada de correção detalhada
+            let data = null;
+            try {
+                data = await fetchComTratamento(
+                    `${API_BASE_URL}/aluno/provas/${provaId}/correcao-detalhada`,
+                    { headers: { 'Authorization': `Bearer ${token}` } }
+                );
+            } catch (e) {
+                console.warn('Rota dedicada falhou, tentando montagem alternativa:', e.message);
+            }
+
+            // 2) Fallback: monta a partir de /provas/:id + /resultado
+            if (!data || !data.success) {
+                data = await montarCorrecaoAlternativa(provaId, token);
+            }
+
+            if (!data || !data.success) {
+                throw new Error(data?.error || 'Não foi possível montar a correção');
+            }
+
+            mostrarCorrecaoProva(data);
+            correcaoExpandida = true;
+        } catch (error) {
+            console.error('Erro ao carregar correção:', error);
+            container.innerHTML = `
+                <div style="text-align: center; padding: 20px; color: #6b7280;">
+                    <i class="fas fa-exclamation-circle" style="font-size: 2rem; margin-bottom: 15px;"></i>
+                    <p>Correção detalhada não disponível.</p>
+                    <p style="font-size: 0.9rem;">${error.message}</p>
+                </div>`;
+        }
+    }
+
+    /* ============================================================
+       MONTAGEM ALTERNATIVA DA CORREÇÃO (fallback)
+       ============================================================ */
+    async function montarCorrecaoAlternativa(provaId, token) {
+        const [resProva, resResultado] = await Promise.all([
+            fetchComTratamento(`${API_BASE_URL}/provas/${provaId}`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            }),
+            fetchComTratamento(`${API_BASE_URL}/aluno/provas/${provaId}/resultado`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            })
+        ]);
+
+        if (!resProva.success) throw new Error(resProva.error || 'Erro ao carregar gabarito');
+        if (!resResultado.success) throw new Error(resResultado.error || 'Erro ao carregar respostas');
+
+        return {
+            success: true,
+            prova: resProva.prova,
+            questoes: resProva.questoes,
+            respostasAluno: resResultado.respostas || [],
+            resultadoDetalhado: resResultado.resultadoDetalhado || [],
+            nota: resResultado.nota,
+            acertos: resResultado.acertos,
+            total: resResultado.total
+        };
+    }
+
+    /* ============================================================
+       RENDERIZAR CORREÇÃO COMPLETA
+       ============================================================ */
+    function mostrarCorrecaoProva(dados) {
+        const prova = dados.prova || {};
+        const questoes = dados.questoes || dados.gabarito || [];
+        const respostasAluno = dados.respostasAluno || [];
+        const resultadoDetalhado = dados.resultadoDetalhado || [];
+        const nota = dados.nota;
+        const acertos = dados.acertos || 0;
+        const total = dados.total || questoes.length;
+
+        const totalQuestoes = questoes.length || 1;
+        const porcentagemAcertos = ((acertos / totalQuestoes) * 100).toFixed(1);
+
+        // Contagem de discursivas
+        const totalDiscursivas = questoes.filter(q => q.tipo === 'discursiva').length;
+        const discursivasCorrigidas = (resultadoDetalhado || [])
+            .filter(d => d.tipo === 'discursiva' && d.corrigida).length;
+        const discursivasPendentes = totalDiscursivas - discursivasCorrigidas;
+
+        let correcaoHTML = `
+            <div class="correcao-header">
+                <h3><i class="fas fa-file-check"></i> Correção da Prova</h3>
+                <button onclick="toggleCorrecao()" class="correcao-toggle">
+                    <i class="fas fa-chevron-up"></i> Ocultar
+                </button>
+            </div>
+
+            <div id="correcaoContent" class="correcao-content show">
+                <div class="correcao-stats">
+                    <div class="stat-item">
+                        <div class="stat-number">${acertos}/${totalQuestoes}</div>
+                        <div class="stat-label">Acertos/Total</div>
+                    </div>
+                    <div class="stat-item">
+                        <div class="stat-number">${porcentagemAcertos}%</div>
+                        <div class="stat-label">Taxa de Acerto</div>
+                    </div>
+                    ${totalDiscursivas > 0 ? `
+                    <div class="stat-item">
+                        <div class="stat-number">${discursivasCorrigidas}/${totalDiscursivas}</div>
+                        <div class="stat-label">Discursivas corrigidas</div>
+                    </div>` : ''}
+                    <div class="stat-item">
+                        <div class="stat-number">${nota != null ? Number(nota).toFixed(1) : '--'}</div>
+                        <div class="stat-label">Nota Final</div>
+                    </div>
+                </div>
+        `;
+
+        if (discursivasPendentes > 0) {
+            correcaoHTML += `
+                <div style="background:#fef3c7; border-left:4px solid #f59e0b; padding:12px 16px; border-radius:8px; margin:15px 0; color:#92400e;">
+                    <i class="fas fa-exclamation-triangle"></i>
+                    <strong>Atenção:</strong> ${discursivasPendentes} questão(ões) discursiva(s) ainda aguardam correção do professor.
+                </div>
+            `;
+        }
+
+        correcaoHTML += `
+                <h3 style="color: #4b5563; margin: 25px 0 15px 0;">
+                    <i class="fas fa-list-check"></i> Questões Corrigidas
+                </h3>
+        `;
+
+        questoes.forEach((q, index) => {
+            if (q.tipo === 'discursiva') {
+                correcaoHTML += renderizarDiscursivaCorrigida(q, index, resultadoDetalhado);
+            } else {
+                correcaoHTML += renderizarMCCorrigida(q, index, respostasAluno, resultadoDetalhado);
+            }
         });
 
-        // Verificar autenticação e carregar nota
-        async function verificarAutenticacaoECarregarNota(provaId) {
-            const token = localStorage.getItem('auth_token');
-            
-            if (!token) {
-                mostrarErro('Usuário não autenticado. Faça login novamente.');
-                setTimeout(() => {
-                    window.location.href = 'login.html';
-                }, 3000);
-                return;
-            }
-            
-            try {
-                // Verificar se o usuário é aluno
-                const response = await fetch('/api/auth/me', {
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                });
-                
-                if (!response.ok) {
-                    throw new Error('Erro na autenticação');
-                }
-                
-                // Verificar se a resposta é JSON
-                const contentType = response.headers.get('content-type');
-                if (!contentType || !contentType.includes('application/json')) {
-                    throw new Error('Resposta inválida do servidor');
-                }
-                
-                const data = await response.json();
-                
-                if (data.success && data.user.role === 'aluno') {
-                    // Carregar nota da prova
-                    await carregarNotaProva(provaId);
-                } else {
-                    mostrarErro('Acesso negado. Apenas alunos podem ver esta página.');
-                }
-                
-            } catch (error) {
-                console.error('Erro na autenticação:', error);
-                
-                // Verificar tipo específico de erro
-                if (error.message.includes('JSON') || error.message.includes('parse')) {
-                    mostrarErro('Erro no formato dos dados. Tente novamente mais tarde.');
-                } else if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
-                    mostrarErro('Erro de conexão. Verifique sua internet e tente novamente.');
-                } else {
-                    mostrarErro('Erro na autenticação. Faça login novamente.');
-                    setTimeout(() => {
-                        window.location.href = 'login.html';
-                    }, 3000);
-                }
-            }
-        }
-
-        // Atualize a função carregarNotaProva para usar fetchComTratamento:
-        async function carregarNotaProva(provaId) {
-            try {
-                const token = localStorage.getItem('auth_token');
-                
-                console.log(`📊 Carregando nota da prova ${provaId}...`);
-                
-                const data = await fetchComTratamento(`${API_BASE_URL}/aluno/provas/${provaId}/resultado`, {
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                });
-                
-                if (data.success) {
-                    // Esconder loading
-                    document.getElementById('loading').style.display = 'none';
-                    
-                    if (data.status === 'corrigida' && data.nota !== null && data.nota !== undefined) {
-                        // Mostrar nota do aluno
-                        mostrarNotaAluno(data, provaId);
-                    } else if (data.status === 'pendente') {
-                        // Mostrar mensagem de aguardando correção
-                        document.getElementById('semNotaContainer').style.display = 'block';
-                        if (data.prova && data.prova.titulo) {
-                            document.getElementById('provaTitulo').textContent = data.prova.titulo;
-                        }
-                    } else {
-                        mostrarErro('Nota não disponível para esta prova.');
-                    }
-                    
-                } else {
-                    throw new Error(data.error || data.message || 'Erro ao carregar nota');
-                }
-                
-            } catch (error) {
-                console.error('Erro ao carregar nota:', error);
-                mostrarErro(`Erro ao carregar sua nota: ${error.message}`);
-            }
-        }
-
-        // Atualize a verificação de autenticação:
-        async function verificarAutenticacaoECarregarNota(provaId) {
-            const token = localStorage.getItem('auth_token');
-            
-            if (!token) {
-                mostrarErro('Usuário não autenticado. Faça login novamente.');
-                setTimeout(() => {
-                    window.location.href = 'login.html';
-                }, 3000);
-                return;
-            }
-            
-            try {
-                // Verificar se o usuário é aluno
-                const data = await fetchComTratamento('/api/auth/me', {
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                });
-                
-                if (data.success && data.user.role === 'aluno') {
-                    // Carregar nota da prova
-                    await carregarNotaProva(provaId);
-                } else {
-                    mostrarErro('Acesso negado. Apenas alunos podem ver esta página.');
-                }
-                
-            } catch (error) {
-                console.error('Erro na autenticação:', error);
-                
-                // Tratamento específico de erros
-                if (error.message.includes('HTTP 401') || error.message.includes('HTTP 403')) {
-                    mostrarErro('Sessão expirada. Faça login novamente.');
-                    setTimeout(() => {
-                        window.location.href = 'login.html';
-                    }, 3000);
-                } else if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
-                    mostrarErro('Erro de conexão. Verifique sua internet.');
-                } else {
-                    mostrarErro('Erro na autenticação: ' + error.message);
-                }
-            }
-        }
-
-        // Função auxiliar para fetch com tratamento de erros robusto
-        async function fetchComTratamento(url, options = {}) {
-            try {
-                console.log(`🔍 Fetch para: ${url}`);
-                
-                // Adicionar timeout
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 segundos
-                
-                const response = await fetch(url, {
-                    ...options,
-                    signal: controller.signal
-                });
-                
-                clearTimeout(timeoutId);
-                
-                console.log(`📡 Resposta status: ${response.status}`);
-                
-                // Verificar status HTTP
-                if (!response.ok) {
-                    const errorText = await response.text();
-                    console.error('Erro HTTP:', response.status, errorText.substring(0, 200));
-                    
-                    // Verificar se é HTML (página de erro)
-                    if (errorText.includes('<!DOCTYPE') || errorText.includes('<html')) {
-                        throw new Error(`Servidor retornou página HTML (erro ${response.status}). Verifique se a API está funcionando.`);
-                    }
-                    
-                    let errorMessage = `Erro ${response.status}`;
-                    try {
-                        // Tentar parsear como JSON
-                        const errorJson = JSON.parse(errorText);
-                        errorMessage = errorJson.error || errorJson.message || errorText.substring(0, 100);
-                    } catch {
-                        errorMessage = errorText.substring(0, 100);
-                    }
-                    
-                    throw new Error(errorMessage);
-                }
-                
-                // Verificar tipo de conteúdo
-                const contentType = response.headers.get('content-type') || '';
-                console.log('Content-Type:', contentType);
-                
-                if (!contentType.includes('application/json')) {
-                    // Se não for JSON, ler como texto
-                    const textResponse = await response.text();
-                    
-                    // Verificar se é HTML
-                    if (textResponse.trim().startsWith('<!DOCTYPE') || textResponse.trim().startsWith('<html')) {
-                        throw new Error('Servidor retornou HTML em vez de JSON. Verifique a rota da API.');
-                    }
-                    
-                    // Tentar converter para JSON (caso seja JSON sem header correto)
-                    try {
-                        const jsonData = JSON.parse(textResponse);
-                        return jsonData;
-                    } catch (parseError) {
-                        console.error('Texto recebido:', textResponse.substring(0, 200));
-                        throw new Error('Resposta não é JSON válido');
-                    }
-                }
-                
-                // É JSON, parsear normalmente
-                return await response.json();
-                
-            } catch (error) {
-                console.error('Erro no fetch:', error);
-                
-                // Melhorar mensagens de erro
-                if (error.name === 'AbortError') {
-                    throw new Error('Timeout: O servidor não respondeu em 10 segundos');
-                } else if (error.message.includes('Failed to fetch')) {
-                    throw new Error('Erro de conexão. Verifique sua internet e se o servidor está rodando.');
-                } else if (error.message.includes('NetworkError')) {
-                    throw new Error('Erro de rede. Verifique sua conexão.');
-                }
-                
-                throw error;
-            }
-        }
-        // Função para testar a conexão com a API
-        async function testarConexaoAPI() {
-            try {
-                console.log('🔍 Testando conexão com a API...');
-                
-                // Teste mais simples e direto
-                const testResponse = await fetch(`${API_BASE_URL}/health`, {
-                    method: 'GET',
-                    headers: {
-                        'Accept': 'application/json'
-                    }
-                }).catch(() => null);
-                
-                if (!testResponse) {
-                    console.warn('❌ API não responde');
-                    return false;
-                }
-                
-                console.log('Status do teste:', testResponse.status);
-                
-                // Tentar diferentes endpoints de teste
-                const endpoints = ['/health', '/status', '/', '/api'];
-                
-                for (const endpoint of endpoints) {
-                    try {
-                        const test = await fetch(`${API_BASE_URL}${endpoint}`);
-                        if (test.ok) {
-                            console.log(`✅ API responde em ${endpoint}`);
-                            return true;
-                        }
-                    } catch {
-                        continue;
-                    }
-                }
-                
-                return false;
-                
-            } catch (error) {
-                console.error('Erro no teste de API:', error);
-                return false;
-            }
-        }
-        // Carregar nota da prova
-        async function carregarNotaProva(provaId) {
-            try {
-                const token = localStorage.getItem('auth_token');
-                
-                console.log(`📊 Carregando nota da prova ${provaId}...`);
-                
-                const response = await fetch(`${API_BASE_URL}/aluno/provas/${provaId}/resultado`, {
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                });
-                
-                // Verificar se a resposta está ok
-                if (!response.ok) {
-                    const errorText = await response.text();
-                    console.error('Erro HTTP:', response.status, errorText);
-                    
-                    // Tentar entender o tipo de erro
-                    if (response.status === 404) {
-                        throw new Error('Prova não encontrada ou você ainda não realizou esta prova.');
-                    } else if (response.status === 401 || response.status === 403) {
-                        throw new Error('Sessão expirada. Faça login novamente.');
-                        setTimeout(() => {
-                            window.location.href = 'login.html';
-                        }, 3000);
-                        return;
-                    } else {
-                        throw new Error(`Erro ${response.status}: ${response.statusText}`);
-                    }
-                }
-                
-                // Tentar parsear como JSON
-                let data;
-                try {
-                    const responseText = await response.text();
-                    console.log('Resposta bruta:', responseText.substring(0, 200)); // Log para debug
-                    
-                    if (!responseText.trim()) {
-                        throw new Error('Resposta vazia do servidor');
-                    }
-                    
-                    data = JSON.parse(responseText);
-                } catch (parseError) {
-                    console.error('Erro ao parsear JSON:', parseError);
-                    throw new Error('Resposta inválida do servidor. Formato de dados incorreto.');
-                }
-                
-                if (data.success) {
-                    // Esconder loading
-                    document.getElementById('loading').style.display = 'none';
-                    
-                    if (data.status === 'corrigida' && data.nota !== null && data.nota !== undefined) {
-                        // Mostrar nota do aluno
-                        mostrarNotaAluno(data, provaId);
-                    } else if (data.status === 'pendente') {
-                        // Mostrar mensagem de aguardando correção
-                        document.getElementById('semNotaContainer').style.display = 'block';
-                        if (data.prova && data.prova.titulo) {
-                            document.getElementById('provaTitulo').textContent = data.prova.titulo;
-                        }
-                    } else {
-                        mostrarErro('Nota não disponível para esta prova.');
-                    }
-                    
-                } else {
-                    throw new Error(data.error || data.message || 'Erro ao carregar nota');
-                }
-                
-            } catch (error) {
-                console.error('Erro ao carregar nota:', error);
-                mostrarErro(`Erro ao carregar sua nota: ${error.message}`);
-            }
-        }
-
-        // Mostrar nota do aluno
-        function mostrarNotaAluno(dados, provaId) {
-            const nota = dados.nota;
-            const acertos = dados.acertos;
-            const total = dados.total;
-            const porcentagem = dados.porcentagem;
-            const tempoGasto = dados.tempoGasto;
-            const dataEntrega = dados.dataEntrega;
-            
-            // Determinar conceito baseado na nota
-            let conceito, notaClass, conceitoClass;
-            
-            if (nota >= 9.0) {
-                conceito = "Excelente (A)";
-                notaClass = "nota-A";
-                conceitoClass = "conceito-A";
-            } else if (nota >= 7.0) {
-                conceito = "Bom (B)";
-                notaClass = "nota-B";
-                conceitoClass = "conceito-B";
-            } else if (nota >= 5.0) {
-                conceito = "Regular (C)";
-                notaClass = "nota-C";
-                conceitoClass = "conceito-C";
-            } else {
-                conceito = "Insuficiente (D)";
-                notaClass = "nota-D";
-                conceitoClass = "conceito-D";
-            }
-            
-            // Formatar data
-            const dataFormatada = dataEntrega ? 
-                new Date(dataEntrega).toLocaleDateString('pt-BR', {
-                    day: '2-digit',
-                    month: '2-digit',
-                    year: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit'
-                }) : '--';
-            
-            // Formatar tempo gasto
-            const tempoFormatado = tempoGasto ? 
-                `${Math.floor(tempoGasto / 60)}:${(tempoGasto % 60).toString().padStart(2, '0')} min` : 
-                '--';
-            
-            // Atualizar título da prova
-            document.getElementById('provaTitulo').textContent = dados.prova?.titulo || 'Prova';
-            
-            // Criar HTML da nota
-            const notaHTML = `
-                <div class="nota-container">
-                    <div class="nota-card">
-                        <h2>Sua Nota</h2>
-                        <div class="nota-valor ${notaClass}">${nota.toFixed(1)}</div>
-                        <div class="nota-conceito ${conceitoClass}">${conceito}</div>
-                        
-                        <div class="prova-info">
-                            <h3><i class="fas fa-info-circle"></i> Detalhes da Prova</h3>
-                            
-                            ${acertos !== undefined && total !== undefined ? `
-                            <div class="info-item">
-                                <span>Acertos:</span>
-                                <span><strong>${acertos}/${total}</strong> (${porcentagem}%)</span>
-                            </div>
-                            ` : ''}
-                            
-                            <div class="info-item">
-                                <span>Tempo gasto:</span>
-                                <span>${tempoFormatado}</span>
-                            </div>
-                            
-                            <div class="info-item">
-                                <span>Data de realização:</span>
-                                <span>${dataFormatada}</span>
-                            </div>
-                            
-                            <div class="info-item">
-                                <span>Status:</span>
-                                <span style="color: #10b981; font-weight: 600;">
-                                    <i class="fas fa-check-circle"></i> Nota Liberada
-                                </span>
-                            </div>
-                        </div>
-                        
-                        <div style="margin-top: 20px; text-align: center;">
-                            <button onclick="carregarCorrecaoProva('${provaId}')" class="btn-ver-correcao">
-                                <i class="fas fa-file-check"></i> Ver Correção da Prova
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            `;
-            
-            // Inserir no container
-            document.getElementById('notaContainer').innerHTML = notaHTML;
-            document.getElementById('notaContainer').style.display = 'block';
-            
-            // Se já houver dados de correção, carregar automaticamente
-            if (dados.resultadoDetalhado || dados.respostas) {
-                setTimeout(() => {
-                    carregarCorrecaoProva(provaId);
-                }, 1000);
-            }
-        }
-
-        // Mostrar mensagem de erro
-        function mostrarErro(mensagem, debugInfo = null) {
-            document.getElementById('loading').style.display = 'none';
-            document.getElementById('notaContainer').style.display = 'none';
-            document.getElementById('semNotaContainer').style.display = 'none';
-            
-            let debugHTML = '';
-            if (debugInfo) {
-                debugHTML = `
-                    <div class="debug-info" style="text-align: left;">
-                        <button class="debug-toggle" onclick="toggleDebugInfo()">
-                            <i class="fas fa-chevron-down"></i> Mostrar detalhes técnicos
-                        </button>
-                        <div id="debugContent" class="debug-content" style="display: none; margin-top: 10px;">
-                            <pre style="background: #f3f4f6; padding: 10px; border-radius: 5px; font-size: 12px; overflow: auto;">${JSON.stringify(debugInfo, null, 2)}</pre>
-                        </div>
-                    </div>
-                `;
-            }
-            
-            // Adicionar informações de URL atual
-            const currentUrl = window.location.href;
-            
-            const errorHTML = `
-                <div style="text-align: center; padding: 40px;">
-                    <i class="fas fa-exclamation-triangle" style="font-size: 4rem; color: #ef4444; margin-bottom: 20px;"></i>
-                    <h2 style="color: #7f1d1d; margin-bottom: 15px;">Ops! Algo deu errado</h2>
-                    <div style="background: #fef2f2; border: 2px solid #fecaca; border-radius: 10px; padding: 20px; margin-bottom: 20px; display: inline-block; text-align: left; max-width: 600px;">
-                        <p style="color: #7f1d1d; margin-bottom: 10px;">${mensagem}</p>
-                        <hr style="margin: 15px 0; border-color: #fca5a5;">
-                        <p style="color: #6b7280; font-size: 0.9rem; margin-bottom: 5px;">
-                            <strong>URL atual:</strong><br>
-                            <code style="background: #f3f4f6; padding: 2px 5px; border-radius: 3px; font-size: 0.85rem; word-break: break-all;">${currentUrl}</code>
-                        </p>
-                        <p style="color: #6b7280; font-size: 0.9rem; margin-bottom: 5px;">
-                            <strong>API URL:</strong><br>
-                            <code style="background: #f3f4f6; padding: 2px 5px; border-radius: 3px; font-size: 0.85rem;">${API_BASE_URL}</code>
-                        </p>
-                        <p style="color: #6b7280; font-size: 0.9rem;">
-                            <strong>Prova ID:</strong> ${provaIdAtual || 'Não encontrado'}
-                        </p>
-                    </div>
-                    
-                    ${debugHTML}
-                    
-                    <div style="display: flex; gap: 10px; justify-content: center; margin-top: 30px; flex-wrap: wrap;">
-                        <button onclick="window.history.back()" class="btn-secondary">
-                            <i class="fas fa-arrow-left"></i> Voltar
-                        </button>
-                        <button onclick="location.reload()" style="padding: 12px 24px; background: #f59e0b; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
-                            <i class="fas fa-redo"></i> Tentar Novamente
-                        </button>
-                        <a href="aluno.html" style="padding: 12px 24px; background: #4f46e5; color: white; text-decoration: none; border-radius: 8px; font-weight: 600; display: flex; align-items: center; gap: 8px;">
-                            <i class="fas fa-home"></i> Painel do Aluno
-                        </a>
-                    </div>
-                </div>
-            `;
-            
-            document.getElementById('errorContainer').innerHTML = errorHTML;
-            document.getElementById('errorContainer').style.display = 'block';
-        }
-
-        // Função para mostrar/ocultar debug info
-        function toggleDebugInfo() {
-            const debugContent = document.getElementById('debugContent');
-            const toggleBtn = document.querySelector('.debug-toggle i');
-            
-            if (debugContent.style.display === 'none') {
-                debugContent.style.display = 'block';
-                toggleBtn.className = 'fas fa-chevron-up';
-                document.querySelector('.debug-toggle').innerHTML = '<i class="fas fa-chevron-up"></i> Ocultar detalhes técnicos';
-            } else {
-                debugContent.style.display = 'none';
-                toggleBtn.className = 'fas fa-chevron-down';
-                document.querySelector('.debug-toggle').innerHTML = '<i class="fas fa-chevron-down"></i> Mostrar detalhes técnicos';
-            }
-        }
-
-        // Função para mostrar/ocultar debug info
-        function toggleDebugInfo() {
-            const debugContent = document.getElementById('debugContent');
-            const toggleBtn = document.querySelector('.debug-toggle');
-            
-            if (debugContent.classList.contains('show')) {
-                debugContent.classList.remove('show');
-                toggleBtn.innerHTML = '<i class="fas fa-chevron-down"></i> Mostrar detalhes';
-            } else {
-                debugContent.classList.add('show');
-                toggleBtn.innerHTML = '<i class="fas fa-chevron-up"></i> Ocultar detalhes';
-            }
-        }
-            
-            // Coletar informações de debug
-            const debugInfo = {
-                timestamp: new Date().toISOString(),
-                provaId: provaIdAtual,
-                apiUrl: API_BASE_URL,
-                error: error.message,
-                errorType: error.name,
-                stack: error.stack
-            };
-            
-            mostrarErro(`Erro ao carregar sua nota: ${error.message}`, debugInfo);
-
-        // Função para carregar a correção da prova
-        async function carregarCorrecaoProva(provaIdParam = null) {
-            try {
-                const token = localStorage.getItem('auth_token');
-                const provaId = provaIdParam || provaIdAtual;
-                
-                if (!provaId) {
-                    mostrarErro('ID da prova não disponível');
-                    return;
-                }
-                
-                // Se já estiver expandida, apenas mostrar/ocultar
-                if (correcaoExpandida) {
-                    const content = document.getElementById('correcaoContent');
-                    const toggleBtn = document.querySelector('.btn-ver-correcao');
-                    
-                    if (content.style.display === 'none') {
-                        content.style.display = 'block';
-                        if (toggleBtn) {
-                            toggleBtn.innerHTML = '<i class="fas fa-chevron-up"></i> Ocultar Correção';
-                            toggleBtn.classList.add('expanded');
-                        }
-                    } else {
-                        content.style.display = 'none';
-                        if (toggleBtn) {
-                            toggleBtn.innerHTML = '<i class="fas fa-chevron-down"></i> Ver Correção Completa';
-                            toggleBtn.classList.remove('expanded');
-                        }
-                    }
-                    return;
-                }
-                
-                // Mostrar loading na correção
-                document.getElementById('correcaoContainer').innerHTML = `
-                    <div style="text-align: center; padding: 30px;">
-                        <i class="fas fa-spinner fa-spin" style="font-size: 2rem; color: #4f46e5; margin-bottom: 15px;"></i>
-                        <p>Carregando correção da prova...</p>
-                    </div>
-                `;
-                document.getElementById('correcaoContainer').style.display = 'block';
-                
-                // Tentar buscar correção detalhada
-                const response = await fetch(`${API_BASE_URL}/aluno/provas/${provaId}/correcao-detalhada`, {
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                });
-                
-                if (!response.ok) {
-                    // Se não houver rota específica, buscar dados combinados
-                    await carregarCorrecaoAlternativa(provaId);
-                    return;
-                }
-                
-                const data = await response.json();
-                
-                if (data.success) {
-                    mostrarCorrecaoProva(data);
-                    correcaoExpandida = true;
-                } else {
-                    throw new Error(data.error || 'Erro ao carregar correção');
-                }
-                
-            } catch (error) {
-                console.error('Erro ao carregar correção:', error);
-                document.getElementById('correcaoContainer').innerHTML = `
-                    <div style="text-align: center; padding: 20px; color: #6b7280;">
-                        <i class="fas fa-exclamation-circle" style="font-size: 2rem; margin-bottom: 15px;"></i>
-                        <p>Correção detalhada não disponível.</p>
-                        <p style="font-size: 0.9rem;">${error.message}</p>
-                    </div>
-                `;
-            }
-        }
-
-        // Função alternativa para carregar correção
-        async function carregarCorrecaoAlternativa(provaId) {
-            try {
-                const token = localStorage.getItem('auth_token');
-                
-                // Buscar gabarito da prova
-                const respostaProva = await fetch(`${API_BASE_URL}/provas/${provaId}`, {
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                });
-                
-                if (!respostaProva.ok) {
-                    throw new Error('Não foi possível carregar o gabarito');
-                }
-                
-                const dadosProva = await respostaProva.json();
-                
-                if (!dadosProva.success) {
-                    throw new Error(dadosProva.error || 'Erro ao carregar gabarito');
-                }
-                
-                // Buscar respostas do aluno
-                const respostaAluno = await fetch(`${API_BASE_URL}/aluno/provas/${provaId}/resultado`, {
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                });
-                
-                const dadosAluno = await respostaAluno.json();
-                
-                if (!dadosAluno.success) {
-                    throw new Error(dadosAluno.error || 'Erro ao carregar respostas');
-                }
-                
-                // Combinar dados para criar a correção
-                const correcaoData = {
-                    success: true,
-                    prova: dadosProva.prova,
-                    questoes: dadosProva.questoes,
-                    respostasAluno: dadosAluno.respostas || [],
-                    resultadoDetalhado: dadosAluno.resultadoDetalhado || [],
-                    nota: dadosAluno.nota,
-                    acertos: dadosAluno.acertos,
-                    total: dadosAluno.total
-                };
-                
-                mostrarCorrecaoProva(correcaoData);
-                correcaoExpandida = true;
-                
-            } catch (error) {
-                throw error;
-            }
-        }
-
-        // Função para mostrar a correção da prova
-        function mostrarCorrecaoProva(dados) {
-            const prova = dados.prova;
-            const questoes = dados.questoes || dados.gabarito;
-            const respostasAluno = dados.respostasAluno;
-            const resultadoDetalhado = dados.resultadoDetalhado;
-            const nota = dados.nota;
-            const acertos = dados.acertos;
-            const total = dados.total;
-            
-            // Calcular estatísticas
-            const totalQuestoes = questoes.length;
-            const acertosCalculados = acertos || 0;
-            const porcentagemAcertos = ((acertosCalculados / totalQuestoes) * 100).toFixed(1);
-            
-            // Gerar HTML da correção
-            let correcaoHTML = `
-                <div class="correcao-header">
-                    <h3><i class="fas fa-file-check"></i> Correção da Prova</h3>
-                    <button onclick="toggleCorrecao()" class="correcao-toggle">
-                        <i class="fas fa-chevron-up"></i> Ocultar
-                    </button>
-                </div>
-                
-                <div id="correcaoContent" class="correcao-content show">
-                    <div class="correcao-stats">
-                        <div class="stat-item">
-                            <div class="stat-number">${acertosCalculados}/${totalQuestoes}</div>
-                            <div class="stat-label">Acertos/Total</div>
-                        </div>
-                        <div class="stat-item">
-                            <div class="stat-number">${porcentagemAcertos}%</div>
-                            <div class="stat-label">Taxa de Acerto</div>
-                        </div>
-                        <div class="stat-item">
-                            <div class="stat-number">${nota ? nota.toFixed(1) : '--'}</div>
-                            <div class="stat-label">Nota Final</div>
-                        </div>
-                    </div>
-                    
-                    <h3 style="color: #4b5563; margin: 25px 0 15px 0;">
-                        <i class="fas fa-list-check"></i> Questões Corrigidas
-                    </h3>
-            `;
-            
-            // Processar cada questão
-            questoes.forEach((questao, index) => {
-                const numero = index + 1;
-                let respostaAluno = null;
-                let respostaCorreta = null;
-                let isCorreta = false;
-                let explicacao = questao.explicacao;
-                
-                // Determinar resposta do aluno
-                if (resultadoDetalhado && resultadoDetalhado[index]) {
-                    respostaAluno = resultadoDetalhado[index].respostaAluno;
-                    respostaCorreta = resultadoDetalhado[index].respostaCorreta;
-                    isCorreta = resultadoDetalhado[index].correto || false;
-                } else if (respostasAluno && respostasAluno[index]) {
-                    respostaAluno = respostasAluno[index];
-                    respostaCorreta = String.fromCharCode(65 + questao.respostaCorreta);
-                    isCorreta = respostaAluno.toUpperCase() === respostaCorreta;
-                } else {
-                    respostaAluno = 'Não respondida';
-                    respostaCorreta = String.fromCharCode(65 + questao.respostaCorreta);
-                    isCorreta = false;
-                }
-                
-                // Obter texto das respostas
-                const textoRespostaAluno = obterTextoResposta(respostaAluno, questao.opcoes);
-                const textoRespostaCorreta = questao.opcoes[questao.respostaCorreta];
-                
-                correcaoHTML += `
-                    <div class="questao-corrigida ${isCorreta ? 'correta' : 'incorreta'}">
-                        <div class="questao-header">
-                            <div class="questao-numero">
-                                <i class="fas ${isCorreta ? 'fa-check-circle' : 'fa-times-circle'}"></i>
-                                Questão ${numero}
-                            </div>
-                            <div class="questao-status ${isCorreta ? 'status-correta' : 'status-incorreta'}">
-                                ${isCorreta ? 'Correta' : 'Incorreta'}
-                            </div>
-                        </div>
-                        
-                        <div class="pergunta-corrigida">${questao.pergunta}</div>
-                        
-                        <div class="respostas-comparacao">
-                            <div class="resposta-box aluno">
-                                <h4><i class="fas fa-user-graduate"></i> Sua Resposta</h4>
-                                <div class="resposta-texto aluno">
-                                    ${textoRespostaAluno}
-                                </div>
-                                <small style="color: #6b7280;">Letra: ${respostaAluno}</small>
-                            </div>
-                            
-                            <div class="resposta-box ${isCorreta ? 'correta' : ''}">
-                                <h4><i class="fas fa-check-circle"></i> Resposta Correta</h4>
-                                <div class="resposta-texto ${isCorreta ? 'correta' : ''}">
-                                    ${textoRespostaCorreta}
-                                </div>
-                                <small style="color: #6b7280;">Letra: ${respostaCorreta}</small>
-                            </div>
-                        </div>
-                        
-                        ${explicacao ? `
-                        <div class="explicacao-professor">
-                            <h4><i class="fas fa-lightbulb"></i> Explicação do Professor</h4>
-                            <p class="explicacao-texto">${explicacao}</p>
-                        </div>
-                        ` : ''}
-                    </div>
-                `;
-            });
-            
-            // Adicionar mensagem do professor (se houver)
-            if (dados.mensagemProfessor) {
-                correcaoHTML += `
-                    <div class="mensagem-professor">
-                        <h4><i class="fas fa-comment-medical"></i> Comentário do Professor</h4>
-                        <p class="mensagem-texto">${dados.mensagemProfessor}</p>
-                    </div>
-                `;
-            }
-            
+        // Comentário do professor (se houver)
+        if (dados.mensagemProfessor) {
             correcaoHTML += `
+                <div class="mensagem-professor">
+                    <h4><i class="fas fa-comment-medical"></i> Comentário do Professor</h4>
+                    <p class="mensagem-texto">${dados.mensagemProfessor}</p>
                 </div>
             `;
-            
-            // Inserir no container
-            document.getElementById('correcaoContainer').innerHTML = correcaoHTML;
-            document.getElementById('correcaoContainer').style.display = 'block';
-            
-            // Atualizar botão
-            const toggleBtn = document.querySelector('.btn-ver-correcao');
-            if (toggleBtn) {
-                toggleBtn.innerHTML = '<i class="fas fa-chevron-up"></i> Ocultar Correção';
-                toggleBtn.classList.add('expanded');
-            }
         }
 
-        // Função auxiliar para obter texto da resposta
-        function obterTextoResposta(letra, opcoes) {
-            if (!letra || letra === 'Não respondida') {
-                return 'Não respondida';
+        correcaoHTML += `</div>`;
+
+        const container = document.getElementById('correcaoContainer');
+        container.innerHTML = correcaoHTML;
+        container.style.display = 'block';
+
+        const toggleBtn = document.querySelector('.btn-ver-correcao');
+        if (toggleBtn) {
+            toggleBtn.innerHTML = '<i class="fas fa-chevron-up"></i> Ocultar Correção';
+            toggleBtn.classList.add('expanded');
+        }
+    }
+
+    /* ============================================================
+       RENDER — Múltipla Escolha
+       ============================================================ */
+    function renderizarMCCorrigida(questao, index, respostasAluno, resultadoDetalhado) {
+        const numero = index + 1;
+        let respostaAluno = null;
+        let respostaCorreta = null;
+        let isCorreta = false;
+        let explicacao = questao.explicacao;
+
+        if (resultadoDetalhado && resultadoDetalhado[index]) {
+            respostaAluno = resultadoDetalhado[index].respostaAluno;
+            respostaCorreta = resultadoDetalhado[index].respostaCorreta;
+            isCorreta = resultadoDetalhado[index].correto || false;
+            if (!explicacao && resultadoDetalhado[index].explicacao) {
+                explicacao = resultadoDetalhado[index].explicacao;
             }
-            
-            const indice = letra.toUpperCase().charCodeAt(0) - 65;
-            if (opcoes && opcoes[indice]) {
-                return opcoes[indice];
-            }
-            
-            return `Opção ${letra} (não encontrada)`;
+        } else if (respostasAluno && respostasAluno[index] !== undefined) {
+            respostaAluno = respostasAluno[index];
+            respostaCorreta = letraDoIndice(questao.respostaCorreta);
+            isCorreta = String(respostaAluno).toUpperCase() === respostaCorreta;
+        } else {
+            respostaAluno = 'Não respondida';
+            respostaCorreta = letraDoIndice(questao.respostaCorreta);
+            isCorreta = false;
         }
 
-        // Função para alternar visibilidade da correção
-        function toggleCorrecao() {
-            const content = document.getElementById('correcaoContent');
-            const toggleBtn = document.querySelector('.correcao-toggle');
-            
-            if (content.classList.contains('show')) {
-                content.classList.remove('show');
-                toggleBtn.innerHTML = '<i class="fas fa-chevron-down"></i> Mostrar';
-            } else {
-                content.classList.add('show');
-                toggleBtn.innerHTML = '<i class="fas fa-chevron-up"></i> Ocultar';
-            }
-        }
+        const textoRespostaAluno = obterTextoResposta(respostaAluno, questao.opcoes);
+        const textoRespostaCorreta = questao.opcoes
+            ? questao.opcoes[questao.respostaCorreta]
+            : letraDoIndice(questao.respostaCorreta);
 
-        // Exportar funções para uso global
-        window.carregarCorrecaoProva = carregarCorrecaoProva;
-        window.toggleCorrecao = toggleCorrecao;
+        return `
+            <div class="questao-corrigida ${isCorreta ? 'correta' : 'incorreta'}">
+                <div class="questao-header">
+                    <div class="questao-numero">
+                        <i class="fas ${isCorreta ? 'fa-check-circle' : 'fa-times-circle'}"></i>
+                        Questão ${numero}
+                    </div>
+                    <div class="questao-status ${isCorreta ? 'status-correta' : 'status-incorreta'}">
+                        ${isCorreta ? 'Correta' : 'Incorreta'}
+                    </div>
+                </div>
+
+                <div class="pergunta-corrigida">${questao.pergunta}</div>
+
+                <div class="respostas-comparacao">
+                    <div class="resposta-box aluno">
+                        <h4><i class="fas fa-user-graduate"></i> Sua Resposta</h4>
+                        <div class="resposta-texto aluno">${textoRespostaAluno}</div>
+                        <small style="color: #6b7280;">Letra: ${respostaAluno}</small>
+                    </div>
+                    <div class="resposta-box ${isCorreta ? 'correta' : ''}">
+                        <h4><i class="fas fa-check-circle"></i> Resposta Correta</h4>
+                        <div class="resposta-texto ${isCorreta ? 'correta' : ''}">${textoRespostaCorreta}</div>
+                        <small style="color: #6b7280;">Letra: ${respostaCorreta}</small>
+                    </div>
+                </div>
+
+                ${explicacao ? `
+                <div class="explicacao-professor">
+                    <h4><i class="fas fa-lightbulb"></i> Explicação do Professor</h4>
+                    <p class="explicacao-texto">${explicacao}</p>
+                </div>` : ''}
+            </div>
+        `;
+    }
+
+    /* ============================================================
+       RENDER — Discursiva
+       ============================================================ */
+    function renderizarDiscursivaCorrigida(questao, index, resultadoDetalhado) {
+        const numero = questao.numero || (index + 1);
+
+        // Localiza o detalhe correspondente
+        const det = (resultadoDetalhado || []).find(d =>
+            (d.questaoId && questao.id && String(d.questaoId) === String(questao.id)) ||
+            (d.tipo === 'discursiva' && d.questaoNumero === numero) ||
+            (d.tipo === 'discursiva' && d.questaoIndex === index)
+        );
+
+        const corrigida = det && det.corrigida === true;
+        const pontuacaoMaxima = questao.pontuacaoMaxima || det?.pontuacaoMaxima || 10;
+        const pontuacaoObtida = corrigida
+            ? (det.pontuacaoObtida ?? det.nota ?? 0)
+            : null;
+
+        const respostaTexto = det?.respostaTexto
+            || det?.respostaAluno
+            || questao.respostaAluno
+            || '';
+
+        const respostaEsperada = det?.respostaEsperada
+            || questao.respostaEsperada
+            || '';
+
+        const palavrasChave = det?.palavrasChave
+            || questao.palavrasChave
+            || [];
+
+        const observacao = det?.observacaoProfessor || '';
+        const sugestaoIA = det?.sugestaoIA || null;
+        const explicacao = questao.explicacao || det?.explicacao || '';
+
+        const pontuacaoBadge = corrigida
+            ? `<span class="discursiva-pontuacao">
+                  <i class="fas fa-check-circle"></i>
+                  ${Number(pontuacaoObtida).toFixed(1)} / ${Number(pontuacaoMaxima).toFixed(1)}
+               </span>`
+            : `<span class="discursiva-pontuacao pendente">
+                  <i class="fas fa-hourglass-half"></i> Aguardando correção
+               </span>`;
+
+        const palavrasHTML = (Array.isArray(palavrasChave) && palavrasChave.length)
+            ? `<div class="palavras-chave-lista">
+                  ${palavrasChave.map(p => `<span class="palavra-chave-tag">${p}</span>`).join('')}
+               </div>`
+            : '';
+
+        const semResposta = !respostaTexto || stripHtml(respostaTexto).length === 0;
+
+        return `
+            <div class="questao-corrigida discursiva">
+                <div class="questao-header">
+                    <div class="questao-numero">
+                        <i class="fas fa-pen-fancy" style="color:#f59e0b;"></i>
+                        Questão ${numero}
+                        <span class="badge-discursiva">DISCURSIVA</span>
+                    </div>
+                    ${pontuacaoBadge}
+                </div>
+
+                <div class="pergunta-corrigida">${questao.pergunta}</div>
+
+                <div style="margin-top: 15px;">
+                    <h4 style="font-size:.92rem; color:#4b5563; margin-bottom:6px;">
+                        <i class="fas fa-user-graduate"></i> Sua Resposta
+                    </h4>
+                    <div class="resposta-texto discursiva">
+                        ${semResposta ? '<em style="color:#9ca3af;">Não respondida</em>' : respostaTexto}
+                    </div>
+                </div>
+
+                <div style="margin-top: 15px;">
+                    <h4 style="font-size:.92rem; color:#4b5563; margin-bottom:6px;">
+                        <i class="fas fa-check-double"></i> Resposta Esperada (modelo)
+                    </h4>
+                    <div class="resposta-texto esperada">
+                        ${respostaEsperada || '<em style="color:#9ca3af;">Não definida</em>'}
+                    </div>
+                    ${palavrasHTML}
+                </div>
+
+                ${corrigida && observacao ? `
+                <div class="observacao-professor">
+                    <strong><i class="fas fa-comment-dots"></i> Observação do professor:</strong>
+                    ${observacao}
+                </div>` : ''}
+
+                ${sugestaoIA && !corrigida ? `
+                <div class="sugestao-ia">
+                    <strong><i class="fas fa-robot"></i> Sugestão por palavras-chave:</strong>
+                    ${sugestaoIA.pontuacao ?? '—'} ponto(s) — ${sugestaoIA.comentario || 'revisar'}
+                </div>` : ''}
+
+                ${explicacao ? `
+                <div class="explicacao-professor" style="margin-top:14px;">
+                    <h4><i class="fas fa-lightbulb"></i> Critérios de correção</h4>
+                    <p class="explicacao-texto">${explicacao}</p>
+                </div>` : ''}
+            </div>
+        `;
+    }
+
+    /* ============================================================
+       UTILITÁRIO — texto de resposta MC
+       ============================================================ */
+    function obterTextoResposta(letra, opcoes) {
+        if (!letra || letra === 'Não respondida') return 'Não respondida';
+        const indice = String(letra).toUpperCase().charCodeAt(0) - 65;
+        if (opcoes && opcoes[indice] !== undefined) return opcoes[indice];
+        return `Opção ${letra} (não encontrada)`;
+    }
+
+    /* ============================================================
+       TOGGLE DA CORREÇÃO
+       ============================================================ */
+    function toggleCorrecao() {
+        const content = document.getElementById('correcaoContent');
+        const toggleBtn = document.querySelector('.correcao-toggle');
+        if (!content || !toggleBtn) return;
+
+        if (content.classList.contains('show')) {
+            content.classList.remove('show');
+            content.style.display = 'none';
+            toggleBtn.innerHTML = '<i class="fas fa-chevron-down"></i> Mostrar';
+        } else {
+            content.classList.add('show');
+            content.style.display = 'block';
+            toggleBtn.innerHTML = '<i class="fas fa-chevron-up"></i> Ocultar';
+        }
+    }
+
+    /* ============================================================
+       EXPORTAR PARA USO GLOBAL (onclick)
+       ============================================================ */
+    window.carregarCorrecaoProva = carregarCorrecaoProva;
+    window.toggleCorrecao = toggleCorrecao;
+    window.toggleDebugInfo = toggleDebugInfo;
     </script>
 
-        <!-- VLibras Oficial (PRIMEIRO) -->
+    <!-- ============ SISTEMAS DE ACESSIBILIDADE / EXTRAS ============ -->
     <script src="js/vlibras-oficial.js"></script>
-    
-    <!-- Sistema de Acessibilidade (SEGUNDO) -->
     <script src="js/acessibilidade.js"></script>
-    
-    <!-- Chatbot -->
     <script src="js/chatbot-frontend.js"></script>
-
-        <!-- ===== MOBILE OPTIMIZATION ===== -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
-    <link rel="stylesheet" href="css/mobile.css">
     <script src="js/toggle-buttons.js"></script>
-
-        <!-- Botões arrastáveis -->
     <script src="js/draggable.js"></script>
     <script src="js/dialog-helper.js"></script>
 
-        <script>
+    <!-- ============ PULL-TO-REFRESH ============ -->
+    <script>
+    (function setupPullToRefresh() {
+        let touchStartY = 0;
+        let touchCurrentY = 0;
+        let isPulling = false;
+        const PULL_THRESHOLD = 600;
+        const TOP_TOLERANCE = 100;
 
-    // ============================================
-    // PULL-TO-REFRESH - MENOS SENSÍVEL (CORRIGIDO)
-    // ============================================
-
-    let touchStartY = 0;
-    let touchCurrentY = 0;
-    let isPulling = false;
-    const PULL_THRESHOLD = 600; // AUMENTADO para 200px (bem menos sensível)
-    const TOP_TOLERANCE = 100;    // Tolerância maior para considerar "topo"
-
-    document.addEventListener('touchstart', function(e) {
-        // Só ativa se estiver no topo da página (com tolerância)
-        if (window.scrollY <= TOP_TOLERANCE) {
-            touchStartY = e.touches[0].clientY;
-            isPulling = true;
-        }
-    }, { passive: true });
-
-    document.addEventListener('touchmove', function(e) {
-        if (!isPulling) return;
-        
-        touchCurrentY = e.touches[0].clientY;
-        const pullDistance = touchCurrentY - touchStartY;
-        
-        // Só considera movimento para BAIXO
-        if (pullDistance > 0) {
-            // NÃO bloqueia o scroll! (removido e.preventDefault)
-            
-            // Mostrar indicador visual apenas se passar de 50px
-            if (pullDistance > 50) {
-                mostrarIndicadorPull(pullDistance);
+        document.addEventListener('touchstart', function (e) {
+            if (window.scrollY <= TOP_TOLERANCE) {
+                touchStartY = e.touches[0].clientY;
+                isPulling = true;
             }
-            
-            // Se passou do limite MUITO MAIOR, atualiza
-            if (pullDistance > PULL_THRESHOLD) {
-                // Agora sim bloqueia para não dar conflito
-                e.preventDefault();
-                atualizarPagina();
+        }, { passive: true });
+
+        document.addEventListener('touchmove', function (e) {
+            if (!isPulling) return;
+            touchCurrentY = e.touches[0].clientY;
+            const pullDistance = touchCurrentY - touchStartY;
+            if (pullDistance > 0) {
+                if (pullDistance > 50) mostrarIndicadorPull(pullDistance);
+                if (pullDistance > PULL_THRESHOLD) atualizarPagina();
             }
+        }, { passive: true });
+
+        document.addEventListener('touchend', function () {
+            if (!isPulling) return;
+            if ((touchCurrentY - touchStartY) < PULL_THRESHOLD) esconderIndicadorPull();
+            isPulling = false;
+            touchStartY = 0;
+            touchCurrentY = 0;
+        }, { passive: true });
+
+        function atualizarPagina() {
+            mostrarMensagem('Atualizando página...');
+            document.body.style.opacity = '0.7';
+            document.body.style.transition = 'opacity 0.3s';
+            setTimeout(() => location.reload(), 500);
         }
-    }, { passive: true }); // MUDADO para passive: true (não bloqueia)
 
-    document.addEventListener('touchend', function(e) {
-        if (!isPulling) return;
-        
-        const pullDistance = touchCurrentY - touchStartY;
-        
-        // Se não passou do limite, apenas esconde o indicador
-        if (pullDistance < PULL_THRESHOLD) {
-            esconderIndicadorPull();
+        function mostrarIndicadorPull(distancia) {
+            let indicador = document.getElementById('pull-indicator');
+            if (!indicador) {
+                indicador = document.createElement('div');
+                indicador.id = 'pull-indicator';
+                indicador.style.cssText = `
+                    position: fixed; top: 0; left: 0; right: 0;
+                    background: #4f46e5; color: white; text-align: center;
+                    padding: 10px; font-size: 14px; z-index: 9999;
+                    transform: translateY(-100%); transition: transform 0.2s;`;
+                indicador.innerHTML = '↓ Solte para atualizar';
+                document.body.appendChild(indicador);
+            }
+            if (distancia > 50) indicador.style.transform = 'translateY(0)';
         }
-        
-        isPulling = false;
-        touchStartY = 0;
-        touchCurrentY = 0;
-    }, { passive: true });
 
-    // Função para atualizar a página
-    function atualizarPagina() {
-        // Mostrar mensagem
-        mostrarMensagem('Atualizando página...');
-        
-        // Efeito visual
-        document.body.style.opacity = '0.7';
-        document.body.style.transition = 'opacity 0.3s';
-        
-        // Recarregar a página
-        setTimeout(() => {
-            location.reload();
-        }, 500);
-    }
-
-    // Indicador visual simplificado
-    function mostrarIndicadorPull(distancia) {
-        let indicador = document.getElementById('pull-indicator');
-        
-        if (!indicador) {
-            indicador = document.createElement('div');
-            indicador.id = 'pull-indicator';
-            indicador.style.cssText = `
-                position: fixed;
-                top: 0;
-                left: 0;
-                right: 0;
-                background: #4f46e5;
-                color: white;
-                text-align: center;
-                padding: 10px;
-                font-size: 14px;
-                z-index: 9999;
-                transform: translateY(-100%);
-                transition: transform 0.2s;
-            `;
-            indicador.innerHTML = '↓ Solte para atualizar';
-            document.body.appendChild(indicador);
+        function esconderIndicadorPull() {
+            const indicador = document.getElementById('pull-indicator');
+            if (indicador) indicador.style.transform = 'translateY(-100%)';
         }
-        
-        // Mostrar conforme a distância
-        if (distancia > 50) {
-            indicador.style.transform = 'translateY(0)';
+
+        function mostrarMensagem(texto) {
+            const msg = document.createElement('div');
+            msg.style.cssText = `
+                position: fixed; top: 50%; left: 50%;
+                transform: translate(-50%, -50%);
+                background: #10b981; color: white;
+                padding: 15px 30px; border-radius: 10px;
+                font-weight: bold; z-index: 10000;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.2);`;
+            msg.textContent = texto;
+            document.body.appendChild(msg);
+            setTimeout(() => msg.remove(), 1500);
         }
-    }
+    })();
+    </script>
 
-    function esconderIndicadorPull() {
-        const indicador = document.getElementById('pull-indicator');
-        if (indicador) {
-            indicador.style.transform = 'translateY(-100%)';
+    <!-- ============ ESCALONAMENTO MOBILE ============ -->
+    <script>
+    (function escalonamentoMobile() {
+        if (window.innerWidth > 768) {
+            console.log('📐 Desktop detectado - escalonamento desativado');
+            return;
         }
-    }
 
-    function mostrarMensagem(texto) {
-        const msg = document.createElement('div');
-        msg.style.cssText = `
-            position: fixed;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            background: #10b981;
-            color: white;
-            padding: 15px 30px;
-            border-radius: 10px;
-            font-weight: bold;
-            z-index: 10000;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
-        `;
-        msg.textContent = texto;
-        document.body.appendChild(msg);
-        
-        setTimeout(() => msg.remove(), 1500);
-    }
+        function calcularEscalaMobile() {
+            const w = window.innerWidth;
+            if (w <= 320) return 0.55;
+            if (w <= 360) return 0.6;
+            if (w <= 400) return 0.65;
+            if (w <= 500) return 0.75;
+            if (w <= 600) return 0.85;
+            if (w <= 700) return 0.95;
+            return 1;
+        }
 
+        function aplicarEscalaMobile() {
+            if (window.innerWidth > 768) return;
+            const escala = calcularEscalaMobile();
+            document.documentElement.style.setProperty('--scale-ratio', escala);
+            document.documentElement.style.setProperty('--current-width', window.innerWidth);
+            console.log(`📐 Mobile: escala ${escala.toFixed(2)} | largura: ${window.innerWidth}px`);
+        }
+
+        aplicarEscalaMobile();
+
+        let timeout;
+        window.addEventListener('resize', function () {
+            clearTimeout(timeout);
+            timeout = setTimeout(() => {
+                if (window.innerWidth <= 768) {
+                    aplicarEscalaMobile();
+                } else {
+                    document.documentElement.style.setProperty('--scale-ratio', '1');
+                }
+            }, 100);
+        });
+
+        window.addEventListener('orientationchange', () => {
+            setTimeout(() => {
+                if (window.innerWidth <= 768) aplicarEscalaMobile();
+            }, 200);
+        });
+
+        console.log('✅ Sistema de escalonamento mobile ativo!');
+    })();
+
+    window.addEventListener('online', () => console.log('🌐 Online'));
+    window.addEventListener('offline', () => console.log('📴 Offline'));
     </script>
 
     <script>
-// ============================================
-// SISTEMA DE ESCALONAMENTO PROPORCIONAL - APENAS MOBILE
-// ============================================
-
-(function() {
-    // Só ativar em telas menores que 768px
-    if (window.innerWidth > 768) {
-        console.log('📐 Desktop detectado - escalonamento desativado');
-        return;
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('/sw.js').catch(err => console.log('SW fail:', err));
+        });
     }
-    
-    console.log('📐 Inicializando sistema de escalonamento proporcional (mobile)...');
-    
-    // Função para calcular a escala baseada na largura (apenas mobile)
-    function calcularEscalaMobile() {
-        const width = window.innerWidth;
-        
-        // Largura de referência para mobile (768px)
-        const baseWidth = 768;
-        
-        // Calcular escala (nunca menor que 0.5 e nunca maior que 1)
-        let escala = Math.max(0.5, Math.min(1, width / baseWidth));
-        
-        // Ajustes específicos para faixas de tamanho
-        if (width <= 320) escala = 0.55;
-        else if (width <= 360) escala = 0.6;
-        else if (width <= 400) escala = 0.65;
-        else if (width <= 500) escala = 0.75;
-        else if (width <= 600) escala = 0.85;
-        else if (width <= 700) escala = 0.95;
-        else escala = 1;
-        
-        return escala;
-    }
-    
-    // Função para aplicar a escala
-    function aplicarEscalaMobile() {
-        // Só aplicar se ainda estiver em mobile
-        if (window.innerWidth > 768) return;
-        
-        const escala = calcularEscalaMobile();
-        
-        // Atualizar variável CSS
-        document.documentElement.style.setProperty('--scale-ratio', escala);
-        document.documentElement.style.setProperty('--current-width', window.innerWidth);
-        
-        console.log(`📐 Mobile: escala ${escala.toFixed(2)} | largura: ${window.innerWidth}px`);
-    }
-    
-    // Aplicar inicial
-    aplicarEscalaMobile();
-    
-    // Aplicar ao redimensionar (com debounce)
-    let timeout;
-    window.addEventListener('resize', function() {
-        clearTimeout(timeout);
-        timeout = setTimeout(() => {
-            // Verificar se ainda está em mobile
-            if (window.innerWidth <= 768) {
-                aplicarEscalaMobile();
-            } else {
-                // Se passou para desktop, resetar escala
-                document.documentElement.style.setProperty('--scale-ratio', '1');
-                console.log('📐 Modo desktop - escala resetada');
-            }
-        }, 100);
-    });
-    
-    // Também aplicar quando orientação mudar
-    window.addEventListener('orientationchange', function() {
-        setTimeout(() => {
-            if (window.innerWidth <= 768) {
-                aplicarEscalaMobile();
-            }
-        }, 200);
-    });
-    
-    console.log('✅ Sistema de escalonamento mobile ativo!');
-    
-})();
-</script>
-
-<script>
-
-window.addEventListener('online', () => console.log('🌐 Online'));
-window.addEventListener('offline', () => console.log('📴 Offline'));
-</script>
-
-    
+    </script>
 </body>
 </html>

@@ -1,30 +1,5 @@
 // ============================================================================
-// PROVAS - EducaPleno
-// ============================================================================
-// Descrição: Todas as rotas relacionadas a provas (criar, responder, corrigir)
-//
-// Rotas incluídas:
-//   - PUT    /api/provas/:id/questoes            - Editar questões
-//   - POST   /api/provas/:id/responder           - Aluno responde prova
-//   - GET    /api/provas/:id/realizar            - Aluno obtém prova para realizar
-//   - GET    /api/provas/:id/acesso              - Validar acesso à prova (Face ID)
-//   - GET    /api/provas/dados                   - Obter dados com token
-//   - GET    /api/provas/:provaId/resultados     - Resultados de uma prova
-//   - GET    /api/provas/:id                     - Detalhes completos da prova
-//   - GET    /api/provas/:id/correcao            - Dados para correção
-//   - POST   /api/provas/:provaId/liberar-notas-todos - Liberar todas as notas
-//   - POST   /api/provas/:provaId/cancelar       - Cancelar prova
-//   - POST   /api/provas/registrar-localizacao   - Registrar localização
-//   - POST   /api/provas/offline/save            - Salvar prova offline
-//   - GET    /api/provas/offline/pending         - Verificar pendentes offline
-//   - GET    /api/config/envio-provas            - Verificar config de envio
-//   - GET    /realizar-prova.html                - Página protegida para realizar prova
-//
-// 🆕 Rotas administrativas de rascunhos:
-//   - GET    /api/provas/rascunhos/status         - Status dos rascunhos
-//   - POST   /api/provas/rascunhos/limpar         - Forçar limpeza agora
-//
-// Autor: Equipe de Desenvolvimento
+// PROVAS - EducaPleno (com suporte a questões discursivas)
 // ============================================================================
 
 const express = require('express');
@@ -34,7 +9,6 @@ const fs = require('fs');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 
-// Logger
 let logger;
 try {
   logger = require('../utils/logger');
@@ -43,7 +17,7 @@ try {
 }
 
 // ============================================================================
-// 🆕 HELPERS DE FUSO HORÁRIO BRASÍLIA (UTC-3)
+// HELPERS DE FUSO BRASÍLIA (UTC-3)
 // ============================================================================
 function getDataHojeBR() {
   return new Intl.DateTimeFormat('en-CA', {
@@ -66,15 +40,10 @@ function getPartesDataBR(dateObj) {
   };
 }
 
-// ============================================================================
-// 🆕 HELPER: calcular expiração de rascunho (configurável via Config)
-// ============================================================================
 async function calcularExpiracaoRascunho() {
   try {
     const Config = mongoose.models.Config;
-    if (!Config) {
-      return new Date(Date.now() + 24 * 60 * 60 * 1000);
-    }
+    if (!Config) return new Date(Date.now() + 24 * 60 * 60 * 1000);
     const config = await Config.findOne({ chave: 'provas.ttlRascunhoHoras' });
     let horas = 24;
     if (config && typeof config.valor === 'number' && config.valor > 0) {
@@ -85,106 +54,57 @@ async function calcularExpiracaoRascunho() {
     }
     return new Date(Date.now() + horas * 60 * 60 * 1000);
   } catch (err) {
-    logger.warn?.('[provas] Fallback expiraEm 24h:', err.message);
+    logger.warn?.(`[provas] Fallback expiraEm 24h: ${err.message}`);
     return new Date(Date.now() + 24 * 60 * 60 * 1000);
   }
 }
 
 // ============================================================================
-// IMPORTAÇÃO DE MODELOS
+// MODELOS
 // ============================================================================
-
 const User = require('../models/User');
 
 let Prova = null;
-try {
-  Prova = require('../models/Prova');
-} catch (err) {
-  console.warn('[provas] Model Prova não disponível:', err.message);
-}
+try { Prova = require('../models/Prova'); } catch (err) { console.warn('[provas] Model Prova indisponível:', err.message); }
 
 let Turma = null;
-try {
-  Turma = require('../models/Turma');
-} catch (err) {
-  console.warn('[provas] Model Turma não disponível:', err.message);
-}
+try { Turma = require('../models/Turma'); } catch (err) { console.warn('[provas] Model Turma indisponível:', err.message); }
 
 let Resultado = null;
-try {
-  Resultado = mongoose.model('Resultado');
-} catch (err) {
-  console.warn('[provas] Model Resultado não disponível:', err.message);
-}
+try { Resultado = mongoose.model('Resultado'); } catch (err) { console.warn('[provas] Model Resultado indisponível:', err.message); }
 
 let ProvaRealizada = null;
-try {
-  ProvaRealizada = mongoose.model('ProvaRealizada');
-} catch (err) {
-  console.warn('[provas] Model ProvaRealizada não disponível:', err.message);
-}
+try { ProvaRealizada = mongoose.model('ProvaRealizada'); } catch (err) { console.warn('[provas] Model ProvaRealizada indisponível:', err.message); }
 
 let Config = null;
-try {
-  Config = mongoose.model('Config');
-} catch (err) {
-  console.warn('[provas] Model Config não disponível:', err.message);
-}
+try { Config = mongoose.model('Config'); } catch (err) { console.warn('[provas] Model Config indisponível:', err.message); }
 
 let Notificacao = null;
-try {
-  Notificacao = mongoose.model('Notificacao');
-} catch (err) {
-  console.warn('[provas] Model Notificacao não disponível:', err.message);
-}
+try { Notificacao = mongoose.model('Notificacao'); } catch (err) { console.warn('[provas] Model Notificacao indisponível:', err.message); }
 
 let Localizacao = null;
-try {
-  Localizacao = mongoose.model('Localizacao');
-} catch (err) {
-  console.warn('[provas] Model Localizacao não disponível:', err.message);
-}
+try { Localizacao = mongoose.model('Localizacao'); } catch (err) { console.warn('[provas] Model Localizacao indisponível:', err.message); }
 
 // ============================================================================
-// MIDDLEWARE DE AUTENTICAÇÃO
+// AUTH
 // ============================================================================
 const authenticateToken = (req, res, next) => {
   let token = null;
 
-  // 1️⃣ Header Authorization
   const authHeader = req.headers['authorization'];
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    token = authHeader.substring(7);
-  }
+  if (authHeader && authHeader.startsWith('Bearer ')) token = authHeader.substring(7);
 
-  // 2️⃣ Query string
-  if (!token && req.query && req.query.token) {
-    token = req.query.token;
-  }
-
-  // 3️⃣ Body
-  if (!token && req.body && req.body.token) {
-    token = req.body.token;
-  }
-
-  // 4️⃣ Cookie
-  if (!token && req.cookies && req.cookies.token) {
-    token = req.cookies.token;
-  }
+  if (!token && req.query && req.query.token) token = req.query.token;
+  if (!token && req.body && req.body.token) token = req.body.token;
+  if (!token && req.cookies && req.cookies.token) token = req.cookies.token;
 
   if (!token) {
-    return res.status(401).json({
-      success: false,
-      error: 'Acesso negado. Token não fornecido.'
-    });
+    return res.status(401).json({ success: false, error: 'Acesso negado. Token não fornecido.' });
   }
 
   jwt.verify(token, process.env.JWT_SECRET, async (err, decoded) => {
     if (err) {
-      return res.status(403).json({
-        success: false,
-        error: 'Token inválido ou expirado.'
-      });
+      return res.status(403).json({ success: false, error: 'Token inválido ou expirado.' });
     }
 
     if (decoded.temp === true && decoded.purpose === '2fa') {
@@ -197,12 +117,8 @@ const authenticateToken = (req, res, next) => {
     try {
       const user = await User.findById(decoded.id).select('tokenVersion');
       if (!user) {
-        return res.status(401).json({
-          success: false,
-          error: 'Usuário não encontrado.'
-        });
+        return res.status(401).json({ success: false, error: 'Usuário não encontrado.' });
       }
-
       if ((user.tokenVersion || 0) !== (decoded.tokenVersion || 0)) {
         return res.status(401).json({
           success: false,
@@ -223,60 +139,56 @@ const authenticateToken = (req, res, next) => {
 };
 
 // ============================================================================
-// FUNÇÕES AUXILIARES
+// AUX
 // ============================================================================
-
 function formatarDuracao(minutos) {
   if (!minutos) return 'Não definida';
-
   const horas = Math.floor(minutos / 60);
   const mins = minutos % 60;
-
   let resultado = '';
   if (horas > 0) resultado += `${horas}h`;
   if (mins > 0) {
     if (resultado) resultado += ' ';
     resultado += `${mins}min`;
   }
-
   return resultado || '0min';
 }
 
+function normalizarRespostaMC(respostaAluno, opcoes) {
+  if (respostaAluno == null) return null;
+  if (typeof respostaAluno === 'number') return respostaAluno;
+  const s = String(respostaAluno).trim().toUpperCase();
+  if (/^[A-Z]$/.test(s)) return s.charCodeAt(0) - 65;
+  const n = parseInt(s, 10);
+  if (!isNaN(n)) return n;
+  return null;
+}
+
 // ============================================================================
-// HEALTH CHECK
+// HEALTH
 // ============================================================================
 router.get('/health', (req, res) => {
   res.json({
     success: true,
     status: 'online',
     service: 'Provas',
-    versao: '2.1-ttl-rascunhos',
-    _debug: {
-      hojeBR: getDataHojeBR(),
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
-    },
+    versao: '3.1-discursivas',
+    _debug: { hojeBR: getDataHojeBR(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
     models: {
-      Prova: !!Prova,
-      Turma: !!Turma,
-      Resultado: !!Resultado,
-      ProvaRealizada: !!ProvaRealizada,
-      Config: !!Config,
-      Notificacao: !!Notificacao,
-      Localizacao: !!Localizacao
+      Prova: !!Prova, Turma: !!Turma, Resultado: !!Resultado,
+      ProvaRealizada: !!ProvaRealizada, Config: !!Config,
+      Notificacao: !!Notificacao, Localizacao: !!Localizacao
     }
   });
 });
 
 // ============================================================================
-// 🆕 GET /rascunhos/status - Status dos rascunhos (admin)
+// RASCUNHOS (admin)
 // ============================================================================
 router.get('/rascunhos/status', authenticateToken, async (req, res) => {
   try {
     if (req.userRole !== 'admin' && req.userRole !== 'super_admin') {
-      return res.status(403).json({
-        success: false,
-        error: 'Apenas administradores podem consultar o status dos rascunhos'
-      });
+      return res.status(403).json({ success: false, error: 'Apenas administradores' });
     }
 
     const agora = new Date();
@@ -290,50 +202,31 @@ router.get('/rascunhos/status', authenticateToken, async (req, res) => {
       Prova.countDocuments({ publicada: false, expiraEm: { $ne: null, $gt: agora, $lte: em24h } })
     ]);
 
-    // TTL configurado
     let ttlHoras = 24;
     try {
       const config = await Config.findOne({ chave: 'provas.ttlRascunhoHoras' });
       if (config && config.valor) ttlHoras = Number(config.valor) || 24;
     } catch (_) {}
 
-    res.json({
-      success: true,
-      ttlHoras,
-      totalRascunhos,
-      expirados,
-      expirandoEm1h,
-      expirandoEm24h,
-      agora: agora.toISOString()
-    });
+    res.json({ success: true, ttlHoras, totalRascunhos, expirados, expirandoEm1h, expirandoEm24h, agora: agora.toISOString() });
   } catch (error) {
     logger.error('❌ Erro ao consultar status dos rascunhos:', error);
     res.status(500).json({ success: false, error: error.message });
   }
 });
 
-// ============================================================================
-// 🆕 POST /rascunhos/limpar - Forçar limpeza agora (admin)
-// ============================================================================
 router.post('/rascunhos/limpar', authenticateToken, async (req, res) => {
   try {
     if (req.userRole !== 'admin' && req.userRole !== 'super_admin') {
-      return res.status(403).json({
-        success: false,
-        error: 'Apenas administradores podem forçar a limpeza'
-      });
+      return res.status(403).json({ success: false, error: 'Apenas administradores' });
     }
-
     const { limparRascunhosExpirados } = require('../utils/limparRascunhos');
     const resultado = await limparRascunhosExpirados();
-
     res.json({
       success: resultado.success,
       removidos: resultado.removidos,
       timestamp: resultado.timestamp,
-      message: resultado.success
-        ? `${resultado.removidos} rascunho(s) removido(s)`
-        : `Erro: ${resultado.error}`
+      message: resultado.success ? `${resultado.removidos} rascunho(s) removido(s)` : `Erro: ${resultado.error}`
     });
   } catch (error) {
     logger.error('❌ Erro ao forçar limpeza:', error);
@@ -342,90 +235,258 @@ router.post('/rascunhos/limpar', authenticateToken, async (req, res) => {
 });
 
 // ============================================================================
-// PUT /:id/questoes - Editar questões de uma prova
-// 🆕 Ao editar/regenerar, o prazo de expiração do rascunho é RENOVADO
+// 🔥 PUT /:id/questoes - Editar questões (MC e discursivas)
+// (A ROTA QUE ESTAVA FALTANDO E CAUSAVA O ERRO 404)
 // ============================================================================
 router.put('/:id/questoes', authenticateToken, async (req, res) => {
   try {
-    const prova = await Prova.findOne({
-      _id: req.params.id,
-      userId: req.userId,
-      publicada: false
-    });
+    const provaId = req.params.id;
+    const userId = req.userId;
+    const userRole = req.userRole;
 
+    const prova = await Prova.findById(provaId);
     if (!prova) {
-      return res.status(404).json({
-        success: false,
-        error: 'Prova não encontrada ou já publicada'
-      });
+      return res.status(404).json({ success: false, error: 'Prova não encontrada' });
     }
 
-    const { questoes } = req.body;
+    // Permite Admin ou o Professor Dono (mesmo que a prova esteja publicada)
+    const isAdmin = userRole === 'admin' || userRole === 'super_admin';
+    const isDono = prova.userId && prova.userId.toString() === userId;
 
+    if (!isAdmin && !isDono) {
+      return res.status(403).json({ success: false, error: 'Sem permissão para editar esta prova' });
+    }
+
+    const { questoes, publicada, cancelada } = req.body;
+    
     if (!questoes || !Array.isArray(questoes)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Lista de questões inválida'
-      });
+      return res.status(400).json({ success: false, error: 'Lista de questões inválida' });
     }
 
-    const todasValidas = questoes.every((q) => {
-      const temPergunta = q.pergunta && q.pergunta.trim() !== '';
-      const temOpcoes = q.opcoes && Array.isArray(q.opcoes) && q.opcoes.length >= 2;
-      const opcoesPreenchidas = q.opcoes.every(opcao => opcao && opcao.trim() !== '');
-      const respostaValida = q.respostaCorreta !== undefined &&
-        q.respostaCorreta >= 0 &&
-        q.respostaCorreta < q.opcoes.length;
+    // Atualiza o status se vier no corpo
+    if (publicada !== undefined) prova.publicada = Boolean(publicada);
+    if (cancelada !== undefined) prova.cancelada = Boolean(cancelada);
 
-      return temPergunta && temOpcoes && opcoesPreenchidas && respostaValida;
+    // Normalização
+    const erros = [];
+    const normalizadas = questoes.map((q, i) => {
+      const tipo = q.tipo === 'discursiva' ? 'discursiva' : 'multipla_escolha';
+      const item = {
+        tipo,
+        pergunta: (q.pergunta || '').trim(),
+        explicacao: q.explicacao || '',
+        dificuldade: q.dificuldade || 'media'
+      };
+
+      if (!item.pergunta) erros.push(`Q${i + 1}: pergunta vazia`);
+
+      if (tipo === 'multipla_escolha') {
+        const opcoes = Array.isArray(q.opcoes) ? q.opcoes : [];
+        if (opcoes.length < 2) erros.push(`Q${i + 1}: precisa de ao menos 2 opções`);
+        if (opcoes.some((o) => !o || !String(o).trim())) erros.push(`Q${i + 1}: opção vazia`);
+        
+        const rc = q.respostaCorreta;
+        if (rc === undefined || rc === null || rc < 0 || rc >= opcoes.length) {
+          erros.push(`Q${i + 1}: respostaCorreta inválida`);
+        }
+        
+        item.opcoes = opcoes;
+        item.respostaCorreta = rc;
+      } else {
+        item.respostaEsperada = q.respostaEsperada || '';
+        item.palavrasChave = Array.isArray(q.palavrasChave) 
+          ? q.palavrasChave 
+          : (typeof q.palavrasChave === 'string' ? q.palavrasChave.split(',').map(s=>s.trim()) : []);
+        item.pontuacaoMaxima = q.pontuacaoMaxima != null ? Number(q.pontuacaoMaxima) : 10;
+        item.linhasResposta = q.linhasResposta != null ? Number(q.linhasResposta) : 8;
+        
+        if (item.pontuacaoMaxima <= 0) erros.push(`Q${i + 1}: pontuação inválida`);
+      }
+      
+      if (q._id) item._id = q._id;
+
+      return item;
     });
 
-    if (!todasValidas) {
-      return res.status(400).json({
-        success: false,
-        error: 'Uma ou mais questões têm dados inválidos'
-      });
+    if (erros.length) {
+      return res.status(400).json({ success: false, error: 'Uma ou mais questões inválidas', detalhes: erros });
     }
 
-    if (questoes.length === 0) {
-      return res.status(400).json({
-        success: false,
-        error: 'A prova deve ter pelo menos uma questão'
-      });
-    }
-
-    prova.questoes = questoes;
-    prova.quantidadeQuestoes = questoes.length;
+    prova.questoes = normalizadas;
+    prova.quantidadeQuestoes = normalizadas.length;
+    prova.temDiscursivas = normalizadas.some(q => q.tipo === 'discursiva');
     prova.updatedAt = new Date();
-
-    // 🆕 RENOVA O PRAZO DO RASCUNHO (evita perder prova em edição)
-    prova.expiraEm = await calcularExpiracaoRascunho();
+    
+    if (!prova.publicada && typeof calcularExpiracaoRascunho === 'function') {
+        prova.expiraEm = await calcularExpiracaoRascunho();
+    }
 
     await prova.save();
 
     res.json({
       success: true,
       mensagem: 'Questões atualizadas com sucesso',
-      expiraEm: prova.expiraEm,
+      publicada: prova.publicada,
+      cancelada: prova.cancelada,
+      temDiscursivas: prova.temDiscursivas,
+      prova: {
+        id: prova._id,
+        quantidadeQuestoes: prova.quantidadeQuestoes
+      }
+    });
+  } catch (error) {
+    logger.error('Erro ao atualizar questões:', error);
+    res.status(500).json({ success: false, error: 'Erro interno ao atualizar questões: ' + error.message });
+  }
+});
+
+// ============================================================================
+// PUT /:id - Editar prova completa (Admin ou Professor Dono)
+// ============================================================================
+router.put('/:id', authenticateToken, async (req, res) => {
+  try {
+    const provaId = req.params.id;
+    const updates = req.body;
+    const userId = req.userId;
+    const userRole = req.userRole;
+
+    logger.info(`✏️ Usuário ${userId} (${userRole}) editando prova ${provaId}`);
+
+    const prova = await Prova.findById(provaId);
+    if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
+
+    // ===== PERMISSÃO =====
+    const isAdmin = userRole === 'admin' || userRole === 'super_admin';
+    const isProfessorDono = prova.userId && prova.userId.toString() === userId;
+
+    if (!isAdmin && !isProfessorDono) {
+      return res.status(403).json({
+        success: false,
+        error: 'Apenas o professor responsável ou administradores podem editar esta prova'
+      });
+    }
+
+    // ===== CAMPOS BÁSICOS =====
+    if (updates.titulo !== undefined) prova.titulo = updates.titulo;
+    if (updates.conteudo !== undefined) prova.conteudo = updates.conteudo;
+
+    // 🔥 SALVAR O STATUS
+    if (updates.publicada !== undefined) prova.publicada = Boolean(updates.publicada);
+    if (updates.cancelada !== undefined) prova.cancelada = Boolean(updates.cancelada);
+
+    // ===== DATA LIMITE =====
+    if (updates.dataLimite) {
+      if (typeof updates.dataLimite === 'string' && updates.dataLimite.includes('T')) {
+        prova.dataLimite = new Date(updates.dataLimite);
+      } else if (updates.horarioTermino) {
+        prova.dataLimite = new Date(`${updates.dataLimite}T${updates.horarioTermino}:00`);
+      } else {
+        prova.dataLimite = new Date(`${updates.dataLimite}T23:59:59`);
+      }
+    } else if (updates.dataLimite === null) {
+      prova.dataLimite = null;
+    }
+
+    // ===== HORÁRIOS / DURAÇÃO =====
+    if (updates.horarioInicio) prova.horarioInicio = updates.horarioInicio;
+    if (updates.horarioTermino) prova.horarioTermino = updates.horarioTermino;
+    if (updates.duracaoMinutos) prova.duracaoMinutos = Number(updates.duracaoMinutos);
+
+    // ===== QUESTÕES =====
+    if (updates.questoes && Array.isArray(updates.questoes)) {
+      const antigasPorId = new Map();
+      (prova.questoes || []).forEach(q => {
+        if (q._id) antigasPorId.set(String(q._id), q);
+      });
+
+      const questoesNormalizadas = [];
+
+      for (let i = 0; i < updates.questoes.length; i++) {
+        const q = updates.questoes[i];
+        if (!q || typeof q !== 'object') continue;
+
+        const tipo = (q.tipo === 'discursiva') ? 'discursiva' : 'multipla_escolha';
+
+        const normalizada = {
+          tipo,
+          pergunta: String(q.pergunta || '').trim(),
+          explicacao: q.explicacao || '',
+          dificuldade: q.dificuldade || 'media'
+        };
+
+        const original = (q._id && antigasPorId.get(String(q._id))) || null;
+        if (original && original._id) normalizada._id = original._id;
+
+        if (tipo === 'discursiva') {
+          normalizada.respostaEsperada = q.respostaEsperada || '';
+          normalizada.palavrasChave = Array.isArray(q.palavrasChave)
+            ? q.palavrasChave
+            : (typeof q.palavrasChave === 'string'
+                ? q.palavrasChave.split(',').map(s => s.trim()).filter(Boolean)
+                : []);
+          normalizada.pontuacaoMaxima = Number(q.pontuacaoMaxima) > 0 ? Number(q.pontuacaoMaxima) : 10;
+          normalizada.linhasResposta = Number(q.linhasResposta) > 0 ? Number(q.linhasResposta) : 8;
+          normalizada.opcoes = undefined;
+          normalizada.respostaCorreta = undefined;
+        } else {
+          normalizada.opcoes = Array.isArray(q.opcoes) ? q.opcoes : [];
+          normalizada.respostaCorreta = Number.isInteger(q.respostaCorreta) ? q.respostaCorreta : 0;
+
+          if (normalizada.opcoes.length < 2) {
+            logger.warn(`⚠️ Questão MC ${i + 1} tem menos de 2 opções, ignorada`);
+            continue;
+          }
+          if (normalizada.respostaCorreta < 0 || normalizada.respostaCorreta >= normalizada.opcoes.length) {
+            normalizada.respostaCorreta = 0;
+          }
+        }
+
+        questoesNormalizadas.push(normalizada);
+      }
+
+      prova.questoes = questoesNormalizadas;
+      prova.quantidadeQuestoes = questoesNormalizadas.length;
+      prova.temDiscursivas = questoesNormalizadas.some(q => q.tipo === 'discursiva');
+    }
+
+    // ===== OUTROS CAMPOS OPCIONAIS =====
+    if (updates.tipoProva && ['simples', 'enem', 'adaptada'].includes(updates.tipoProva)) {
+      prova.tipoProva = updates.tipoProva;
+      if (updates.tipoProva === 'adaptada') {
+        prova.adaptada = true;
+        prova.alternativas = 3;
+      }
+    }
+    if (updates.periodo && ['1', '2', '3', '4'].includes(updates.periodo)) prova.periodo = updates.periodo;
+    if (updates.dificuldade && ['facil', 'media', 'dificil'].includes(updates.dificuldade)) prova.dificuldade = updates.dificuldade;
+
+    await prova.save();
+
+    res.json({
+      success: true,
+      message: 'Prova atualizada com sucesso!',
       prova: {
         id: prova._id,
         titulo: prova.titulo,
-        quantidadeQuestoes: prova.quantidadeQuestoes,
-        expiraEm: prova.expiraEm
+        publicada: prova.publicada,
+        cancelada: prova.cancelada,
+        dataLimite: prova.dataLimite,
+        quantidadeQuestoes: prova.questoes.length,
+        temDiscursivas: prova.temDiscursivas
       }
     });
 
   } catch (error) {
-    logger.error('Erro ao atualizar questões:', error);
+    logger.error('❌ Erro ao editar prova:', error);
     res.status(500).json({
       success: false,
-      error: 'Erro interno ao atualizar questões'
+      error: 'Erro interno ao editar prova: ' + error.message
     });
   }
 });
 
 // ============================================================================
-// POST /:id/responder - Aluno responde prova
+// POST /:id/responder - Aluno responde prova (MC + discursivas)
 // ============================================================================
 router.post('/:id/responder', authenticateToken, async (req, res) => {
   try {
@@ -436,19 +497,11 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
     logger.info(`📤 Aluno ${alunoId} enviando respostas para prova ${provaId}`);
 
     if (!respostas || !Array.isArray(respostas)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Respostas inválidas. Deve ser um array.'
-      });
+      return res.status(400).json({ success: false, error: 'Respostas inválidas. Deve ser um array.' });
     }
 
     const prova = await Prova.findById(provaId);
-    if (!prova) {
-      return res.status(404).json({
-        success: false,
-        error: 'Prova não encontrada'
-      });
-    }
+    if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
 
     const [resultadoExistente, provaRealizadaExistente] = await Promise.all([
       Resultado.findOne({ provaId, userId: alunoId }),
@@ -456,46 +509,81 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
     ]);
 
     if (resultadoExistente || provaRealizadaExistente) {
-      return res.status(400).json({
-        success: false,
-        error: 'Você já realizou esta prova'
-      });
+      return res.status(400).json({ success: false, error: 'Você já realizou esta prova' });
     }
 
-    // CALCULAR RESULTADO
-    let acertos = 0;
+    // ---------------- CORREÇÃO ----------------
+    let acertosMC = 0;
+    let totalMC = 0;
+    let discursivasTotal = 0;
+    let discursivasCorrigidas = 0;
     const resultadoDetalhado = [];
 
     prova.questoes.forEach((questao, index) => {
       const respostaAluno = respostas[index];
-      let correto = false;
-      const respostaCorretaLetra = String.fromCharCode(65 + questao.respostaCorreta);
 
-      if (respostaAluno && typeof respostaAluno === 'string') {
-        const respostaAlunoUpper = respostaAluno.toUpperCase().trim();
-        if (respostaAlunoUpper === respostaCorretaLetra) {
-          acertos++;
-          correto = true;
+      if (questao.tipo === 'discursiva') {
+        discursivasTotal += 1;
+
+        const texto = respostaAluno != null ? String(respostaAluno).trim() : '';
+
+        let sugestaoPts = 0;
+        if (texto && Array.isArray(questao.palavrasChave) && questao.palavrasChave.length) {
+          const textoLower = texto.toLowerCase();
+          const hits = questao.palavrasChave.filter((p) => p && textoLower.includes(String(p).toLowerCase())).length;
+          const totalP = questao.palavrasChave.filter(Boolean).length || 1;
+          sugestaoPts = Math.round((hits / totalP) * (questao.pontuacaoMaxima || 10) * 10) / 10;
         }
-      }
 
-      resultadoDetalhado.push({
-        questaoNumero: index + 1,
-        pergunta: questao.pergunta,
-        respostaAluno: respostaAluno || 'Não respondida',
-        respostaCorreta: respostaCorretaLetra,
-        correto: correto,
-        explicacao: questao.explicacao
-      });
+        resultadoDetalhado.push({
+          questaoId: questao._id,
+          questaoNumero: index + 1,
+          tipo: 'discursiva',
+          pergunta: questao.pergunta,
+          respostaTexto: texto,
+          respostaEsperada: questao.respostaEsperada || '',
+          palavrasChave: questao.palavrasChave || [],
+          pontuacaoMaxima: questao.pontuacaoMaxima || 10,
+          pontuacaoObtida: null,
+          corrigida: false,
+          sugestaoIA: sugestaoPts ? { pontuacao: sugestaoPts, comentario: 'Sugestão por palavras-chave (revisar)' } : undefined
+        });
+      } else {
+        totalMC += 1;
+        const idxAluno = normalizarRespostaMC(respostaAluno, questao.opcoes);
+        const correto = idxAluno === questao.respostaCorreta;
+        if (correto) acertosMC += 1;
+
+        resultadoDetalhado.push({
+          questaoId: questao._id,
+          questaoNumero: index + 1,
+          tipo: 'multipla_escolha',
+          pergunta: questao.pergunta,
+          opcoes: questao.opcoes,
+          respostaAluno: respostaAluno || null,
+          respostaCorreta: questao.respostaCorreta,
+          correto,
+          explicacao: questao.explicacao
+        });
+      }
     });
 
-    const notaCalculada = prova.questoes.length > 0 ? (acertos / prova.questoes.length) * 10 : 0;
+    const N = prova.questoes.length || 1;
+    let notaAutomatica = 0;
+    if (totalMC === N) {
+      notaAutomatica = totalMC > 0 ? (acertosMC / totalMC) * 10 : 0;
+    } else {
+      const fatia = 10 / N;
+      notaAutomatica = acertosMC * fatia;
+    }
 
-    logger.info(`📊 Resultado: ${acertos}/${prova.questoes.length} acertos | Nota: ${notaCalculada.toFixed(2)}`);
+    const temDiscursivas = discursivasTotal > 0;
+    const precisaCorrecao = temDiscursivas;
+
+    const status = precisaCorrecao ? 'aguardando_correcao' : 'pendente';
 
     const user = await User.findById(alunoId);
 
-    // BUSCAR CONFIGURAÇÕES
     const [configCorrecaoAutomatica, configLiberacaoAutomatica] = await Promise.all([
       Config.findOne({ chave: 'provas.correcaoAutomatica' }),
       Config.findOne({ chave: 'provas.liberacaoAutomatica' })
@@ -505,54 +593,70 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
     const liberacaoAutomatica = configLiberacaoAutomatica?.valor || false;
 
     let notaLiberada = false;
-    let status = 'pendente';
+    let statusFinal = status;
 
-    if (correcaoAutomatica) {
-      if (liberacaoAutomatica) {
-        notaLiberada = true;
-        status = 'corrigida';
-      } else {
-        notaLiberada = false;
-        status = 'pendente';
+    if (!precisaCorrecao) {
+      if (correcaoAutomatica) {
+        if (liberacaoAutomatica) {
+          notaLiberada = true;
+          statusFinal = 'corrigida';
+        } else {
+          notaLiberada = false;
+          statusFinal = 'pendente';
+        }
       }
     }
 
-    // SALVAR RESULTADO
     const resultado = new Resultado({
       userId: alunoId,
       provaId: provaId,
       alunoNome: user ? user.nome : 'Aluno',
       respostas: respostas,
-      nota: notaCalculada.toFixed(2),
-      acertos: acertos,
-      total: prova.questoes.length,
-      porcentagem: ((acertos / prova.questoes.length) * 100).toFixed(1),
+      nota: Number(notaAutomatica.toFixed(2)),
+      notaAutomatica: Number(notaAutomatica.toFixed(2)),
+      notaDiscursivas: 0,
+      acertos: acertosMC,
+      total: N,
+      porcentagem: ((acertosMC / (totalMC || 1)) * 100).toFixed(1),
       tempoGasto: tempoGasto || 0,
       resultadoDetalhado: resultadoDetalhado,
-      notaLiberada: notaLiberada,
-      status: status,
+      detalhes: resultadoDetalhado.map((d) => ({
+        pergunta: d.pergunta,
+        respostaAluno: d.tipo === 'discursiva' ? d.respostaTexto : d.respostaAluno,
+        respostaCorreta: d.tipo === 'discursiva' ? d.respostaEsperada : d.respostaCorreta,
+        explicacao: d.explicacao || '',
+        acertou: d.tipo === 'discursiva' ? false : d.correto,
+        opcoes: d.opcoes || []
+      })),
+      notaLiberada,
+      status: statusFinal,
+      temDiscursivas,
+      discursivasTotal,
+      discursivasCorrigidas: 0,
       dataCriacao: new Date()
     });
 
     await resultado.save();
-    logger.info(`✅ Resultado salvo: ${resultado._id}`);
+    logger.info(`✅ Resultado salvo: ${resultado._id} | MC: ${acertosMC}/${totalMC} | Discursivas: ${discursivasTotal}`);
 
-    // ATUALIZAR ESTATÍSTICAS DA PROVA
     prova.totalParticipantes = (prova.totalParticipantes || 0) + 1;
-
     if (prova.mediaNotas) {
       const somaTotal = prova.mediaNotas * (prova.totalParticipantes - 1);
-      prova.mediaNotas = (somaTotal + notaCalculada) / prova.totalParticipantes;
+      prova.mediaNotas = (somaTotal + notaAutomatica) / prova.totalParticipantes;
     } else {
-      prova.mediaNotas = notaCalculada;
+      prova.mediaNotas = notaAutomatica;
     }
     prova.mediaNotas = parseFloat(prova.mediaNotas.toFixed(2));
-
+    if (temDiscursivas) {
+      prova.totalDiscursivasParaCorrigir = (prova.totalDiscursivasParaCorrigir || 0) + discursivasTotal;
+    }
     await prova.save();
 
     let mensagemResposta = 'Prova finalizada com sucesso! ';
-    if (notaLiberada) {
-      mensagemResposta += `Sua nota é ${notaCalculada.toFixed(2)}.`;
+    if (precisaCorrecao) {
+      mensagemResposta += 'Sua prova contém questões discursivas e será corrigida pelo professor.';
+    } else if (notaLiberada) {
+      mensagemResposta += `Sua nota é ${notaAutomatica.toFixed(2)}.`;
     } else {
       mensagemResposta += 'Aguarde a liberação do professor.';
     }
@@ -560,90 +664,55 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
     res.json({
       success: true,
       message: mensagemResposta,
-      notaLiberada: notaLiberada,
-      nota: notaLiberada ? notaCalculada.toFixed(2) : null,
+      notaLiberada: notaLiberada && !precisaCorrecao,
+      nota: (notaLiberada && !precisaCorrecao) ? notaAutomatica.toFixed(2) : null,
+      precisaCorrecao: precisaCorrecao,
+      discursivasTotal,
       tempoGasto: tempoGasto || 0
     });
-
   } catch (error) {
     logger.error('❌ Erro ao finalizar prova:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Erro interno ao finalizar prova: ' + error.message
-    });
+    res.status(500).json({ success: false, error: 'Erro interno ao finalizar prova: ' + error.message });
   }
 });
 
 // ============================================================================
-// GET /:id/realizar - Aluno obtém prova para realizar
+// GET /:id/realizar - Aluno obtém prova
 // ============================================================================
 router.get('/:id/realizar', authenticateToken, async (req, res) => {
   try {
     const provaId = req.params.id;
     const alunoId = req.userId;
 
-    logger.info(`📋 Aluno ${alunoId} solicitando prova ${provaId}`);
-
     const prova = await Prova.findById(provaId);
+    if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
 
-    if (!prova) {
-      return res.status(404).json({
-        success: false,
-        error: 'Prova não encontrada'
-      });
-    }
-
-    const provaRealizada = await ProvaRealizada.findOne({
-      provaId: provaId,
-      alunoId: alunoId
-    });
-
-    if (provaRealizada) {
-      return res.status(400).json({
-        success: false,
-        error: 'Você já realizou esta prova'
-      });
-    }
+    const provaRealizada = await ProvaRealizada.findOne({ provaId, alunoId });
+    if (provaRealizada) return res.status(400).json({ success: false, error: 'Você já realizou esta prova' });
 
     const agora = new Date();
     const hoje = getDataHojeBR();
     const partes = getPartesDataBR(agora);
 
-    // Verificar data limite
     if (prova.dataLimite) {
       const dataLimite = new Date(prova.dataLimite);
       const dataLimiteFimDia = new Date(dataLimite);
       dataLimiteFimDia.setHours(23, 59, 59, 999);
-
       if (agora > dataLimiteFimDia) {
-        const dataFormatada = dataLimiteFimDia.toLocaleDateString('pt-BR', {
-          day: '2-digit',
-          month: '2-digit',
-          year: 'numeric'
-        });
-
-        return res.status(400).json({
-          success: false,
-          error: `📅 Esta prova só estava disponível até ${dataFormatada}`
-        });
+        const dataFormatada = dataLimiteFimDia.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+        return res.status(400).json({ success: false, error: `📅 Esta prova só estava disponível até ${dataFormatada}` });
       }
     }
 
     if (prova.turmaId) {
       const turma = await Turma.findById(prova.turmaId);
       if (turma && !turma.alunos.includes(alunoId)) {
-        return res.status(403).json({
-          success: false,
-          error: 'Você não está na turma desta prova'
-        });
+        return res.status(403).json({ success: false, error: 'Você não está na turma desta prova' });
       }
     }
 
     if (prova.status !== 'ativa') {
-      return res.status(400).json({
-        success: false,
-        error: 'Esta prova não está disponível'
-      });
+      return res.status(400).json({ success: false, error: 'Esta prova não está disponível' });
     }
 
     let tempoRestanteMinutos = null;
@@ -661,10 +730,15 @@ router.get('/:id/realizar', authenticateToken, async (req, res) => {
       horarioTermino: prova.horarioTermino,
       duracaoMinutos: prova.duracaoMinutos,
       dataLimite: prova.dataLimite,
-      tempoRestanteMinutos: tempoRestanteMinutos,
-      questoes: prova.questoes.map(q => ({
+      tempoRestanteMinutos,
+      temDiscursivas: prova.temDiscursivas,
+      questoes: prova.questoes.map((q) => ({
+        _id: q._id,
+        tipo: q.tipo || 'multipla_escolha',
         pergunta: q.pergunta,
-        opcoes: q.opcoes
+        opcoes: q.tipo === 'discursiva' ? undefined : q.opcoes,
+        linhasResposta: q.tipo === 'discursiva' ? (q.linhasResposta || 8) : undefined,
+        pontuacaoMaxima: q.tipo === 'discursiva' ? (q.pontuacaoMaxima || 10) : undefined
       }))
     };
 
@@ -673,57 +747,34 @@ router.get('/:id/realizar', authenticateToken, async (req, res) => {
       prova: provaParaAluno,
       _debug: { hojeBR: hoje, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }
     });
-
   } catch (error) {
     logger.error('Erro ao carregar prova:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Erro ao carregar prova'
-    });
+    res.status(500).json({ success: false, error: 'Erro ao carregar prova' });
   }
 });
 
 // ============================================================================
-// GET /:id/acesso - Validar acesso à prova (com Face ID)
+// GET /:id/acesso - Validar acesso (Face ID)
 // ============================================================================
 router.get('/:id/acesso', authenticateToken, async (req, res) => {
   try {
     const provaId = req.params.id;
     const alunoId = req.userId;
 
-    logger.info(`🔐 Validando acesso à prova ${provaId} para aluno ${alunoId}`);
-
     const aluno = await User.findById(alunoId).select('precisaAcessibilidade condicaoAcessibilidade role nome email');
-
-    if (!aluno) {
-      return res.status(404).json({
-        success: false,
-        error: 'Aluno não encontrado'
-      });
-    }
+    if (!aluno) return res.status(404).json({ success: false, error: 'Aluno não encontrado' });
 
     const configFaceId = await Config.findOne({ chave: 'seguranca.exigirFaceIdProvas' });
     const exigirFaceId = configFaceId ? configFaceId.valor : false;
 
-    logger.info(`   👤 Face ID: ${exigirFaceId ? 'ATIVADO' : 'DESATIVADO'}`);
-
     const prova = await Prova.findById(provaId)
       .populate('turmaId', 'nome disciplina alunos')
       .populate('userId', 'nome email')
-      .select('+tipoProva +adaptada +alternativas +titulo +conteudo +duracaoMinutos +dataLimite +horarioInicio +horarioTermino +quantidadeQuestoes +status +publicada');
+      .select('+tipoProva +adaptada +alternativas +titulo +conteudo +duracaoMinutos +dataLimite +horarioInicio +horarioTermino +quantidadeQuestoes +status +publicada +temDiscursivas');
 
-    if (!prova) {
-      return res.status(404).json({
-        success: false,
-        error: 'Prova não encontrada'
-      });
-    }
+    if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
 
-    const isAdaptada =
-      prova.tipoProva === 'adaptada' ||
-      prova.adaptada === true ||
-      prova.alternativas === 3 ||
-      false;
+    const isAdaptada = prova.tipoProva === 'adaptada' || prova.adaptada === true || prova.alternativas === 3 || false;
 
     if (isAdaptada && !aluno.precisaAcessibilidade) {
       return res.status(403).json({
@@ -732,7 +783,6 @@ router.get('/:id/acesso', authenticateToken, async (req, res) => {
         codigo: 'ACESSO_NEGADO_ADAPTADA'
       });
     }
-
     if (aluno.precisaAcessibilidade && !isAdaptada) {
       return res.status(403).json({
         success: false,
@@ -742,56 +792,25 @@ router.get('/:id/acesso', authenticateToken, async (req, res) => {
     }
 
     if (!prova.publicada) {
-      return res.status(400).json({
-        success: false,
-        error: 'Esta prova ainda não foi publicada pelo professor.'
-      });
+      return res.status(400).json({ success: false, error: 'Esta prova ainda não foi publicada pelo professor.' });
     }
 
     if (prova.turmaId) {
       const turma = await Turma.findById(prova.turmaId).populate('alunos');
-
-      if (!turma) {
-        return res.status(404).json({
-          success: false,
-          error: 'Turma não encontrada'
-        });
-      }
-
-      const alunoPorId = turma.alunos.some(a => a._id.toString() === alunoId.toString());
-
+      if (!turma) return res.status(404).json({ success: false, error: 'Turma não encontrada' });
+      const alunoPorId = turma.alunos.some((a) => a._id.toString() === alunoId.toString());
       if (!alunoPorId) {
-        return res.status(403).json({
-          success: false,
-          error: 'Você não está matriculado na turma desta prova.'
-        });
+        return res.status(403).json({ success: false, error: 'Você não está matriculado na turma desta prova.' });
       }
     }
 
-    const provaRealizada = await ProvaRealizada.findOne({
-      provaId: provaId,
-      alunoId: alunoId
-    });
-
+    const provaRealizada = await ProvaRealizada.findOne({ provaId, alunoId });
     if (provaRealizada) {
-      return res.status(400).json({
-        success: false,
-        error: 'Você já realizou esta prova.',
-        dataRealizacao: provaRealizada.dataRealizacao
-      });
+      return res.status(400).json({ success: false, error: 'Você já realizou esta prova.', dataRealizacao: provaRealizada.dataRealizacao });
     }
 
-    const resultado = await Resultado.findOne({
-      provaId: provaId,
-      userId: alunoId
-    });
-
-    if (resultado) {
-      return res.status(400).json({
-        success: false,
-        error: 'Você já realizou esta prova.'
-      });
-    }
+    const resultado = await Resultado.findOne({ provaId, userId: alunoId });
+    if (resultado) return res.status(400).json({ success: false, error: 'Você já realizou esta prova.' });
 
     const hoje = new Date();
     const partesHoje = getPartesDataBR(hoje);
@@ -800,19 +819,9 @@ router.get('/:id/acesso', authenticateToken, async (req, res) => {
       const dataLimite = new Date(prova.dataLimite);
       const dataLimiteFimDia = new Date(dataLimite);
       dataLimiteFimDia.setHours(23, 59, 59, 999);
-
       if (hoje > dataLimiteFimDia) {
-        const dataFormatada = dataLimiteFimDia.toLocaleDateString('pt-BR', {
-          day: '2-digit',
-          month: '2-digit',
-          year: 'numeric'
-        });
-
-        return res.status(400).json({
-          success: false,
-          error: `📅 Esta prova só estava disponível até ${dataFormatada}`,
-          codigo: 'PROVA_EXPIRADA'
-        });
+        const dataFormatada = dataLimiteFimDia.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+        return res.status(400).json({ success: false, error: `📅 Esta prova só estava disponível até ${dataFormatada}`, codigo: 'PROVA_EXPIRADA' });
       }
     }
 
@@ -822,33 +831,19 @@ router.get('/:id/acesso', authenticateToken, async (req, res) => {
 
       if (hoje < inicioProva) {
         const diffMinutos = Math.floor((inicioProva - hoje) / 60000);
-        return res.status(400).json({
-          success: false,
-          error: `A prova só estará disponível a partir das ${prova.horarioInicio} (em ${diffMinutos} minutos)`
-        });
+        return res.status(400).json({ success: false, error: `A prova só estará disponível a partir das ${prova.horarioInicio} (em ${diffMinutos} minutos)` });
       }
-
       if (hoje > terminoProva) {
-        return res.status(400).json({
-          success: false,
-          error: `⏰ O horário para esta prova terminou às ${prova.horarioTermino}`
-        });
+        return res.status(400).json({ success: false, error: `⏰ O horário para esta prova terminou às ${prova.horarioTermino}` });
       }
     }
 
     let duracaoFinal = prova.duracaoMinutos;
-
     if (isAdaptada && aluno.precisaAcessibilidade) {
-      const configTempoAdicional = await Config.findOne({
-        chave: 'provas.tempoAdicionalAcessibilidade'
-      });
-      const configPercent = await Config.findOne({
-        chave: 'provas.tempoAdicionalPercent'
-      });
-
+      const configTempoAdicional = await Config.findOne({ chave: 'provas.tempoAdicionalAcessibilidade' });
+      const configPercent = await Config.findOne({ chave: 'provas.tempoAdicionalPercent' });
       const tempoAdicionalHabilitado = configTempoAdicional?.valor !== false;
       const percentAdicional = configPercent?.valor || 50;
-
       if (tempoAdicionalHabilitado) {
         const tempoOriginal = prova.duracaoMinutos || 60;
         const acrescimo = Math.round(tempoOriginal * (percentAdicional / 100));
@@ -857,14 +852,11 @@ router.get('/:id/acesso', authenticateToken, async (req, res) => {
     }
 
     let expiracaoToken;
-
     if (prova.horarioTermino && prova.dataLimite) {
       const dataLimite = new Date(prova.dataLimite);
       const partesData = getPartesDataBR(dataLimite);
-
       const dataExpiracao = new Date(`${partesData.str}T${prova.horarioTermino}:00.000-03:00`);
       dataExpiracao.setHours(dataExpiracao.getHours() + 1);
-
       expiracaoToken = Math.floor(dataExpiracao.getTime() / 1000);
     } else {
       expiracaoToken = Math.floor(Date.now() / 1000) + (24 * 60 * 60);
@@ -872,8 +864,8 @@ router.get('/:id/acesso', authenticateToken, async (req, res) => {
 
     const provaToken = jwt.sign(
       {
-        alunoId: alunoId,
-        provaId: provaId,
+        alunoId,
+        provaId,
         access: 'prova',
         iat: Math.floor(Date.now() / 1000),
         exp: expiracaoToken,
@@ -883,17 +875,10 @@ router.get('/:id/acesso', authenticateToken, async (req, res) => {
       process.env.JWT_SECRET
     );
 
-    logger.info(`   ✅ ACESSO AUTORIZADO`);
-
     res.json({
       success: true,
-      provaToken: provaToken,
-      exigirFaceId: exigirFaceId,
-      _debug: {
-        hojeBR: partesHoje.str,
-        inicioProva: prova.horarioInicio ? `${partesHoje.str}T${prova.horarioInicio}:00.000-03:00` : null,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
-      },
+      provaToken,
+      exigirFaceId,
       prova: {
         id: prova._id,
         titulo: prova.titulo,
@@ -906,17 +891,11 @@ router.get('/:id/acesso', authenticateToken, async (req, res) => {
         adaptada: isAdaptada,
         tipoProva: isAdaptada ? 'adaptada' : (prova.tipoProva || 'simples'),
         alternativas: isAdaptada ? 3 : (prova.alternativas || 5),
+        temDiscursivas: prova.temDiscursivas,
         tempoAdicionalAplicado: (isAdaptada && aluno.precisaAcessibilidade && duracaoFinal !== prova.duracaoMinutos),
         duracaoOriginal: prova.duracaoMinutos,
-        turma: prova.turmaId ? {
-          id: prova.turmaId._id,
-          nome: prova.turmaId.nome,
-          disciplina: prova.turmaId.disciplina
-        } : null,
-        professor: prova.userId ? {
-          nome: prova.userId.nome,
-          email: prova.userId.email
-        } : null
+        turma: prova.turmaId ? { id: prova.turmaId._id, nome: prova.turmaId.nome, disciplina: prova.turmaId.disciplina } : null,
+        professor: prova.userId ? { nome: prova.userId.nome, email: prova.userId.email } : null
       },
       aluno: {
         id: aluno._id,
@@ -926,47 +905,25 @@ router.get('/:id/acesso', authenticateToken, async (req, res) => {
       },
       redirectTo: `/realizar-prova.html?token=${provaToken}`
     });
-
   } catch (error) {
     logger.error('❌ ERRO AO VALIDAR ACESSO:', error.message);
-    res.status(500).json({
-      success: false,
-      error: 'Erro interno do servidor'
-    });
+    res.status(500).json({ success: false, error: 'Erro interno do servidor' });
   }
 });
 
 // ============================================================================
-// GET /dados - Obter dados da prova com token (SEM auth)
+// GET /dados - Dados da prova com token (SEM auth)
 // ============================================================================
 router.get('/dados', async (req, res) => {
   try {
     const { token } = req.query;
-
-    if (!token) {
-      return res.status(400).json({
-        success: false,
-        error: 'Token não fornecido'
-      });
-    }
+    if (!token) return res.status(400).json({ success: false, error: 'Token não fornecido' });
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    if (decoded.access !== 'prova') {
-      return res.status(403).json({
-        success: false,
-        error: 'Token inválido'
-      });
-    }
+    if (decoded.access !== 'prova') return res.status(403).json({ success: false, error: 'Token inválido' });
 
     const prova = await Prova.findById(decoded.provaId);
-
-    if (!prova) {
-      return res.status(404).json({
-        success: false,
-        error: 'Prova não encontrada'
-      });
-    }
+    if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
 
     const provaParaAluno = {
       _id: prova._id,
@@ -979,36 +936,29 @@ router.get('/dados', async (req, res) => {
       horarioInicio: prova.horarioInicio,
       horarioTermino: prova.horarioTermino,
       quantidadeQuestoes: prova.quantidadeQuestoes,
-      questoes: prova.questoes.map(q => ({
+      temDiscursivas: prova.temDiscursivas,
+      questoes: prova.questoes.map((q) => ({
+        _id: q._id,
+        tipo: q.tipo || 'multipla_escolha',
         pergunta: q.pergunta,
-        opcoes: q.opcoes
+        opcoes: q.tipo === 'discursiva' ? undefined : q.opcoes,
+        linhasResposta: q.tipo === 'discursiva' ? (q.linhasResposta || 8) : undefined,
+        pontuacaoMaxima: q.tipo === 'discursiva' ? (q.pontuacaoMaxima || 10) : undefined
       }))
     };
 
-    res.json({
-      success: true,
-      prova: provaParaAluno
-    });
-
+    res.json({ success: true, prova: provaParaAluno });
   } catch (error) {
     logger.error('Erro ao obter dados da prova:', error);
-
     if (error.name === 'JsonWebTokenError') {
-      return res.status(401).json({
-        success: false,
-        error: 'Token inválido ou expirado'
-      });
+      return res.status(401).json({ success: false, error: 'Token inválido ou expirado' });
     }
-
-    res.status(500).json({
-      success: false,
-      error: 'Erro interno do servidor'
-    });
+    res.status(500).json({ success: false, error: 'Erro interno do servidor' });
   }
 });
 
 // ============================================================================
-// GET /:provaId/resultados - Resultados de uma prova específica
+// GET /:provaId/resultados
 // ============================================================================
 router.get('/:provaId/resultados', authenticateToken, async (req, res) => {
   try {
@@ -1016,60 +966,42 @@ router.get('/:provaId/resultados', authenticateToken, async (req, res) => {
     const professorId = req.userId;
     const alunoId = req.query.alunoId;
 
-    logger.info(`📊 Buscando resultados da prova ${provaId}`);
-
     const prova = await Prova.findById(provaId);
-    if (!prova) {
-      return res.status(404).json({
-        success: false,
-        error: 'Prova não encontrada'
-      });
-    }
+    if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
 
     const isAdmin = req.userRole === 'admin' || req.userRole === 'super_admin';
     const isProfessor = req.userRole === 'professor';
     const isProfessorDaProva = prova.userId.toString() === professorId;
 
-    if (isAdmin) {
-      logger.info(`✅ ${req.userRole} acessando`);
-    } else if (!isProfessor && !isProfessorDaProva) {
-      return res.status(403).json({
-        success: false,
-        error: 'Você não tem permissão para ver os resultados desta prova'
-      });
+    if (!isAdmin && !isProfessor && !isProfessorDaProva) {
+      return res.status(403).json({ success: false, error: 'Você não tem permissão para ver os resultados desta prova' });
     }
 
     const turma = await Turma.findById(prova.turmaId).populate('alunos', 'nome email matricula');
     const todosAlunosTurma = turma?.alunos || [];
 
-    let query = { provaId: provaId };
-
-    if (req.userRole === 'aluno') {
-      query.userId = professorId;
-    }
-
-    if (alunoId && (isProfessor || isProfessorDaProva || req.userRole === 'admin')) {
-      query.userId = alunoId;
-    }
+    const query = { provaId };
+    if (req.userRole === 'aluno') query.userId = professorId;
+    if (alunoId && (isProfessor || isProfessorDaProva || isAdmin)) query.userId = alunoId;
 
     const resultados = await Resultado.find(query)
       .populate('userId', 'nome email matricula')
       .sort({ createdAt: -1 });
 
-    const provasRealizadas = await ProvaRealizada.find({ provaId: provaId })
+    const provasRealizadas = await ProvaRealizada.find({ provaId })
       .populate('alunoId', 'nome email matricula')
       .sort({ dataRealizacao: -1 });
 
     const resultadosMap = new Map();
 
-    resultados.forEach(r => {
-      const alunoIdStr = r.userId._id.toString();
-      resultadosMap.set(alunoIdStr, {
+    resultados.forEach((r) => {
+      const aid = r.userId._id.toString();
+      resultadosMap.set(aid, {
         alunoId: r.userId._id,
         alunoNome: r.userId.nome,
         alunoEmail: r.userId.email,
         alunoMatricula: r.userId.matricula,
-        notaAutomatica: r.nota,
+        notaAutomatica: r.notaAutomatica != null ? r.notaAutomatica : r.nota,
         notaAutomaticaLiberada: r.notaLiberada,
         acertosAutomaticos: r.acertos,
         respostas: r.respostas,
@@ -1090,6 +1022,9 @@ router.get('/:provaId/resultados', authenticateToken, async (req, res) => {
         estatisticasCancelamento: r.estatisticasCancelamento || null,
         tipoCancelamento: r.motivoCancelamentoTipo || null,
         status: r.status || 'corrigida',
+        temDiscursivas: r.temDiscursivas || false,
+        discursivasTotal: r.discursivasTotal || 0,
+        discursivasCorrigidas: r.discursivasCorrigidas || 0,
         nota: r.nota || r.notaManual,
         notaLiberada: r.notaLiberada || r.notaManualLiberada,
         acertos: r.acertos || 0,
@@ -1098,11 +1033,10 @@ router.get('/:provaId/resultados', authenticateToken, async (req, res) => {
       });
     });
 
-    provasRealizadas.forEach(pr => {
-      const alunoIdStr = pr.alunoId._id.toString();
-
-      if (!resultadosMap.has(alunoIdStr)) {
-        resultadosMap.set(alunoIdStr, {
+    provasRealizadas.forEach((pr) => {
+      const aid = pr.alunoId._id.toString();
+      if (!resultadosMap.has(aid)) {
+        resultadosMap.set(aid, {
           alunoId: pr.alunoId._id,
           alunoNome: pr.alunoId.nome,
           alunoEmail: pr.alunoId.email,
@@ -1128,6 +1062,9 @@ router.get('/:provaId/resultados', authenticateToken, async (req, res) => {
           estatisticasCancelamento: pr.estatisticasCancelamento || null,
           tipoCancelamento: pr.motivoCancelamentoTipo || null,
           status: pr.status || 'pendente',
+          temDiscursivas: pr.temDiscursivas || false,
+          discursivasTotal: pr.discursivasTotal || 0,
+          discursivasCorrigidas: pr.discursivasCorrigidas || 0,
           nota: pr.nota || pr.notaManual,
           notaLiberada: pr.notaLiberada || pr.notaManualLiberada,
           acertos: 0,
@@ -1137,11 +1074,10 @@ router.get('/:provaId/resultados', authenticateToken, async (req, res) => {
       }
     });
 
-    todosAlunosTurma.forEach(aluno => {
-      const alunoIdStr = aluno._id.toString();
-
-      if (!resultadosMap.has(alunoIdStr)) {
-        resultadosMap.set(alunoIdStr, {
+    todosAlunosTurma.forEach((aluno) => {
+      const aid = aluno._id.toString();
+      if (!resultadosMap.has(aid)) {
+        resultadosMap.set(aid, {
           alunoId: aluno._id,
           alunoNome: aluno.nome,
           alunoEmail: aluno.email || '',
@@ -1167,6 +1103,9 @@ router.get('/:provaId/resultados', authenticateToken, async (req, res) => {
           estatisticasCancelamento: null,
           tipoCancelamento: null,
           status: 'nao_realizou',
+          temDiscursivas: false,
+          discursivasTotal: 0,
+          discursivasCorrigidas: 0,
           nota: null,
           notaLiberada: false,
           acertos: 0,
@@ -1178,80 +1117,55 @@ router.get('/:provaId/resultados', authenticateToken, async (req, res) => {
 
     const resultadosCompletos = Array.from(resultadosMap.values());
 
-    const alunosComNotaAutomatica = resultadosCompletos.filter(r =>
-      r.notaAutomatica !== null && r.notaAutomatica !== undefined && !r.cancelada
-    );
+    const alunosComNotaAutomatica = resultadosCompletos.filter((r) => r.notaAutomatica != null && !r.cancelada);
+    const alunosComNotaManual = resultadosCompletos.filter((r) => r.notaManual != null && !r.cancelada);
+    const notasAutomaticas = alunosComNotaAutomatica.map((r) => parseFloat(r.notaAutomatica)).filter((n) => !isNaN(n));
+    const notasManuais = alunosComNotaManual.map((r) => parseFloat(r.notaManual)).filter((n) => !isNaN(n));
+    const mediaAutomatica = notasAutomaticas.length ? (notasAutomaticas.reduce((s, n) => s + n, 0) / notasAutomaticas.length).toFixed(1) : 0;
+    const mediaManual = notasManuais.length ? (notasManuais.reduce((s, n) => s + n, 0) / notasManuais.length).toFixed(1) : 0;
+    const mediaGeral = ((parseFloat(mediaAutomatica) + parseFloat(mediaManual)) / 2).toFixed(1);
 
-    const alunosComNotaManual = resultadosCompletos.filter(r =>
-      r.notaManual !== null && r.notaManual !== undefined && !r.cancelada
-    );
-
-    const notasAutomaticas = alunosComNotaAutomatica
-      .map(r => parseFloat(r.notaAutomatica))
-      .filter(n => !isNaN(n));
-
-    const notasManuais = alunosComNotaManual
-      .map(r => parseFloat(r.notaManual))
-      .filter(n => !isNaN(n));
-
-    const mediaAutomatica = notasAutomaticas.length > 0
-      ? (notasAutomaticas.reduce((sum, n) => sum + n, 0) / notasAutomaticas.length).toFixed(1)
-      : 0;
-
-    const mediaManual = notasManuais.length > 0
-      ? (notasManuais.reduce((sum, n) => sum + n, 0) / notasManuais.length).toFixed(1)
-      : 0;
-
-    const mediaGeral = (parseFloat(mediaAutomatica) + parseFloat(mediaManual)) / 2;
-
-    const alunosPendentes = resultadosCompletos.filter(r =>
-      r.notaAutomatica === null && r.notaManual === null && !r.cancelada
-    ).length;
-
-    const alunosCancelados = resultadosCompletos.filter(r => r.cancelada).length;
-
-    const alunosComNotaLiberada = resultadosCompletos.filter(r =>
-      (r.notaAutomaticaLiberada || r.notaManualLiberada) && !r.cancelada
-    ).length;
+    const alunosPendentes = resultadosCompletos.filter((r) => r.notaAutomatica == null && r.notaManual == null && !r.cancelada).length;
+    const alunosCancelados = resultadosCompletos.filter((r) => r.cancelada).length;
+    const alunosComNotaLiberada = resultadosCompletos.filter((r) => (r.notaAutomaticaLiberada || r.notaManualLiberada) && !r.cancelada).length;
+    const alunosAguardandoCorrecao = resultadosCompletos.filter((r) => r.status === 'aguardando_correcao').length;
 
     const estatisticas = {
       totalAlunos: resultadosCompletos.length,
       alunosComNotaAutomatica: alunosComNotaAutomatica.length,
       alunosComNotaManual: alunosComNotaManual.length,
-      alunosPendentes: alunosPendentes,
-      alunosCancelados: alunosCancelados,
-      alunosComNotaLiberada: alunosComNotaLiberada,
-      mediaAutomatica: mediaAutomatica,
-      mediaManual: mediaManual,
-      mediaGeral: mediaGeral.toFixed(1)
+      alunosPendentes,
+      alunosCancelados,
+      alunosComNotaLiberada,
+      alunosAguardandoCorrecao,
+      mediaAutomatica,
+      mediaManual,
+      mediaGeral
     };
 
     res.json({
       success: true,
       resultados: resultadosCompletos,
-      estatisticas: estatisticas,
+      estatisticas,
       prova: {
         id: prova._id,
         titulo: prova.titulo,
         conteudo: prova.conteudo,
         quantidadeQuestoes: prova.questoes.length,
+        temDiscursivas: prova.temDiscursivas,
         turmaId: prova.turmaId,
         turmaNome: turma?.nome || 'Turma não especificada'
       },
       total: resultadosCompletos.length
     });
-
   } catch (error) {
     logger.error('❌ Erro ao buscar resultados:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Erro interno: ' + error.message
-    });
+    res.status(500).json({ success: false, error: 'Erro interno: ' + error.message });
   }
 });
 
 // ============================================================================
-// GET /:id - Detalhes completos da prova
+// GET /:id - Detalhes completos
 // ============================================================================
 router.get('/:id', authenticateToken, async (req, res) => {
   try {
@@ -1259,18 +1173,11 @@ router.get('/:id', authenticateToken, async (req, res) => {
     const userId = req.userId;
     const userRole = req.userRole;
 
-    logger.info(`🔍 Usuário ${userId} (${userRole}) solicitando prova ${provaId}`);
-
     const prova = await Prova.findById(provaId)
       .populate('turmaId', 'nome disciplina alunos')
       .populate('userId', 'nome email');
 
-    if (!prova) {
-      return res.status(404).json({
-        success: false,
-        error: 'Prova não encontrada'
-      });
-    }
+    if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
 
     const isAdmin = userRole === 'admin' || userRole === 'super_admin';
     const isProfessorDaProva = prova.userId && prova.userId._id.toString() === userId;
@@ -1288,57 +1195,49 @@ router.get('/:id', authenticateToken, async (req, res) => {
       duracaoMinutos: prova.duracaoMinutos,
       dificuldade: prova.dificuldade,
       quantidadeQuestoes: prova.questoes.length,
+      temDiscursivas: prova.temDiscursivas,
       codigo: prova.codigo,
       status: prova.status,
       publicada: prova.publicada,
+      cancelada: prova.cancelada,
       expiraEm: prova.expiraEm,
       fonteGeracao: prova.fonteGeracao,
-      turma: prova.turmaId ? {
-        id: prova.turmaId._id,
-        nome: prova.turmaId.nome,
-        disciplina: prova.turmaId.disciplina
-      } : null,
-      professor: prova.userId ? {
-        nome: prova.userId.nome,
-        email: prova.userId.email
-      } : null
+      turma: prova.turmaId ? { id: prova.turmaId._id, nome: prova.turmaId.nome, disciplina: prova.turmaId.disciplina } : null,
+      professor: prova.userId ? { nome: prova.userId.nome, email: prova.userId.email } : null
     };
 
-    if (isAdmin) {
-      const questoes = prova.questoes.map((questao, index) => ({
-        id: questao._id,
+    const mapearQuestoes = (incluirGabarito) => prova.questoes.map((q, index) => {
+      const base = {
+        id: q._id,
         numero: index + 1,
-        pergunta: questao.pergunta,
-        opcoes: questao.opcoes,
-        respostaCorreta: questao.respostaCorreta,
-        explicacao: questao.explicacao,
-        dificuldade: questao.dificuldade || 'media'
-      }));
+        tipo: q.tipo || 'multipla_escolha',
+        pergunta: q.pergunta,
+        dificuldade: q.dificuldade || 'media'
+      };
+      if (q.tipo === 'discursiva') {
+        base.linhasResposta = q.linhasResposta || 8;
+        base.pontuacaoMaxima = q.pontuacaoMaxima || 10;
+        if (incluirGabarito) {
+          base.respostaEsperada = q.respostaEsperada || '';
+          base.palavrasChave = q.palavrasChave || [];
+          base.explicacao = q.explicacao || '';
+        }
+      } else {
+        base.opcoes = q.opcoes;
+        if (incluirGabarito) {
+          base.respostaCorreta = q.respostaCorreta;
+          base.explicacao = q.explicacao || '';
+        }
+      }
+      return base;
+    });
 
+    if (isAdmin || isProfessorDaProva) {
+      const questoes = mapearQuestoes(true);
       return res.json({
         success: true,
         prova: dadosProva,
-        questoes: questoes,
-        visualizacao: 'completa',
-        mensagem: `${questoes.length} questões carregadas`
-      });
-    }
-
-    if (isProfessorDaProva) {
-      const questoes = prova.questoes.map((questao, index) => ({
-        id: questao._id,
-        numero: index + 1,
-        pergunta: questao.pergunta,
-        opcoes: questao.opcoes,
-        respostaCorreta: questao.respostaCorreta,
-        explicacao: questao.explicacao,
-        dificuldade: questao.dificuldade || 'media'
-      }));
-
-      return res.json({
-        success: true,
-        prova: dadosProva,
-        questoes: questoes,
+        questoes,
         visualizacao: 'completa',
         mensagem: `${questoes.length} questões carregadas`
       });
@@ -1347,40 +1246,22 @@ router.get('/:id', authenticateToken, async (req, res) => {
     if (userRole === 'aluno' && prova.turmaId) {
       const turma = await Turma.findById(prova.turmaId._id);
       if (!turma || !turma.alunos.includes(userId)) {
-        return res.status(403).json({
-          success: false,
-          error: 'Você não está matriculado na turma desta prova'
-        });
+        return res.status(403).json({ success: false, error: 'Você não está matriculado na turma desta prova' });
       }
-
-      const questoes = prova.questoes.map((questao, index) => ({
-        id: questao._id,
-        numero: index + 1,
-        pergunta: questao.pergunta,
-        opcoes: questao.opcoes,
-        dificuldade: questao.dificuldade || 'media'
-      }));
-
+      const questoes = mapearQuestoes(false);
       return res.json({
         success: true,
         prova: dadosProva,
-        questoes: questoes,
+        questoes,
         visualizacao: 'parcial',
         mensagem: `${questoes.length} questões carregadas`
       });
     }
 
-    return res.status(403).json({
-      success: false,
-      error: 'Você não tem permissão para acessar esta prova'
-    });
-
+    return res.status(403).json({ success: false, error: 'Você não tem permissão para acessar esta prova' });
   } catch (error) {
     logger.error('❌ Erro ao buscar detalhes da prova:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Erro interno: ' + error.message
-    });
+    res.status(500).json({ success: false, error: 'Erro interno: ' + error.message });
   }
 });
 
@@ -1394,52 +1275,26 @@ router.get('/:id/correcao', authenticateToken, async (req, res) => {
 
     const isAdmin = req.userRole === 'admin' || req.userRole === 'super_admin';
     if (!isAdmin && req.userRole !== 'professor') {
-      return res.status(403).json({
-        success: false,
-        error: 'Apenas professores e administradores podem corrigir provas'
-      });
+      return res.status(403).json({ success: false, error: 'Apenas professores e administradores podem corrigir provas' });
     }
 
     const prova = await Prova.findById(provaId);
-
-    if (!prova) {
-      return res.status(404).json({
-        success: false,
-        error: 'Prova não encontrada'
-      });
-    }
-
+    if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
     if (prova.userId.toString() !== professorId && !isAdmin) {
-      return res.status(403).json({
-        success: false,
-        error: 'Você não é o professor desta prova'
-      });
+      return res.status(403).json({ success: false, error: 'Você não é o professor desta prova' });
     }
 
-    const resultados = await Resultado.find({
-      provaId: provaId,
-      $or: [
-        { notaLiberada: { $in: [true, false] } },
-        { cancelada: true }
-      ]
-    })
+    const resultados = await Resultado.find({ provaId })
       .populate('userId', 'nome email matricula')
       .sort({ createdAt: -1 });
 
-    const provasRealizadas = await ProvaRealizada.find({
-      provaId: provaId,
-      $or: [
-        { notaLiberada: { $in: [true, false] } },
-        { cancelada: true },
-        { status: 'cancelada' }
-      ]
-    })
+    const provasRealizadas = await ProvaRealizada.find({ provaId })
       .populate('alunoId', 'nome email matricula')
       .sort({ dataRealizacao: -1 });
 
     const alunosComProva = [];
 
-    provasRealizadas.forEach(pr => {
+    provasRealizadas.forEach((pr) => {
       alunosComProva.push({
         alunoId: pr.alunoId._id,
         alunoNome: pr.alunoId.nome,
@@ -1453,15 +1308,13 @@ router.get('/:id/correcao', authenticateToken, async (req, res) => {
         status: pr.status,
         notaLiberada: pr.notaLiberada,
         resultadoDetalhado: pr.resultadoDetalhado,
+        temDiscursivas: pr.temDiscursivas || false,
         tipo: 'prova_realizada'
       });
     });
 
-    resultados.forEach(r => {
-      const jaExiste = alunosComProva.some(a =>
-        a.alunoId.toString() === r.userId._id.toString()
-      );
-
+    resultados.forEach((r) => {
+      const jaExiste = alunosComProva.some((a) => a.alunoId.toString() === r.userId._id.toString());
       if (!jaExiste) {
         alunosComProva.push({
           alunoId: r.userId._id,
@@ -1471,6 +1324,8 @@ router.get('/:id/correcao', authenticateToken, async (req, res) => {
           resultadoId: r._id,
           respostas: r.respostas,
           nota: r.nota,
+          notaAutomatica: r.notaAutomatica,
+          notaDiscursivas: r.notaDiscursivas,
           acertos: r.acertos,
           total: r.total,
           porcentagem: r.porcentagem,
@@ -1478,19 +1333,34 @@ router.get('/:id/correcao', authenticateToken, async (req, res) => {
           dataRealizacao: r.createdAt,
           notaLiberada: r.notaLiberada,
           resultadoDetalhado: r.resultadoDetalhado,
+          temDiscursivas: r.temDiscursivas || false,
+          discursivasTotal: r.discursivasTotal || 0,
+          discursivasCorrigidas: r.discursivasCorrigidas || 0,
+          status: r.status,
           tipo: 'resultado'
         });
       }
     });
 
-    const gabarito = prova.questoes.map((questao, index) => ({
-      numero: index + 1,
-      pergunta: questao.pergunta,
-      opcoes: questao.opcoes,
-      respostaCorreta: questao.respostaCorreta,
-      respostaCorretaLetra: String.fromCharCode(65 + questao.respostaCorreta),
-      explicacao: questao.explicacao
-    }));
+    const gabarito = prova.questoes.map((q, index) => {
+      const base = {
+        numero: index + 1,
+        tipo: q.tipo || 'multipla_escolha',
+        pergunta: q.pergunta,
+        explicacao: q.explicacao
+      };
+      if (q.tipo === 'discursiva') {
+        base.respostaEsperada = q.respostaEsperada || '';
+        base.palavrasChave = q.palavrasChave || [];
+        base.pontuacaoMaxima = q.pontuacaoMaxima || 10;
+        base.linhasResposta = q.linhasResposta || 8;
+      } else {
+        base.opcoes = q.opcoes;
+        base.respostaCorreta = q.respostaCorreta;
+        base.respostaCorretaLetra = String.fromCharCode(65 + q.respostaCorreta);
+      }
+      return base;
+    });
 
     res.json({
       success: true,
@@ -1498,94 +1368,182 @@ router.get('/:id/correcao', authenticateToken, async (req, res) => {
         id: prova._id,
         titulo: prova.titulo,
         quantidadeQuestoes: prova.questoes.length,
-        gabarito: gabarito
+        temDiscursivas: prova.temDiscursivas,
+        gabarito
       },
       alunos: alunosComProva,
       totalAlunos: alunosComProva.length,
-      alunosCorrigidos: alunosComProva.filter(a => a.nota !== null).length,
-      alunosPendentes: alunosComProva.filter(a => a.nota === null).length,
-      alunosComNotaLiberada: alunosComProva.filter(a => a.notaLiberada).length
+      alunosCorrigidos: alunosComProva.filter((a) => a.nota !== null).length,
+      alunosPendentes: alunosComProva.filter((a) => a.nota === null).length,
+      alunosComNotaLiberada: alunosComProva.filter((a) => a.notaLiberada).length
     });
-
   } catch (error) {
     logger.error('❌ Erro ao buscar dados para correção:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Erro interno: ' + error.message
-    });
+    res.status(500).json({ success: false, error: 'Erro interno: ' + error.message });
   }
 });
 
 // ============================================================================
-// POST /:provaId/liberar-notas-todos - Liberar todas as notas
+// 🆕 POST /:id/corrigir-discursivas - Corrigir questões discursivas de um aluno
+// ============================================================================
+router.post('/:id/corrigir-discursivas', authenticateToken, async (req, res) => {
+  try {
+    const provaId = req.params.id;
+    const professorId = req.userId;
+
+    const isAdmin = req.userRole === 'admin' || req.userRole === 'super_admin';
+    if (!isAdmin && req.userRole !== 'professor') {
+      return res.status(403).json({ success: false, error: 'Apenas professores e administradores podem corrigir' });
+    }
+
+    const { alunoId, correcoes, liberarNota } = req.body;
+    if (!alunoId || !Array.isArray(correcoes)) {
+      return res.status(400).json({ success: false, error: 'alunoId e correcoes são obrigatórios' });
+    }
+
+    const prova = await Prova.findById(provaId);
+    if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
+    if (prova.userId.toString() !== professorId && !isAdmin) {
+      return res.status(403).json({ success: false, error: 'Você não é o professor desta prova' });
+    }
+
+    const resultado = await Resultado.findOne({ provaId, userId: alunoId });
+    if (!resultado) return res.status(404).json({ success: false, error: 'Resultado não encontrado para este aluno' });
+
+    const mapCorr = new Map();
+    correcoes.forEach((c) => {
+      if (c && c.questaoId) mapCorr.set(String(c.questaoId), c);
+    });
+
+    let somaPontosDiscursivas = 0;
+    let discursivasTotal = 0;
+    let discursivasCorrigidas = 0;
+
+    resultado.resultadoDetalhado = (resultado.resultadoDetalhado || []).map((det) => {
+      if (det.tipo !== 'discursiva') return det;
+
+      discursivasTotal += 1;
+      const chave = String(det.questaoId);
+      const corr = mapCorr.get(chave);
+      if (corr) {
+        const max = det.pontuacaoMaxima || 10;
+        let pts = Number(corr.pontuacaoObtida);
+        if (isNaN(pts)) pts = 0;
+        pts = Math.max(0, Math.min(max, pts));
+
+        det.pontuacaoObtida = pts;
+        det.corrigida = true;
+        det.corrigidaPor = professorId;
+        det.corrigidaEm = new Date();
+        det.observacaoProfessor = corr.observacaoProfessor || '';
+      }
+
+      if (det.corrigida) {
+        discursivasCorrigidas += 1;
+        somaPontosDiscursivas += det.pontuacaoObtida || 0;
+      }
+
+      return det;
+    });
+
+    const N = prova.questoes.length || 1;
+    const notaAutomatica = Number(resultado.notaAutomatica || 0);
+
+    let notaDiscursivasEscalada = 0;
+    (resultado.resultadoDetalhado || []).forEach((det) => {
+      if (det.tipo === 'discursiva' && det.corrigida) {
+        const max = det.pontuacaoMaxima || 10;
+        const obtido = det.pontuacaoObtida || 0;
+        notaDiscursivasEscalada += (obtido / max) * (10 / N);
+      }
+    });
+
+    const notaTotal = Math.min(10, notaAutomatica + notaDiscursivasEscalada);
+
+    resultado.nota = Number(notaTotal.toFixed(2));
+    resultado.notaDiscursivas = Number(notaDiscursivasEscalada.toFixed(2));
+    resultado.discursivasTotal = discursivasTotal;
+    resultado.discursivasCorrigidas = discursivasCorrigidas;
+    resultado.tipoNota = 'mista';
+
+    const todasCorrigidas = discursivasTotal === 0 || discursivasCorrigidas === discursivasTotal;
+    if (todasCorrigidas) {
+      resultado.status = 'corrigida';
+    } else {
+      resultado.status = 'aguardando_correcao';
+    }
+
+    if (liberarNota === true) {
+      resultado.notaLiberada = true;
+    }
+
+    await resultado.save();
+
+    try {
+      const corrigidasNaProva = await Resultado.aggregate([
+        { $match: { provaId: new mongoose.Types.ObjectId(provaId) } },
+        { $group: { _id: null, total: { $sum: '$discursivasCorrigidas' } } }
+      ]);
+      prova.totalDiscursivasCorrigidas = corrigidasNaProva?.[0]?.total || 0;
+      await prova.save();
+    } catch (_) {}
+
+    res.json({
+      success: true,
+      message: todasCorrigidas ? 'Correção concluída' : 'Correção parcial salva',
+      nota: resultado.nota,
+      notaAutomatica: resultado.notaAutomatica,
+      notaDiscursivas: resultado.notaDiscursivas,
+      discursivasTotal,
+      discursivasCorrigidas,
+      status: resultado.status,
+      notaLiberada: resultado.notaLiberada
+    });
+  } catch (error) {
+    logger.error('❌ Erro ao corrigir discursivas:', error);
+    res.status(500).json({ success: false, error: 'Erro interno: ' + error.message });
+  }
+});
+
+// ============================================================================
+// POST /:provaId/liberar-notas-todos
 // ============================================================================
 router.post('/:provaId/liberar-notas-todos', authenticateToken, async (req, res) => {
   try {
     const provaId = req.params.provaId;
     const professorId = req.userId;
 
-    logger.info(`📝 Professor ${professorId} liberando TODAS as notas da prova ${provaId}`);
-
     const isAdmin = req.userRole === 'admin' || req.userRole === 'super_admin';
     if (!isAdmin && req.userRole !== 'professor') {
-      return res.status(403).json({
-        success: false,
-        error: 'Apenas professores e administradores podem liberar notas'
-      });
+      return res.status(403).json({ success: false, error: 'Apenas professores e administradores podem liberar notas' });
     }
 
     const prova = await Prova.findById(provaId);
-    if (!prova) {
-      return res.status(404).json({
-        success: false,
-        error: 'Prova não encontrada'
-      });
-    }
-
+    if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
     if (prova.userId.toString() !== professorId && !isAdmin) {
-      return res.status(403).json({
-        success: false,
-        error: 'Você não é o professor desta prova'
-      });
+      return res.status(403).json({ success: false, error: 'Você não é o professor desta prova' });
     }
 
-    const resultadoUpdate = await Resultado.updateMany(
-      { provaId: provaId },
-      { $set: { notaLiberada: true } }
-    );
-
-    const provaRealizadaUpdate = await ProvaRealizada.updateMany(
-      { provaId: provaId },
-      { $set: { notaLiberada: true, status: 'corrigida' } }
-    );
-
+    const resultadoUpdate = await Resultado.updateMany({ provaId }, { $set: { notaLiberada: true } });
+    const provaRealizadaUpdate = await ProvaRealizada.updateMany({ provaId }, { $set: { notaLiberada: true, status: 'corrigida' } });
     const totalLiberados = (resultadoUpdate.modifiedCount || 0) + (provaRealizadaUpdate.modifiedCount || 0);
-
-    logger.info(`✅ ${totalLiberados} notas liberadas`);
 
     res.json({
       success: true,
       message: `Notas liberadas para ${totalLiberados} alunos!`,
-      totalLiberados: totalLiberados,
+      totalLiberados,
       resultadosLiberados: resultadoUpdate.modifiedCount || 0,
       provasLiberadas: provaRealizadaUpdate.modifiedCount || 0,
-      prova: {
-        id: prova._id,
-        titulo: prova.titulo
-      }
+      prova: { id: prova._id, titulo: prova.titulo }
     });
-
   } catch (error) {
     logger.error('❌ Erro ao liberar notas:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Erro interno: ' + error.message
-    });
+    res.status(500).json({ success: false, error: 'Erro interno: ' + error.message });
   }
 });
 
 // ============================================================================
-// POST /:provaId/cancelar - Cancelar prova (aluno)
+// POST /:provaId/cancelar
 // ============================================================================
 router.post('/:provaId/cancelar', authenticateToken, async (req, res) => {
   try {
@@ -1593,70 +1551,36 @@ router.post('/:provaId/cancelar', authenticateToken, async (req, res) => {
     const alunoId = req.userId;
     const { motivo, estatisticas, respostasAtuais, tempoTotal } = req.body;
 
-    logger.info(`🚫 Cancelamento - Prova: ${provaId}, Aluno: ${alunoId}`);
-    logger.info(`📝 Motivo: "${motivo}"`);
-
     const [resultadoExistente, provaRealizadaExistente] = await Promise.all([
       Resultado.findOne({ provaId, userId: alunoId }),
       ProvaRealizada.findOne({ provaId, alunoId })
     ]);
 
     if (resultadoExistente || provaRealizadaExistente) {
-      return res.json({
-        success: true,
-        message: 'Prova já foi finalizada',
-        ignorado: true
-      });
+      return res.json({ success: true, message: 'Prova já foi finalizada', ignorado: true });
     }
 
     const [canceladaExistente, resultadoCanceladoExistente] = await Promise.all([
       ProvaRealizada.findOne({ provaId, alunoId, cancelada: true }),
       Resultado.findOne({ provaId, userId: alunoId, cancelada: true })
     ]);
-
     if (canceladaExistente || resultadoCanceladoExistente) {
-      return res.json({
-        success: true,
-        message: 'Prova já foi cancelada',
-        ignorado: true
-      });
+      return res.json({ success: true, message: 'Prova já foi cancelada', ignorado: true });
     }
 
-    const [prova, aluno] = await Promise.all([
-      Prova.findById(provaId),
-      User.findById(alunoId)
-    ]);
-
-    if (!prova || !aluno) {
-      return res.status(404).json({
-        success: false,
-        error: 'Prova ou aluno não encontrado'
-      });
-    }
+    const [prova, aluno] = await Promise.all([Prova.findById(provaId), User.findById(alunoId)]);
+    if (!prova || !aluno) return res.status(404).json({ success: false, error: 'Prova ou aluno não encontrado' });
 
     let respostasArray = [];
     if (respostasAtuais) {
       try {
-        respostasArray = typeof respostasAtuais === 'string'
-          ? JSON.parse(respostasAtuais)
-          : (Array.isArray(respostasAtuais) ? respostasAtuais : []);
-      } catch (e) {
-        respostasArray = [];
-      }
+        respostasArray = typeof respostasAtuais === 'string' ? JSON.parse(respostasAtuais) : (Array.isArray(respostasAtuais) ? respostasAtuais : []);
+      } catch (e) { respostasArray = []; }
     }
 
-    const motivoLower = motivo.toLowerCase();
-    const palavrasViolacao = [
-      'violação', 'violacao', 'multiplas', 'múltiplas',
-      'atualizar', 'recarregar', 'refresh', 'f5',
-      'ctrl+r', 'reload', 'navegação', 'navegacao',
-      'backspace', 'atalho', 'tecla', 'click direito'
-    ];
-
-    const isViolacao = palavrasViolacao.some(palavra => motivoLower.includes(palavra)) ||
-      (estatisticas?.avisos > 0);
-
-    logger.info(`⚠️ Tipo: ${isViolacao ? 'VIOLAÇÃO' : 'PRAZO'}`);
+    const motivoLower = String(motivo || '').toLowerCase();
+    const palavrasViolacao = ['violação', 'violacao', 'multiplas', 'múltiplas', 'atualizar', 'recarregar', 'refresh', 'f5', 'ctrl+r', 'reload', 'navegação', 'navegacao', 'backspace', 'atalho', 'tecla', 'click direito'];
+    const isViolacao = palavrasViolacao.some((p) => motivoLower.includes(p)) || (estatisticas?.avisos > 0);
 
     const provaCancelada = new ProvaRealizada({
       provaId,
@@ -1672,7 +1596,8 @@ router.post('/:provaId/cancelar', authenticateToken, async (req, res) => {
       flagViolacao: isViolacao,
       estatisticasCancelamento: estatisticas,
       motivoCancelamentoTipo: isViolacao ? 'violacao' : 'prazo_expirado',
-      resultadoDetalhado: []
+      resultadoDetalhado: [],
+      temDiscursivas: !!prova.temDiscursivas
     });
 
     const resultadoCancelado = new Resultado({
@@ -1692,7 +1617,8 @@ router.post('/:provaId/cancelar', authenticateToken, async (req, res) => {
       flagViolacao: isViolacao,
       estatisticasCancelamento: estatisticas,
       motivoCancelamentoTipo: isViolacao ? 'violacao' : 'prazo_expirado',
-      status: 'cancelada'
+      status: 'cancelada',
+      temDiscursivas: !!prova.temDiscursivas
     });
 
     await Promise.all([provaCancelada.save(), resultadoCancelado.save()]);
@@ -1701,7 +1627,6 @@ router.post('/:provaId/cancelar', authenticateToken, async (req, res) => {
       try {
         const professor = await User.findById(prova.userId).select('nome email');
         const turma = await Turma.findById(prova.turmaId).select('nome disciplina codigo');
-
         if (professor) {
           const notificacao = new Notificacao({
             usuarioId: professor._id,
@@ -1713,25 +1638,14 @@ router.post('/:provaId/cancelar', authenticateToken, async (req, res) => {
             link: `/index.html?prova=${provaId}`,
             prioridade: 5,
             dados: {
-              alunoId,
-              alunoNome: aluno.nome,
-              alunoEmail: aluno.email,
-              provaId,
-              provaTitulo: prova.titulo,
-              motivo: motivo,
+              alunoId, alunoNome: aluno.nome, alunoEmail: aluno.email,
+              provaId, provaTitulo: prova.titulo, motivo,
               tipo: isViolacao ? 'violacao' : 'prazo',
-              turma: turma ? {
-                id: turma._id,
-                nome: turma.nome,
-                disciplina: turma.disciplina,
-                codigo: turma.codigo
-              } : null,
-              estatisticas: estatisticas
+              turma: turma ? { id: turma._id, nome: turma.nome, disciplina: turma.disciplina, codigo: turma.codigo } : null,
+              estatisticas
             }
           });
-
           await notificacao.save();
-          logger.info(`✅ Professor notificado`);
         }
       } catch (notifError) {
         logger.error('⚠️ Erro ao notificar professor:', notifError.message);
@@ -1741,154 +1655,77 @@ router.post('/:provaId/cancelar', authenticateToken, async (req, res) => {
     res.json({
       success: true,
       message: isViolacao ? 'Prova cancelada por violação' : 'Prova cancelada por prazo',
-      motivo: motivo,
-      nota: 0,
-      status: 'cancelada'
+      motivo, nota: 0, status: 'cancelada'
     });
-
   } catch (error) {
     logger.error('❌ Erro ao cancelar prova:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Erro interno: ' + error.message
-    });
+    res.status(500).json({ success: false, error: 'Erro interno: ' + error.message });
   }
 });
 
 // ============================================================================
-// POST /registrar-localizacao - Registrar localização do aluno
+// POST /registrar-localizacao
 // ============================================================================
 router.post('/registrar-localizacao', authenticateToken, async (req, res) => {
   try {
     const { provaId, latitude, longitude, accuracy } = req.body;
     const alunoId = req.userId;
 
-    logger.info(`📍 Registrando localização - Aluno: ${alunoId}, Prova: ${provaId}`);
-
     if (!latitude || !longitude || isNaN(latitude) || isNaN(longitude)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Coordenadas inválidas'
-      });
+      return res.status(400).json({ success: false, error: 'Coordenadas inválidas' });
     }
 
     const LocalizacaoModel = mongoose.models.Localizacao;
-    if (!LocalizacaoModel) {
-      return res.status(500).json({
-        success: false,
-        error: 'Modelo de localização não configurado'
-      });
-    }
+    if (!LocalizacaoModel) return res.status(500).json({ success: false, error: 'Modelo de localização não configurado' });
 
     const ProvaRealizadaModel = mongoose.models.ProvaRealizada;
     if (ProvaRealizadaModel) {
       try {
-        let provaRealizada = await ProvaRealizadaModel.findOne({
-          provaId: provaId,
-          alunoId: alunoId
-        });
-
-        if (provaRealizada) {
-          if (!provaRealizada.estatisticasCancelamento) {
-            provaRealizada.estatisticasCancelamento = {};
-          }
-
-          provaRealizada.estatisticasCancelamento.latitude = latitude;
-          provaRealizada.estatisticasCancelamento.longitude = longitude;
-          provaRealizada.estatisticasCancelamento.accuracy = accuracy;
-          provaRealizada.estatisticasCancelamento.timestamp = new Date().toISOString();
-
-          await provaRealizada.save();
+        const pr = await ProvaRealizadaModel.findOne({ provaId, alunoId });
+        if (pr) {
+          if (!pr.estatisticasCancelamento) pr.estatisticasCancelamento = {};
+          pr.estatisticasCancelamento.latitude = latitude;
+          pr.estatisticasCancelamento.longitude = longitude;
+          pr.estatisticasCancelamento.accuracy = accuracy;
+          pr.estatisticasCancelamento.timestamp = new Date().toISOString();
+          await pr.save();
         }
       } catch (err) {
         logger.warn('⚠️ Erro ao atualizar prova realizada:', err.message);
       }
     }
 
-    const localizacao = new LocalizacaoModel({
-      alunoId,
-      provaId,
-      latitude,
-      longitude,
-      accuracy: accuracy || 0,
-      timestamp: new Date()
-    });
-
-    await localizacao.save();
-
-    res.json({
-      success: true,
-      message: 'Localização registrada',
-      localizacaoId: localizacao._id
-    });
-
+    const loc = new LocalizacaoModel({ alunoId, provaId, latitude, longitude, accuracy: accuracy || 0, timestamp: new Date() });
+    await loc.save();
+    res.json({ success: true, message: 'Localização registrada', localizacaoId: loc._id });
   } catch (error) {
     logger.error('❌ Erro ao registrar localização:', error);
-    res.status(500).json({
-      success: false,
-      error: error.message
-    });
+    res.status(500).json({ success: false, error: error.message });
   }
 });
 
 // ============================================================================
-// POST /offline/save - Salvar prova offline
+// OFFLINE
 // ============================================================================
 router.post('/offline/save', authenticateToken, async (req, res) => {
   try {
     const { provaId, respostas, tempoGasto } = req.body;
     const alunoId = req.userId;
-
-    logger.info(`💾 Salvando prova offline - Aluno: ${alunoId}, Prova: ${provaId}`);
-
-    const offlineData = {
-      provaId,
-      respostas,
-      tempoGasto,
-      timestamp: new Date().toISOString(),
-      syncId: null,
-      status: 'pending'
-    };
-
-    res.json({
-      success: true,
-      message: 'Prova salva offline. Será enviada quando a conexão voltar.',
-      offlineData,
-      syncId: null
-    });
-
+    const offlineData = { provaId, respostas, tempoGasto, timestamp: new Date().toISOString(), syncId: null, status: 'pending' };
+    res.json({ success: true, message: 'Prova salva offline. Será enviada quando a conexão voltar.', offlineData, syncId: null });
   } catch (error) {
     logger.error('❌ Erro ao salvar offline:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Erro ao salvar prova offline'
-    });
+    res.status(500).json({ success: false, error: 'Erro ao salvar prova offline' });
   }
 });
 
-// ============================================================================
-// GET /offline/pending - Verificar provas offline pendentes
-// ============================================================================
 router.get('/offline/pending', authenticateToken, async (req, res) => {
   try {
-    res.json({
-      success: true,
-      pending: 0,
-      online: true,
-      lastCheck: new Date().toISOString(),
-      message: 'Todas as provas estão sincronizadas'
-    });
-
+    res.json({ success: true, pending: 0, online: true, lastCheck: new Date().toISOString(), message: 'Todas as provas estão sincronizadas' });
   } catch (error) {
     logger.error('❌ Erro ao verificar pendentes:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Erro ao verificar provas pendentes'
-    });
+    res.status(500).json({ success: false, error: 'Erro ao verificar provas pendentes' });
   }
 });
 
-// ============================================================================
-// EXPORTAR ROUTER
-// ============================================================================
 module.exports = router;

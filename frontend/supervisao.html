@@ -936,8 +936,33 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js" defer></script>
-    <script src="js/supervisao.js" defer></script>
+
+    <!-- Módulos da Supervisão (carregam ANTES do supervisao.js) -->
+    <script src="js/supervisao/notificacoes-navegador.js" defer></script>
+    <script src="js/supervisao/sino.js" defer></script>
+    <script src="js/supervisao/tipos-tarefa.js" defer></script>
+    <script src="js/supervisao/participantes.js" defer></script>
+    <script src="js/supervisao/assinatura-participante.js" defer></script>
+    <script src="js/supervisao/assinatura-qr.js" defer></script>
+    <script src="js/supervisao/assinatura-tela.js" defer></script>
+    <script src="js/supervisao/filtros.js" defer></script>
+    <script src="js/supervisao/scanner-aluno.js" defer></script>
+    <script src="js/supervisao/registro.js" defer></script>
+    <script src="js/supervisao/rascunho.js" defer></script>
+    <script src="js/supervisao/coletivo.js" defer></script>
+    <script src="js/supervisao/atendimentos-ativos.js" defer></script>
+    <script src="js/supervisao/atendimento-detalhe.js" defer></script>
+    <script src="js/supervisao/edicao-atendimento.js" defer></script>
+    <script src="js/supervisao/finalizar-remarcar.js" defer></script>
+    <script src="js/supervisao/concluidos.js" defer></script>
+    <script src="js/supervisao/dashboard.js" defer></script>
+    <script src="js/supervisao/relatorios.js" defer></script>
+    <script src="js/supervisao/impressao.js" defer></script>
+    <script src="js/supervisao/exclusao-massa.js" defer></script>
+
+    <!-- Núcleo (estado, utilitários, init) -->
     <script src="js/acompanhamento-compartilhado.js" defer></script>
+    <script src="js/supervisao/supervisao.js" defer></script>
 
     <script>
         (function() {

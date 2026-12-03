@@ -146,3 +146,45 @@ body {
     margin-bottom: 20px;
     color: #f59e0b;
 }
+
+/* Container que segura os cards */
+.correcao-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 15px;
+    margin-bottom: 25px;
+}
+
+/* Card individual */
+.stat-item {
+    background: #ffffff;
+    border-radius: 12px;
+    padding: 20px 15px;
+    text-align: center;
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.05);
+    border: 1px solid #f0f0f0;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.stat-item:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+}
+
+/* O número grande */
+.stat-number {
+    font-size: 1.8rem;
+    font-weight: 800;
+    color: #4f46e5; /* Azul/Roxo bonito */
+    margin-bottom: 5px;
+    line-height: 1.2;
+}
+
+/* A legenda embaixo */
+.stat-label {
+    font-size: 0.85rem;
+    color: #6b7280; /* Cinza escuro, legível */
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}

@@ -328,76 +328,209 @@ try {
 }
 
 // ---------- Resultado ----------
+// ⚠️ IMPORTANTE: usa o model de models/Resultado.js (que tem suporte a discursivas
+// e o enum `aguardando_correcao`). NÃO usar `mongoose.model('Resultado')` aqui,
+// pois outro arquivo pode ter registrado um schema antigo antes.
 let Resultado;
 try {
-  Resultado = mongoose.model('Resultado');
-} catch {
+  Resultado = require('./models/Resultado');
+  logger.info('✅ Modelo Resultado carregado de models/Resultado.js');
+} catch (err) {
+  logger.warn('⚠️ models/Resultado.js indisponível, usando schema inline:', err.message);
+
   const ResultadoSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     provaId: { type: mongoose.Schema.Types.ObjectId, ref: 'Prova', required: true },
     alunoNome: { type: String, required: true },
-    respostas: { type: [String], default: [] },
-    nota: { type: Number, default: null },
+    respostas: [mongoose.Schema.Types.Mixed],
+    nota: { type: Number, default: 0 },
     acertos: { type: Number, default: 0 },
     total: { type: Number, required: true },
     porcentagem: { type: String, default: '0.0' },
     tempoGasto: { type: Number, default: 0 },
-    resultadoDetalhado: { type: [Object], default: [] },
+
+    resultadoDetalhado: [{
+      questaoId: mongoose.Schema.Types.ObjectId,
+      questaoNumero: Number,
+      tipo: { type: String, enum: ['multipla_escolha', 'discursiva'], default: 'multipla_escolha' },
+      pergunta: String,
+      opcoes: [String],
+      respostaAluno: mongoose.Schema.Types.Mixed,
+      respostaCorreta: mongoose.Schema.Types.Mixed,
+      correto: Boolean,
+      respostaTexto: String,
+      respostaEsperada: String,
+      palavrasChave: [String],
+      pontuacaoMaxima: Number,
+      pontuacaoObtida: Number,
+      corrigida: { type: Boolean, default: false },
+      corrigidaPor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      corrigidaEm: Date,
+      observacaoProfessor: String,
+      sugestaoIA: { pontuacao: Number, comentario: String },
+      explicacao: String
+    }],
+
+    detalhes: [{
+      pergunta: String,
+      respostaAluno: mongoose.Schema.Types.Mixed,
+      respostaCorreta: mongoose.Schema.Types.Mixed,
+      explicacao: String,
+      acertou: Boolean,
+      opcoes: [String]
+    }],
+
+    // 🆕 STATUS COMPLETO (inclui aguardando_correcao)
+    status: {
+      type: String,
+      enum: ['pendente', 'corrigida', 'cancelada', 'aguardando_correcao'],
+      default: 'pendente'
+    },
+
     notaLiberada: { type: Boolean, default: false },
+    temDiscursivas: { type: Boolean, default: false },
+    discursivasTotal: { type: Number, default: 0 },
+    discursivasCorrigidas: { type: Number, default: 0 },
+    notaAutomatica: { type: Number, default: 0 },
+    notaDiscursivas: { type: Number, default: 0 },
+
     notaManual: { type: Number, default: null, min: 0, max: 10 },
     notaManualLiberada: { type: Boolean, default: false },
     notaManualObservacao: { type: String, default: null },
     notaManualData: { type: Date, default: null },
     notaManualAtribuidaPor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-    resultadoDetalhadoManual: { type: [Object], default: [] },
-    tipoNota: { type: String, enum: ['automatica', 'manual', 'ambas'], default: 'automatica' },
+    resultadoDetalhadoManual: [{
+      pergunta: String,
+      respostaAluno: mongoose.Schema.Types.Mixed,
+      respostaCorreta: mongoose.Schema.Types.Mixed,
+      explicacao: String,
+      acertou: Boolean,
+      opcoes: [String]
+    }],
+
+    tipoNota: {
+      type: String,
+      enum: ['automatica', 'manual', 'mista', 'ambas'],
+      default: 'automatica'
+    },
+
     cancelada: { type: Boolean, default: false },
     motivoCancelamento: { type: String, default: null },
+    motivoCancelamentoTipo: {
+      type: String,
+      enum: ['violacao', 'prazo_expirado', 'outro', null],
+      default: null
+    },
     flagViolacao: { type: Boolean, default: false },
-    estatisticasCancelamento: { type: Object, default: null },
-    motivoCancelamentoTipo: { type: String, enum: ['violacao', 'prazo_expirado', 'outro', null], default: null },
-    status: { type: String, enum: ['pendente', 'corrigida', 'cancelada', null], default: null }
+    estatisticasCancelamento: { type: Object, default: null }
   }, { timestamps: true });
 
   ResultadoSchema.index({ userId: 1, provaId: 1 }, { unique: true });
+  ResultadoSchema.index({ provaId: 1, nota: -1 });
+  ResultadoSchema.index({ status: 1 });
+  ResultadoSchema.index({ temDiscursivas: 1, status: 1 });
+
   Resultado = mongoose.model('Resultado', ResultadoSchema);
 }
 
 // ---------- ProvaRealizada ----------
-if (mongoose.models.ProvaRealizada) {
-  delete mongoose.models.ProvaRealizada;
+// ⚠️ Mesmo padrão do Resultado: usa arquivo próprio se existir, senão inline com enum completo.
+let ProvaRealizada;
+try {
+  ProvaRealizada = require('./models/ProvaRealizada');
+  logger.info('✅ Modelo ProvaRealizada carregado de models/ProvaRealizada.js');
+} catch (err) {
+  logger.warn('⚠️ models/ProvaRealizada.js indisponível, usando schema inline:', err.message);
+
+  const ProvaRealizadaSchema = new mongoose.Schema({
+    provaId: { type: mongoose.Schema.Types.ObjectId, ref: 'Prova', required: true },
+    alunoId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+    respostas: [mongoose.Schema.Types.Mixed],
+    nota: { type: Number, default: null },
+    tempoGasto: { type: Number, default: 0 },
+    dataRealizacao: { type: Date, default: Date.now },
+
+    // 🆕 STATUS COMPLETO (inclui aguardando_correcao)
+    status: {
+      type: String,
+      enum: ['pendente', 'em_andamento', 'finalizada', 'corrigida', 'cancelada', 'aguardando_correcao'],
+      default: 'pendente'
+    },
+
+    notaLiberada: { type: Boolean, default: false },
+
+    // 🆕 Contadores de discursivas
+    temDiscursivas: { type: Boolean, default: false },
+    discursivasTotal: { type: Number, default: 0 },
+    discursivasCorrigidas: { type: Number, default: 0 },
+    notaAutomatica: { type: Number, default: 0 },
+    notaDiscursivas: { type: Number, default: 0 },
+
+    // 🆕 Flag de completude (usada pelo admin/aluno)
+    completa: { type: Boolean, default: false },
+
+    resultadoDetalhado: [{
+      questaoId: mongoose.Schema.Types.ObjectId,
+      questaoNumero: Number,
+      tipo: { type: String, enum: ['multipla_escolha', 'discursiva'], default: 'multipla_escolha' },
+      pergunta: String,
+      opcoes: [String],
+      respostaAluno: mongoose.Schema.Types.Mixed,
+      respostaCorreta: mongoose.Schema.Types.Mixed,
+      correto: Boolean,
+      respostaTexto: String,
+      respostaEsperada: String,
+      palavrasChave: [String],
+      pontuacaoMaxima: Number,
+      pontuacaoObtida: Number,
+      corrigida: { type: Boolean, default: false },
+      corrigidaPor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      corrigidaEm: Date,
+      observacaoProfessor: String,
+      explicacao: String
+    }],
+
+    // 🆕 CORREÇÕES DISCURSIVAS (faltava este bloco!)
+    correcoesDiscursivas: [{
+      questaoIndex: { type: Number, required: true },
+      nota: { type: Number, required: true },
+      observacao: { type: String, default: '' },
+      professorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+      corrigidaEm: { type: Date, default: Date.now }
+    }],
+
+    notaManual: { type: Number, default: null },
+    notaManualLiberada: { type: Boolean, default: false },
+    notaManualObservacao: { type: String, default: null },
+    notaManualData: { type: Date, default: null },
+    notaManualAtribuidaPor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    resultadoDetalhadoManual: { type: [Object], default: [] },
+
+    tipoNota: {
+      type: String,
+      enum: ['automatica', 'manual', 'ambas', 'mista'],
+      default: 'automatica'
+    },
+
+    cancelada: { type: Boolean, default: false },
+    motivoCancelamento: { type: String, default: null },
+    motivoCancelamentoTipo: {
+      type: String,
+      enum: ['violacao', 'prazo_expirado', 'outro', null],
+      default: null
+    },
+    flagViolacao: { type: Boolean, default: false },
+    estatisticasCancelamento: { type: Object, default: null },
+    sincronizadoEm: { type: Date, default: null }
+  }, { timestamps: true });
+
+  ProvaRealizadaSchema.index({ provaId: 1, alunoId: 1 }, { unique: true });
+  ProvaRealizadaSchema.index({ notaManual: 1 });
+  ProvaRealizadaSchema.index({ tipoNota: 1 });
+  ProvaRealizadaSchema.index({ status: 1 });
+
+  ProvaRealizada = mongoose.model('ProvaRealizada', ProvaRealizadaSchema);
 }
-
-const ProvaRealizadaSchema = new mongoose.Schema({
-  provaId: { type: mongoose.Schema.Types.ObjectId, ref: 'Prova', required: true },
-  alunoId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  respostas: { type: [String], default: [] },
-  nota: { type: Number, default: null },
-  tempoGasto: { type: Number, default: 0 },
-  dataRealizacao: { type: Date, default: Date.now },
-  status: { type: String, enum: ['pendente', 'em_andamento', 'finalizada', 'corrigida', 'cancelada'], default: 'pendente' },
-  notaLiberada: { type: Boolean, default: false },
-  resultadoDetalhado: { type: [Object], default: [] },
-  notaManual: { type: Number, default: null },
-  notaManualLiberada: { type: Boolean, default: false },
-  notaManualObservacao: { type: String, default: null },
-  notaManualData: { type: Date, default: null },
-  notaManualAtribuidaPor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
-  resultadoDetalhadoManual: { type: [Object], default: [] },
-  tipoNota: { type: String, enum: ['automatica', 'manual', 'ambas'], default: 'automatica' },
-  cancelada: { type: Boolean, default: false },
-  motivoCancelamento: { type: String, default: null },
-  flagViolacao: { type: Boolean, default: false },
-  estatisticasCancelamento: { type: Object, default: null },
-  motivoCancelamentoTipo: { type: String, enum: ['violacao', 'prazo_expirado', 'outro', null], default: null },
-  sincronizadoEm: { type: Date, default: null }
-}, { timestamps: true });
-
-ProvaRealizadaSchema.index({ provaId: 1, alunoId: 1 }, { unique: true });
-ProvaRealizadaSchema.index({ notaManual: 1 });
-ProvaRealizadaSchema.index({ tipoNota: 1 });
-
-const ProvaRealizada = mongoose.model('ProvaRealizada', ProvaRealizadaSchema);
 
 // ---------- FaceID ----------
 let FaceID;
@@ -1153,6 +1286,7 @@ app.use('/api/sessoes-assinatura', require('./routes/sessao-assinatura-routes'))
 
 // ── Rotas de Provas, Notificações e OneSignal ──
 app.use('/api/provas', require('./routes/provas'));
+app.use('/api/resultados', require('./routes/resultados'));
 app.use('/api/notificacoes', require('./routes/notificacoes'));
 
 const oneSignalRoutes = require('./routes/onesignal');

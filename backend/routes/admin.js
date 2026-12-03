@@ -2551,36 +2551,139 @@ router.get('/provas', authenticateTokenLocal, isSuperAdmin, async (req, res) => 
   }
 });
 
-router.put('/provas/:id', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+// ============================================================================
+// PUT /api/provas/:id - Editar prova (admin/super_admin ou professor dono)
+// Suporta questões de múltipla escolha E discursivas
+// ============================================================================
+router.put('/provas/:id', authenticateTokenLocal, async (req, res) => {
   try {
     const provaId = req.params.id;
     const updates = req.body;
 
-    logger.info(`✏️ Admin ${req.userId} editando prova ${provaId}`);
+    logger.info(`✏️ Usuário ${req.userId} (${req.userRole}) editando prova ${provaId}`);
 
     const prova = await Prova.findById(provaId);
     if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
 
-    if (updates.titulo) prova.titulo = updates.titulo;
-    if (updates.conteudo) prova.conteudo = updates.conteudo;
+    // ===== PERMISSÃO =====
+    const isAdmin = req.userRole === 'admin' || req.userRole === 'super_admin';
+    const isProfessorDono = prova.userId && prova.userId.toString() === req.userId;
 
+    if (!isAdmin && !isProfessorDono) {
+      return res.status(403).json({
+        success: false,
+        error: 'Apenas o professor responsável ou administradores podem editar esta prova'
+      });
+    }
+
+    // ===== CAMPOS BÁSICOS =====
+    if (updates.titulo !== undefined) prova.titulo = updates.titulo;
+    if (updates.conteudo !== undefined) prova.conteudo = updates.conteudo;
+
+    // ===== DATA LIMITE =====
     if (updates.dataLimite) {
-      if (updates.dataLimite.includes('T')) {
+      if (typeof updates.dataLimite === 'string' && updates.dataLimite.includes('T')) {
         prova.dataLimite = new Date(updates.dataLimite);
       } else if (updates.horarioTermino) {
         prova.dataLimite = new Date(`${updates.dataLimite}T${updates.horarioTermino}:00`);
       } else {
         prova.dataLimite = new Date(`${updates.dataLimite}T23:59:59`);
       }
+    } else if (updates.dataLimite === null) {
+      prova.dataLimite = null;
     }
 
+    // ===== HORÁRIOS / DURAÇÃO =====
     if (updates.horarioInicio) prova.horarioInicio = updates.horarioInicio;
     if (updates.horarioTermino) prova.horarioTermino = updates.horarioTermino;
-    if (updates.duracaoMinutos) prova.duracaoMinutos = updates.duracaoMinutos;
+    if (updates.duracaoMinutos) prova.duracaoMinutos = Number(updates.duracaoMinutos);
 
+    // ===== QUESTÕES (MC + DISCURSIVAS) =====
     if (updates.questoes && Array.isArray(updates.questoes)) {
-      prova.questoes = updates.questoes;
-      prova.quantidadeQuestoes = updates.questoes.length;
+      // Mapa por _id (para preservar questões existentes)
+      const antigasPorId = new Map();
+      (prova.questoes || []).forEach(q => {
+        if (q._id) antigasPorId.set(String(q._id), q);
+      });
+
+      const questoesNormalizadas = [];
+
+      for (let i = 0; i < updates.questoes.length; i++) {
+        const q = updates.questoes[i];
+        if (!q || typeof q !== 'object') {
+          logger.warn(`⚠️ Questão ${i + 1} inválida, ignorada`);
+          continue;
+        }
+
+        const tipo = (q.tipo === 'discursiva') ? 'discursiva' : 'multipla_escolha';
+
+        const normalizada = {
+          tipo,
+          pergunta: String(q.pergunta || '').trim(),
+          explicacao: q.explicacao || '',
+          dificuldade: q.dificuldade || 'media'
+        };
+
+        // Preserva _id se a questão já existia
+        const original = (q._id && antigasPorId.get(String(q._id))) || null;
+        if (original && original._id) {
+          normalizada._id = original._id;
+        }
+
+        if (tipo === 'discursiva') {
+          normalizada.respostaEsperada = q.respostaEsperada || '';
+          normalizada.palavrasChave = Array.isArray(q.palavrasChave)
+            ? q.palavrasChave
+            : (typeof q.palavrasChave === 'string'
+                ? q.palavrasChave.split(',').map(s => s.trim()).filter(Boolean)
+                : []);
+          normalizada.pontuacaoMaxima = Number(q.pontuacaoMaxima) > 0
+            ? Number(q.pontuacaoMaxima) : 10;
+          normalizada.linhasResposta = Number(q.linhasResposta) > 0
+            ? Number(q.linhasResposta) : 8;
+          // Garante que discursiva NÃO tenha opcoes/respostaCorreta
+          normalizada.opcoes = undefined;
+          normalizada.respostaCorreta = undefined;
+        } else {
+          normalizada.opcoes = Array.isArray(q.opcoes) ? q.opcoes : [];
+          normalizada.respostaCorreta = Number.isInteger(q.respostaCorreta)
+            ? q.respostaCorreta : 0;
+
+          if (normalizada.opcoes.length < 2) {
+            logger.warn(`⚠️ Questão MC ${i + 1} tem menos de 2 opções, ignorada`);
+            continue;
+          }
+          if (normalizada.respostaCorreta < 0 ||
+              normalizada.respostaCorreta >= normalizada.opcoes.length) {
+            normalizada.respostaCorreta = 0;
+          }
+        }
+
+        questoesNormalizadas.push(normalizada);
+      }
+
+      prova.questoes = questoesNormalizadas;
+      prova.quantidadeQuestoes = questoesNormalizadas.length;
+
+      // 🆕 Recalcula flag de discursiva
+      prova.temDiscursivas = questoesNormalizadas.some(q => q.tipo === 'discursiva');
+
+      logger.info(`📝 Prova ${provaId}: ${questoesNormalizadas.length} questões salvas (${questoesNormalizadas.filter(q => q.tipo === 'discursiva').length} discursiva(s))`);
+    }
+
+    // ===== OUTROS CAMPOS OPCIONAIS =====
+    if (updates.tipoProva && ['simples', 'enem', 'adaptada'].includes(updates.tipoProva)) {
+      prova.tipoProva = updates.tipoProva;
+      if (updates.tipoProva === 'adaptada') {
+        prova.adaptada = true;
+        prova.alternativas = 3;
+      }
+    }
+    if (updates.periodo && ['1', '2', '3', '4'].includes(updates.periodo)) {
+      prova.periodo = updates.periodo;
+    }
+    if (updates.dificuldade && ['facil', 'media', 'dificil'].includes(updates.dificuldade)) {
+      prova.dificuldade = updates.dificuldade;
     }
 
     await prova.save();
@@ -2594,13 +2697,18 @@ router.put('/provas/:id', authenticateTokenLocal, isSuperAdmin, async (req, res)
         dataLimite: prova.dataLimite,
         horarioInicio: prova.horarioInicio,
         horarioTermino: prova.horarioTermino,
-        quantidadeQuestoes: prova.questoes.length
+        quantidadeQuestoes: prova.questoes.length,
+        temDiscursivas: prova.temDiscursivas,
+        totalDiscursivas: prova.questoes.filter(q => q.tipo === 'discursiva').length
       }
     });
 
   } catch (error) {
     logger.error('❌ Erro ao editar prova:', error);
-    res.status(500).json({ success: false, error: 'Erro interno ao editar prova: ' + error.message });
+    res.status(500).json({
+      success: false,
+      error: 'Erro interno ao editar prova: ' + error.message
+    });
   }
 });
 
@@ -2688,6 +2796,113 @@ router.get('/provas', authenticateTokenLocal, isSuperAdmin, async (req, res) => 
 // ============================================================================
 // RESULTADOS
 // ============================================================================
+
+// ============================================================================
+// 🆕 DISCURSIVAS: Buscar discursivas de um aluno específico em uma prova
+// GET /api/admin/resultados/:provaId/aluno/:alunoId/discursivas
+// ============================================================================
+router.get(
+  '/resultados/:provaId/aluno/:alunoId/discursivas',
+  authenticateTokenLocal,
+  isSuperAdmin,
+  async (req, res) => {
+    try {
+      const { provaId, alunoId } = req.params;
+      logger.info(`📝 Admin ${req.userId} buscando discursivas - prova=${provaId} aluno=${alunoId}`);
+
+      if (!mongoose.Types.ObjectId.isValid(provaId) || !mongoose.Types.ObjectId.isValid(alunoId)) {
+        return res.status(400).json({ success: false, error: 'IDs inválidos' });
+      }
+
+      const prova = await Prova.findById(provaId).lean();
+      if (!prova) {
+        return res.status(404).json({ success: false, error: 'Prova não encontrada' });
+      }
+
+      // Tenta ProvaRealizada primeiro (fonte da correção no fluxo do professor)
+      let resultado = await ProvaRealizada.findOne({ provaId, alunoId })
+        .populate('alunoId', 'nome email matricula turma')
+        .lean();
+
+      let origem = 'ProvaRealizada';
+
+      if (!resultado) {
+        resultado = await Resultado.findOne({ provaId, userId: alunoId })
+          .populate('userId', 'nome email matricula turma')
+          .lean();
+        origem = 'Resultado';
+      }
+
+      if (!resultado) {
+        return res.status(404).json({
+          success: false,
+          error: 'Resultado não encontrado para este aluno nesta prova'
+        });
+      }
+
+      const alunoObj = resultado.alunoId || resultado.userId || {};
+
+      const respostasArr = Array.isArray(resultado.respostas)
+        ? resultado.respostas
+        : Object.values(resultado.respostas || {});
+
+      const correcoes = resultado.correcoesDiscursivas || [];
+
+      const discursivas = (prova.questoes || [])
+        .map((q, idx) => ({ q, idx }))
+        .filter(({ q }) => q && q.tipo === 'discursiva')
+        .map(({ q, idx }) => {
+          const respostaBruta = respostasArr[idx];
+          const correcao = correcoes.find(c => Number(c.questaoIndex) === idx);
+
+          const respostaTexto = typeof respostaBruta === 'string' ? respostaBruta : '';
+          const temResposta = respostaTexto.trim().length > 0;
+          const corrigida = correcao && typeof correcao.nota === 'number';
+
+          return {
+            questaoIndex: idx,
+            questaoNumero: idx + 1,
+            pergunta: q.pergunta || '',
+            respostaEsperada: q.respostaEsperada || '',
+            palavrasChave: q.palavrasChave || [],
+            pontuacaoMaxima: Number(q.pontuacaoMaxima) || 10,
+            respostaTexto,
+            temResposta,
+            corrigida: !!corrigida,
+            pontuacaoObtida: corrigida ? correcao.nota : null,
+            observacaoProfessor: correcao?.observacao || ''
+          };
+        });
+
+      const resultadoId = resultado._id;
+
+      return res.json({
+        success: true,
+        origem,
+        resultadoId,
+        provaId: prova._id,
+        provaTitulo: prova.titulo || 'Prova',
+        alunoId: alunoObj._id || alunoId,
+        alunoNome: alunoObj.nome || resultado.alunoNome || 'Aluno',
+        alunoEmail: alunoObj.email || '',
+        alunoMatricula: alunoObj.matricula || '',
+        alunoTurma: alunoObj.turma || resultado.alunoTurma || '',
+        discursivas,
+        totalDiscursivas: discursivas.length,
+        pendentes: discursivas.filter(d => d.temResposta && !d.corrigida).length,
+        todasCorrigidas: discursivas.every(d => !d.temResposta || d.corrigida)
+      });
+
+    } catch (error) {
+      logger.error('❌ Erro ao buscar discursivas:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Erro interno ao buscar discursivas',
+        detalhes: process.env.NODE_ENV !== 'production' ? error.message : undefined
+      });
+    }
+  }
+);
 
 router.get('/resultados/:id/cancelamento', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {
@@ -2969,6 +3184,387 @@ router.put('/resultados/:id', authenticateTokenLocal, isSuperAdmin, async (req, 
     res.status(500).json({ success: false, error: 'Erro interno ao atualizar resultado: ' + error.message });
   }
 });
+
+// ============================================================================
+// 🆕 DISCURSIVAS: Salvar correções em lote
+// PUT /api/admin/resultados/:resultadoId/discursivas
+// body: { correcoes: [{ questaoIndex, nota, observacao }] }
+// ============================================================================
+router.put(
+  '/resultados/:resultadoId/discursivas',
+  authenticateTokenLocal,
+  isSuperAdmin,
+  async (req, res) => {
+    try {
+      const { resultadoId } = req.params;
+      const { correcoes } = req.body;
+
+      if (!Array.isArray(correcoes) || correcoes.length === 0) {
+        return res.status(400).json({ success: false, error: 'Nenhuma correção enviada' });
+      }
+      if (!mongoose.Types.ObjectId.isValid(resultadoId)) {
+        return res.status(400).json({ success: false, error: 'resultadoId inválido' });
+      }
+
+      // ============================================================
+      // 1) Localiza o documento (tenta ProvaRealizada, depois Resultado)
+      // ============================================================
+      let doc = await ProvaRealizada.findById(resultadoId);
+      let origem = 'ProvaRealizada';
+      let campoAluno = 'alunoId';
+
+      if (!doc) {
+        doc = await Resultado.findById(resultadoId);
+        origem = 'Resultado';
+        campoAluno = 'userId';
+      }
+      if (!doc) {
+        return res.status(404).json({ success: false, error: 'Resultado não encontrado' });
+      }
+
+      const prova = await Prova.findById(doc.provaId);
+      if (!prova) {
+        return res.status(404).json({ success: false, error: 'Prova não encontrada' });
+      }
+
+      const alunoRef = doc[campoAluno];
+      logger.info(`📝 [PUT discursivas] origem=${origem} docId=${doc._id} aluno=${alunoRef} prova=${doc.provaId} correcoes=${correcoes.length}`);
+
+      // ============================================================
+      // 2) Aplica as correções enviadas
+      // ============================================================
+      if (!Array.isArray(doc.correcoesDiscursivas)) doc.correcoesDiscursivas = [];
+
+      let aplicadas = 0;
+      let ignoradas = 0;
+
+      for (const c of correcoes) {
+        const idx = Number(c.questaoIndex);
+        const q = prova.questoes[idx];
+
+        if (!q || q.tipo !== 'discursiva') {
+          ignoradas++;
+          logger.warn(`⚠️ Questão ${idx} ignorada (não é discursiva ou não existe)`);
+          continue;
+        }
+
+        const max = Number(q.pontuacaoMaxima) || 10;
+        const notaAjustada = Math.min(Math.max(Number(c.nota) || 0, 0), max);
+
+        // Remove correção antiga do mesmo índice e adiciona a nova
+        doc.correcoesDiscursivas = doc.correcoesDiscursivas.filter(
+          x => Number(x.questaoIndex) !== idx
+        );
+        doc.correcoesDiscursivas.push({
+          questaoIndex: idx,
+          nota: notaAjustada,
+          observacao: c.observacao || '',
+          professorId: req.userId,
+          corrigidaEm: new Date()
+        });
+        aplicadas++;
+      }
+
+      logger.info(`📝 Correções aplicadas: ${aplicadas} | ignoradas: ${ignoradas}`);
+
+      // ============================================================
+      // 🔥 3) Recalcula a nota final (MC + discursivas)
+      // ============================================================
+
+      // Helper: normaliza resposta (letra "A" | índice 0 | string "0" | null)
+      // Retorna índice numérico (0-25) ou null se inválido
+      const normalizarResposta = (valor) => {
+        if (valor === null || valor === undefined || valor === '') return null;
+
+        if (typeof valor === 'number') {
+          return Number.isInteger(valor) && valor >= 0 ? valor : null;
+        }
+
+        const str = String(valor).trim();
+        if (str === '') return null;
+
+        // Letra única A-Z → índice (A=0, B=1, ...)
+        if (/^[A-Za-z]$/.test(str)) {
+          return str.toUpperCase().charCodeAt(0) - 65;
+        }
+
+        // Número em string
+        if (/^\d+$/.test(str)) {
+          return parseInt(str, 10);
+        }
+
+        return null;
+      };
+
+      const questoes = prova.questoes || [];
+      const totalQ = questoes.length;
+      const respostasArr = Array.isArray(doc.respostas)
+        ? doc.respostas
+        : Object.values(doc.respostas || {});
+
+      const pesoPorQuestao = totalQ > 0 ? 10 / totalQ : 0;
+
+      let somaPontos = 0;
+      let acertosMC = 0;
+      let totalMC = 0;
+      const debugMC = [];
+
+      questoes.forEach((q, idx) => {
+        const isDisc = q.tipo === 'discursiva';
+
+        if (isDisc) {
+          // Discursiva: soma proporcional à nota atribuída
+          const corr = doc.correcoesDiscursivas.find(
+            c => Number(c.questaoIndex) === idx
+          );
+          if (corr) {
+            const max = Number(q.pontuacaoMaxima) || 10;
+            const nota = Math.min(Math.max(Number(corr.nota) || 0, 0), max);
+            somaPontos += (nota / max) * pesoPorQuestao;
+            debugMC.push({
+              idx,
+              tipo: 'discursiva',
+              nota,
+              max,
+              soma: (nota / max) * pesoPorQuestao
+            });
+          }
+          return;
+        }
+
+        // Múltipla escolha
+        totalMC++;
+        const respostaAluno = normalizarResposta(respostasArr[idx]);
+        const respostaCorreta = normalizarResposta(q.respostaCorreta);
+
+        const acertou =
+          respostaAluno !== null &&
+          respostaCorreta !== null &&
+          respostaAluno === respostaCorreta;
+
+        if (acertou) {
+          somaPontos += pesoPorQuestao;
+          acertosMC++;
+        }
+
+        debugMC.push({
+          idx,
+          tipo: 'multipla_escolha',
+          respostaAlunoBruta: respostasArr[idx],
+          respostaCorretaBruta: q.respostaCorreta,
+          respostaAlunoNorm: respostaAluno,
+          respostaCorretaNorm: respostaCorreta,
+          acertou,
+          soma: acertou ? pesoPorQuestao : 0
+        });
+      });
+
+      logger.info(`📊 [Recálculo] MC: ${acertosMC}/${totalMC} acertos | Peso/Q: ${pesoPorQuestao.toFixed(4)} | Soma total: ${somaPontos.toFixed(4)}`);
+      logger.info(`📊 [Recálculo] Detalhes por questão:`, JSON.stringify(debugMC, null, 2));
+
+      doc.nota = Math.min(10, Math.max(0, Number(somaPontos.toFixed(2))));
+      doc.acertos = acertosMC;
+      doc.total = totalQ;
+
+      // ============================================================
+      // 4) Atualiza flags de discursivas
+      // ============================================================
+      const questoesDisc = questoes
+        .map((q, i) => ({ q, i }))
+        .filter(x => x.q.tipo === 'discursiva');
+
+      const totalDisc = questoesDisc.length;
+      const corrigidas = questoesDisc.filter(x =>
+        doc.correcoesDiscursivas.some(c => Number(c.questaoIndex) === x.i)
+      ).length;
+
+      doc.temDiscursivas = totalDisc > 0;
+      doc.discursivasTotal = totalDisc;
+      doc.discursivasCorrigidas = corrigidas;
+      doc.completa = corrigidas >= totalDisc;
+
+      doc.status = doc.completa ? 'corrigida' : 'aguardando_correcao';
+
+      // ============================================================
+      // 5) Atualiza resultadoDetalhado NO PRÓPRIO documento
+      // ============================================================
+      const montarResultadoDetalhadoAtualizado = (detArr, correcoesArr) => {
+        if (!Array.isArray(detArr) || detArr.length === 0) return detArr;
+        return detArr.map((d, idx) => {
+          if (d.tipo !== 'discursiva') return d;
+          const corr = (correcoesArr || []).find(c => Number(c.questaoIndex) === idx);
+          const obj = d.toObject ? d.toObject() : { ...d };
+          if (corr) {
+            return {
+              ...obj,
+              pontuacaoObtida: corr.nota,
+              corrigida: true,
+              corrigidaPor: corr.professorId,
+              corrigidaEm: corr.corrigidaEm,
+              observacaoProfessor: corr.observacao || ''
+            };
+          }
+          return obj;
+        });
+      };
+
+      if (Array.isArray(doc.resultadoDetalhado) && doc.resultadoDetalhado.length > 0) {
+        doc.resultadoDetalhado = montarResultadoDetalhadoAtualizado(
+          doc.resultadoDetalhado,
+          doc.correcoesDiscursivas
+        );
+      }
+
+      // ============================================================
+      // 6) Libera automaticamente quando todas as discursivas foram corrigidas
+      // ============================================================
+      if (doc.completa && !doc.notaLiberada) {
+        doc.notaLiberada = true;
+        logger.info('📢 Nota liberada automaticamente após correção completa');
+      }
+
+      await doc.save();
+
+      logger.info(
+        `✅ Doc principal salvo (${origem}): ` +
+        `nota=${doc.nota} acertos=${doc.acertos}/${doc.total} status=${doc.status} ` +
+        `disc=${corrigidas}/${totalDisc} liberada=${doc.notaLiberada} ` +
+        `correcoesArray=${doc.correcoesDiscursivas.length}`
+      );
+
+      // ============================================================
+      // 7) SINCRONIZA a outra coleção (bidirecional)
+      // ============================================================
+      try {
+        const montarCorrecoesParaEspelho = (correcoesArr) =>
+          (correcoesArr || []).map(c => ({
+            questaoIndex: c.questaoIndex,
+            nota: c.nota,
+            observacao: c.observacao || '',
+            professorId: c.professorId,
+            corrigidaEm: c.corrigidaEm
+          }));
+
+        if (origem === 'Resultado') {
+          // Salvou em Resultado → espelha em ProvaRealizada
+          const pr = await ProvaRealizada.findOne({
+            provaId: doc.provaId,
+            alunoId: doc.userId
+          });
+
+          if (pr) {
+            pr.nota = doc.nota;
+            pr.acertos = doc.acertos;
+            pr.total = doc.total;
+            pr.tempoGasto = doc.tempoGasto || pr.tempoGasto;
+            pr.temDiscursivas = doc.temDiscursivas;
+            pr.discursivasTotal = doc.discursivasTotal;
+            pr.discursivasCorrigidas = doc.discursivasCorrigidas;
+            pr.completa = doc.completa;
+            pr.status = doc.status === 'corrigida' ? 'corrigida' : 'aguardando_correcao';
+            pr.notaLiberada = doc.notaLiberada;
+
+            pr.correcoesDiscursivas = montarCorrecoesParaEspelho(doc.correcoesDiscursivas);
+            pr.resultadoDetalhado = montarResultadoDetalhadoAtualizado(
+              pr.resultadoDetalhado,
+              doc.correcoesDiscursivas
+            );
+
+            await pr.save();
+            logger.info(
+              `🔁 ProvaRealizada sincronizada: nota=${pr.nota} acertos=${pr.acertos}/${pr.total} ` +
+              `correcoes=${pr.correcoesDiscursivas.length} ` +
+              `detCorrigidas=${(pr.resultadoDetalhado || []).filter(d => d.corrigida).length}`
+            );
+          } else {
+            logger.warn(
+              `⚠️ ProvaRealizada não encontrada para sincronizar ` +
+              `(prova=${doc.provaId}, aluno=${doc.userId})`
+            );
+          }
+        } else if (origem === 'ProvaRealizada') {
+          // Salvou em ProvaRealizada → espelha em Resultado
+          const r = await Resultado.findOne({
+            provaId: doc.provaId,
+            userId: doc.alunoId
+          });
+
+          if (r) {
+            r.nota = doc.nota;
+            r.acertos = doc.acertos;
+            r.total = doc.total;
+            r.tempoGasto = doc.tempoGasto || r.tempoGasto;
+            r.temDiscursivas = doc.temDiscursivas;
+            r.discursivasTotal = doc.discursivasTotal;
+            r.discursivasCorrigidas = doc.discursivasCorrigidas;
+            r.completa = doc.completa;
+            r.status = doc.status === 'corrigida' ? 'corrigida' : 'aguardando_correcao';
+            r.notaLiberada = doc.notaLiberada;
+
+            r.correcoesDiscursivas = montarCorrecoesParaEspelho(doc.correcoesDiscursivas);
+            r.resultadoDetalhado = montarResultadoDetalhadoAtualizado(
+              r.resultadoDetalhado,
+              doc.correcoesDiscursivas
+            );
+
+            await r.save();
+            logger.info(
+              `🔁 Resultado sincronizado: nota=${r.nota} acertos=${r.acertos}/${r.total} ` +
+              `correcoes=${r.correcoesDiscursivas.length} ` +
+              `detCorrigidas=${(r.resultadoDetalhado || []).filter(d => d.corrigida).length}`
+            );
+          } else {
+            logger.warn(
+              `⚠️ Resultado não encontrado para sincronizar ` +
+              `(prova=${doc.provaId}, aluno=${doc.alunoId})`
+            );
+          }
+        }
+      } catch (syncErr) {
+        logger.error('⚠️ Erro ao sincronizar a outra coleção:', syncErr.message);
+        logger.error('   Stack:', syncErr.stack);
+      }
+
+      // ============================================================
+      // 8) Resposta
+      // ============================================================
+      const statusAprovacao = doc.nota >= 7 ? 'aprovado' : 'reprovado';
+
+      return res.json({
+        success: true,
+        message: 'Correções salvas com sucesso!',
+        origem,
+        resultadoId: doc._id,
+        notaFinal: doc.nota,
+        status: doc.status,
+        statusAprovacao,
+        completa: doc.completa,
+        notaLiberada: doc.notaLiberada,
+        discursivasCorrigidas: corrigidas,
+        totalDiscursivas: totalDisc,
+        acertos: doc.acertos,
+        total: doc.total,
+        correcoesAplicadas: aplicadas,
+        correcoesIgnoradas: ignoradas,
+        // 🔥 Debug: retorna o detalhamento para o front conferir
+        _debug: {
+          pesoPorQuestao: Number(pesoPorQuestao.toFixed(4)),
+          somaPontos: Number(somaPontos.toFixed(4)),
+          detalhesMC: debugMC
+        }
+      });
+
+    } catch (error) {
+      logger.error('❌ Erro ao salvar correções:', error);
+      logger.error('   Stack:', error.stack);
+      res.status(500).json({
+        success: false,
+        error: 'Erro interno ao salvar correções',
+        detalhes: process.env.NODE_ENV !== 'production' ? error.message : undefined
+      });
+    }
+  }
+);
 
 router.delete('/resultados/:id', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {

@@ -1,40 +1,25 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-    <!-- PWA Meta Tags -->
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
+
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#0d6efd">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="EducaPleno">
 
-    <!-- 🔥 FAVICON LOCAL (NÃO DEPENDE DE INTERNET) -->
     <link rel="icon" type="image/x-icon" href="/icons/favicon.ico">
     <link rel="shortcut icon" href="/icons/favicon.ico">
     <link rel="apple-touch-icon" href="/icons/favicon.ico">
-        
-    <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js')
-          .then(registration => {
-            console.log('✅ Service Worker registrado:', registration.scope);
-          })
-          .catch(error => {
-            console.log('❌ Service Worker falhou:', error);
-          });
-      });
-    }
-    </script>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
     <title>Resultados da Prova - EducaPleno</title>
+
     <link rel="stylesheet" href="css/styles.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-
-    <!-- CSS GLOBAL -->
     <link rel="stylesheet" href="css/resultados.css">
-
+    <link rel="stylesheet" href="css/mobile.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
 </head>
 <body>
     <div class="container">
@@ -45,7 +30,7 @@
                 Voltar para Dashboard
             </button>
         </div>
-        
+
         <!-- Header da Prova -->
         <div class="prova-header">
             <div class="header-content">
@@ -54,7 +39,7 @@
                         <i class="fas fa-chart-bar"></i>
                         <span id="provaTitulo">Resultados da Prova</span>
                     </h1>
-                    <p id="provaDescricao" style="opacity: 0.9; margin-bottom: 15px;">Carregando informações da prova...</p>
+                    <p id="provaDescricao" class="prova-descricao">Carregando informações da prova...</p>
                     <div class="prova-meta">
                         <div class="meta-item" id="metaQuestoes">
                             <i class="fas fa-question-circle"></i>
@@ -72,7 +57,7 @@
                             <i class="fas fa-ban"></i>
                             <span>0 cancelamentos</span>
                         </div>
-                        <div class="meta-item" style="background: linear-gradient(135deg, #f59e0b, #d97706); cursor: pointer;" onclick="abrirModalNotasManuais()">
+                        <div class="meta-item meta-item-warning" onclick="abrirModalNotasManuais()">
                             <i class="fas fa-print"></i>
                             <span>Notas Impressas</span>
                         </div>
@@ -80,17 +65,17 @@
                 </div>
             </div>
         </div>
-        
+
         <!-- Alertas -->
         <div class="alert" id="alertResultados"></div>
-        
+
         <!-- Loading -->
         <div class="loading" id="loading">
             <div class="loading-spinner"></div>
-            <h3 style="margin-top: 20px; color: var(--primary);">Carregando resultados...</h3>
-            <p style="color: var(--gray); margin-top: 10px;">Por favor, aguarde enquanto buscamos os dados da prova.</p>
+            <h3 class="loading-titulo">Carregando resultados...</h3>
+            <p class="loading-subtitulo">Por favor, aguarde enquanto buscamos os dados da prova.</p>
         </div>
-        
+
         <!-- Estatísticas -->
         <div id="statsContainer" style="display: none;">
             <div class="stats-grid">
@@ -101,7 +86,6 @@
                     <div class="stat-value" id="statRealizaram">0</div>
                     <div class="stat-label">Alunos que realizaram</div>
                 </div>
-                
                 <div class="stat-card">
                     <div class="stat-icon warning">
                         <i class="fas fa-user-clock"></i>
@@ -109,7 +93,6 @@
                     <div class="stat-value" id="statPendentes">0</div>
                     <div class="stat-label">Notas pendentes</div>
                 </div>
-                
                 <div class="stat-card">
                     <div class="stat-icon danger">
                         <i class="fas fa-ban"></i>
@@ -117,7 +100,6 @@
                     <div class="stat-value" id="statCancelados">0</div>
                     <div class="stat-label">Cancelamentos</div>
                 </div>
-                
                 <div class="stat-card">
                     <div class="stat-icon primary">
                         <i class="fas fa-trophy"></i>
@@ -127,28 +109,31 @@
                 </div>
             </div>
         </div>
-        
+
         <!-- Filtros -->
         <div id="filtersContainer" style="display: none; margin-bottom: 30px;">
             <div class="filters">
-                <button class="filter-btn active" onclick="filtrarAlunos('todos')">
+                <button class="filter-btn active" data-filtro="todos" onclick="filtrarAlunos('todos', event)">
                     Todos (<span id="countTodos">0</span>)
                 </button>
-                <button class="filter-btn" onclick="filtrarAlunos('liberados')">
+                <button class="filter-btn" data-filtro="liberados" onclick="filtrarAlunos('liberados', event)">
                     <i class="fas fa-check-circle"></i> Liberados (<span id="countLiberados">0</span>)
                 </button>
-                <button class="filter-btn" onclick="filtrarAlunos('pendentes')">
+                <button class="filter-btn" data-filtro="pendentes" onclick="filtrarAlunos('pendentes', event)">
                     <i class="fas fa-clock"></i> Pendentes (<span id="countPendentes">0</span>)
                 </button>
-                <button class="filter-btn" onclick="filtrarAlunos('cancelados')">
+                <button class="filter-btn" data-filtro="cancelados" onclick="filtrarAlunos('cancelados', event)">
                     <i class="fas fa-ban"></i> Cancelados (<span id="countCancelados">0</span>)
                 </button>
-                <button class="filter-btn" onclick="filtrarAlunos('aprovados')">
+                <button class="filter-btn" data-filtro="aprovados" onclick="filtrarAlunos('aprovados', event)">
                     <i class="fas fa-graduation-cap"></i> Aprovados (<span id="countAprovados">0</span>)
+                </button>
+                <button class="filter-btn filter-btn-discursiva" data-filtro="discursivas" onclick="filtrarAlunos('discursivas', event)">
+                    <i class="fas fa-pen-fancy"></i> Discursivas Pendentes (<span id="countDiscursivas">0</span>)
                 </button>
             </div>
         </div>
-        
+
         <!-- Lista de Alunos -->
         <div id="alunosContainer" style="display: none;">
             <div class="alunos-container">
@@ -159,1814 +144,99 @@
                         <input type="text" id="searchAluno" placeholder="Buscar aluno...">
                     </div>
                 </div>
-                
-                <div class="alunos-grid" id="alunosGrid">
-                    <!-- Alunos serão carregados aqui -->
-                </div>
+                <div class="alunos-grid" id="alunosGrid"></div>
             </div>
         </div>
-        
+
         <!-- Botão Liberar Todos -->
         <div id="actionContainer" style="display: none;">
             <div class="action-bar">
                 <button class="btn-liberar-todos" id="btnLiberarTodos">
                     <i class="fas fa-unlock-alt"></i>
                     <span id="btnLiberarTexto">Liberar Todas as Notas</span>
-                    <span class="badge" id="badgePendentes" style="background: white; color: var(--secondary-dark); padding: 3px 10px; border-radius: 10px; font-size: 0.9rem; margin-left: 5px;">0</span>
+                    <span class="badge" id="badgePendentes">0</span>
                 </button>
-                <p style="color: var(--gray); margin-top: 15px; font-size: 0.95rem;">
+                <p class="action-bar-info">
                     <i class="fas fa-info-circle"></i> Esta ação tornará todas as notas pendentes visíveis para os alunos.
                 </p>
             </div>
         </div>
-        
+
         <!-- Estado Vazio -->
         <div class="empty-state" id="emptyState" style="display: none;">
             <i class="fas fa-users-slash"></i>
-            <h3 style="color: var(--gray); margin-bottom: 10px;">Nenhum aluno realizou esta prova</h3>
-            <p style="color: var(--gray); max-width: 500px; margin: 0 auto;">
-                Os resultados aparecerão aqui quando os alunos realizarem a prova. 
-                Compartilhe o código da prova com sua turma.
-            </p>
+            <h3>Nenhum aluno realizou esta prova</h3>
+            <p>Os resultados aparecerão aqui quando os alunos realizarem a prova. Compartilhe o código da prova com sua turma.</p>
             <button class="btn-voltar" onclick="voltarParaDashboard()" style="margin-top: 25px;">
                 <i class="fas fa-arrow-left"></i> Voltar para Dashboard
             </button>
         </div>
     </div>
 
-    <!-- Modal para Detalhes do Cancelamento -->
+    <!-- ====== MODAL CANCELAMENTO ====== -->
     <div class="modal" id="modalCancelamento">
-        <div class="modal-content">
-            <!-- Conteúdo será inserido via JavaScript -->
-        </div>
+        <div class="modal-content" id="modalCancelamentoContent"></div>
     </div>
-    
-    <script>
-        // ============ DETECTAR AMBIENTE DINAMICAMENTE ============
-        const IS_LOCALHOST = window.location.hostname === 'localhost' || 
-                            window.location.hostname === '127.0.0.1';
-        const IS_RENDER = window.location.hostname.includes('render.com') || 
-                        window.location.hostname.includes('sistema-avaliativo');
 
-        // URL base da API - AUTO-DETECTADA
-        let API_BASE_URL;
-
-        if (IS_LOCALHOST) {
-            // Desenvolvimento local
-            API_BASE_URL = 'http://localhost:3000/api';
-            console.log('🔧 Modo: DESENVOLVIMENTO LOCAL');
-        } else if (IS_RENDER) {
-            // Produção no Render
-            API_BASE_URL = window.location.origin + '/api';
-            console.log('🚀 Modo: PRODUÇÃO (Render)');
-        } else {
-            // Fallback
-            API_BASE_URL = '/api';
-            console.log('⚙️ Modo: FALLBACK');
-        }
-
-        // Para debugging
-        console.log('📡 Host:', window.location.hostname);
-        console.log('🌐 API URL:', API_BASE_URL);
-
-        // Exportar para uso global
-        window.API_BASE_URL = API_BASE_URL;
-        
-        // ============ VARIÁVEIS GLOBAIS ============
-        // Mantenha estas linhas como estão
-        let dadosProva = null;
-        let alunosFiltrados = [];
-        let filtroAtual = 'todos';
-        let cancelamentos = [];
-
-        // Adicione estas linhas para sincronização
-        window._debug = {
-            dadosProva: () => dadosProva,
-            alunosFiltrados: () => alunosFiltrados,
-            atualizarDados: (novosDados) => {
-                dadosProva = novosDados;
-                alunosFiltrados = [...novosDados.resultados];
-                window.dadosProva = novosDados;
-                window.alunosFiltrados = [...novosDados.resultados];
-            }
-        };
-        
-        // Função para voltar ao dashboard
-        function voltarParaDashboard() {
-            window.location.href = 'index.html';
-        }
-        
-        // Função para filtrar alunos (VERSÃO SIMPLIFICADA)
-        function filtrarAlunos(tipo) {
-            const botoes = document.querySelectorAll('.filter-btn');
-            botoes.forEach(btn => btn.classList.remove('active'));
-            event.target.classList.add('active');
-            
-            filtroAtual = tipo;
-            
-            console.log(`🎯 Aplicando filtro: ${tipo}`);
-            
-            // Forçar atualização da lista
-            atualizarListaAlunos();
-        }
-
-        // Nova função para atualizar lista com filtro aplicado
-        function atualizarListaAlunosComFiltro(alunosFiltrados) {
-        const container = document.getElementById('alunosGrid');
-        
-        if (!alunosFiltrados || alunosFiltrados.length === 0) {
-            container.innerHTML = `
-            <div class="empty-state" style="grid-column: 1 / -1;">
-                <i class="fas fa-search" style="font-size: 3rem; color: var(--gray-light);"></i>
-                <h3 style="color: var(--gray); margin: 15px 0;">Nenhum aluno encontrado</h3>
-                <p style="color: var(--gray);">Tente ajustar os filtros ou a busca.</p>
+    <!-- ====== MODAL NOTAS MANUAIS ====== -->
+    <div class="modal" id="modalNotasManuais">
+        <div class="modal-content modal-content-large">
+            <div class="modal-header">
+                <h3 class="modal-title">
+                    <i class="fas fa-print modal-icon-warning"></i>
+                    Notas de Provas Impressas
+                </h3>
+                <button class="modal-close" onclick="fecharModal('modalNotasManuais')">&times;</button>
             </div>
-            `;
-            return;
-        }
-        
-        container.innerHTML = alunosFiltrados.map(aluno => {
-            const nota = aluno.nota !== undefined && aluno.nota !== null ? 
-            parseFloat(aluno.nota).toFixed(1) : 'N/A';
-            
-            const notaLiberada = aluno.notaLiberada || (aluno.status === 'corrigida' && aluno.nota !== null);
-            const porcentagem = aluno.total ? Math.round((aluno.acertos / aluno.total) * 100) : 0;
-            const notaNum = parseFloat(nota);
-            
-            // Verificar se é cancelamento
-            const isCancelado = aluno.cancelada === true;
-            const tipoCancelamento = isCancelado ? detectarTipoCancelamento(aluno) : null;
-            
-            // Determinar status
-            let statusClass = '';
-            let statusText = '';
-            
-            if (isCancelado) {
-            statusClass = 'status-cancelado';
-            statusText = tipoCancelamento === 'violacao' ? 'Cancelado (Violação)' : 'Cancelado (Prazo)';
-            } else if (!aluno.nota && aluno.nota !== 0) {
-            statusClass = 'status-recuperacao';
-            statusText = 'Não fez';
-            } else if (notaNum >= 7) {
-            statusClass = 'status-aprovado';
-            statusText = 'Aprovado';
-            } else if (notaNum >= 5) {
-            statusClass = 'status-recuperacao';
-            statusText = 'Recuperação';
-            } else {
-            statusClass = 'status-reprovado';
-            statusText = 'Reprovado';
-            }
-            
-            // Iniciais para avatar
-            const nome = aluno.alunoNome.split(' ');
-            const iniciais = (nome[0][0] + (nome[1] ? nome[1][0] : nome[0][1] || '')).toUpperCase();
-            
-            // Botão de ação baseado no status
-            let botaoAcao = '';
-            if (isCancelado) {
-            botaoAcao = `
-                <button class="btn-action btn-cancelamento" 
-                        onclick="verCancelamento('${dadosProva.prova.id || dadosProva.prova._id}', '${aluno.alunoId}', '${aluno.alunoNome.replace(/'/g, "\\'")}')">
-                <i class="fas fa-info-circle"></i> Ver Detalhes
-                </button>
-            `;
-            } else if (!notaLiberada && aluno.nota !== null) {
-            botaoAcao = `
-                <button class="btn-action btn-liberar" 
-                        onclick="liberarNotaIndividual('${aluno.alunoId}', '${aluno.alunoNome.replace(/'/g, "\\'")}', ${aluno.nota || 0})">
-                <i class="fas fa-unlock"></i> Liberar Nota
-                </button>
-            `;
-            } else if (notaLiberada) {
-            botaoAcao = `
-                <button class="btn-action btn-liberado" disabled>
-                <i class="fas fa-check-circle"></i> Nota Liberada
-                </button>
-            `;
-            } else {
-            botaoAcao = `
-                <button class="btn-action" disabled style="background: var(--gray-light); color: var(--gray);">
-                <i class="fas fa-ban"></i> Aguardando prova
-                </button>
-            `;
-            }
-            
-            return `
-            <div class="aluno-card ${isCancelado ? 'cancelado' : ''}">
-                <div class="aluno-header">
-                <div class="aluno-avatar ${isCancelado ? 'cancelado' : ''}">
-                    ${iniciais}
+            <div class="modal-body">
+                <div class="aviso-info">
+                    <i class="fas fa-info-circle"></i>
+                    <span>Lance aqui as notas das provas realizadas no formato IMPRESSO (gabarito escaneado).</span>
+                    <br>
+                    <small>Estas notas são INDEPENDENTES das notas online e aparecerão separadas para os alunos.</small>
                 </div>
-                <div class="nota-badge ${isCancelado ? 'nota-cancelada' : notaLiberada ? 'nota-liberada' : 'nota-pendente'}">
-                    ${nota}
-                    ${isCancelado ? '<i class="fas fa-ban"></i>' : 
-                    notaLiberada ? '<i class="fas fa-check"></i>' : 
-                    '<i class="fas fa-clock"></i>'}
+                <div class="busca-manual-container">
+                    <input type="text" id="buscaAlunosManuais" placeholder="🔍 Buscar aluno..." class="busca-manual-input">
                 </div>
-                </div>
-                
-                <div class="aluno-info">
-                <h3>${aluno.alunoNome}</h3>
-                <p class="aluno-meta">
-                    ${aluno.alunoMatricula || 'Sem matrícula'} • ${aluno.alunoEmail || ''}
-                </p>
-                
-                <span class="status-badge ${statusClass}">
-                    <i class="fas fa-${statusText.includes('Cancelado') ? 'ban' : 
-                                    statusText === 'Aprovado' ? 'check' : 
-                                    statusText === 'Reprovado' ? 'times' : 'exclamation'}"></i>
-                    ${statusText}
-                </span>
-                
-                ${isCancelado ? `
-                <div style="margin-top: 10px; padding: 8px; background: #fef2f2; border-radius: 6px; border: 1px solid #fecaca;">
-                    <p style="margin: 0; color: #dc2626; font-size: 0.9rem;">
-                    <i class="fas fa-exclamation-circle"></i> 
-                    ${aluno.motivoCancelamento || 'Prova cancelada'}
-                    </p>
-                </div>
-                ` : ''}
-                
-                ${!isCancelado && aluno.acertos !== undefined && aluno.total ? `
-                <div style="margin-top: 15px;">
-                    <div class="performance-info">
-                    <span>${aluno.acertos}/${aluno.total} acertos</span>
-                    <span>${porcentagem}%</span>
-                    </div>
-                    <div class="performance-bar">
-                    <div class="performance-fill" style="width: ${porcentagem}%"></div>
-                    </div>
-                </div>
-                ` : ''}
-                
-                <div class="aluno-actions">
-                    ${botaoAcao}
-                </div>
-                </div>
-            </div>
-            `;
-        }).join('');
-        }
-        
-        // Buscar aluno
-        function buscarAluno() {
-            const termo = document.getElementById('searchAluno').value.toLowerCase();
-            
-            if (!dadosProva || !dadosProva.resultados) return;
-            
-            if (!termo) {
-                alunosFiltrados = [...dadosProva.resultados];
-            } else {
-                alunosFiltrados = dadosProva.resultados.filter(aluno =>
-                    aluno.alunoNome.toLowerCase().includes(termo) ||
-                    (aluno.alunoMatricula && aluno.alunoMatricula.toLowerCase().includes(termo)) ||
-                    (aluno.alunoEmail && aluno.alunoEmail.toLowerCase().includes(termo))
-                );
-            }
-            
-            atualizarListaAlunos();
-        }
-        
-        // Função para ver detalhes do cancelamento (PARA PROFESSOR)
-        async function verCancelamento(provaId, alunoId, alunoNome) {
-            try {
-                const token = localStorage.getItem('auth_token');
-                
-                console.log(`🔍 Professor solicitando detalhes do cancelamento:`);
-                console.log(`   Prova: ${provaId}`);
-                console.log(`   Aluno: ${alunoNome} (${alunoId})`);
-                
-                // Mostrar loading
-                const modalContent = `
-                <div class="modal-header" style="border-bottom: none;">
-                    <h3><i class="fas fa-spinner fa-spin"></i> Carregando detalhes...</h3>
-                    <button class="modal-close" onclick="fecharModal('modalCancelamento')">&times;</button>
-                </div>
-                <div style="padding: 40px; text-align: center;">
-                    <div class="loading-spinner" style="margin: 0 auto 20px;"></div>
-                    <p>Buscando informações do cancelamento...</p>
-                </div>
-                `;
-                
-                document.getElementById('modalCancelamento').querySelector('.modal-content').innerHTML = modalContent;
-                document.getElementById('modalCancelamento').style.display = 'flex';
-                
-                // USAR A NOVA ROTA DO PROFESSOR (ou a rota modificada)
-                const response = await fetch(`${API_BASE_URL}/professor/provas/${provaId}/cancelamento-detailed?alunoId=${alunoId}`, {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-                
-                const data = await response.json();
-                
-                if (!data.success) {
-                    throw new Error(data.error || 'Erro ao carregar detalhes');
-                }
-                
-                console.log('📊 Dados do cancelamento recebidos:', data);
-                
-                // Renderizar detalhes do cancelamento
-                renderizarDetalhesCancelamentoProfessor(data, alunoNome);
-                
-            } catch (error) {
-                console.error('❌ Erro ao carregar cancelamento:', error);
-                
-                const errorContent = `
-                <div class="modal-header" style="border-bottom: none;">
-                    <h3 style="color: var(--danger);"><i class="fas fa-exclamation-triangle"></i> Erro</h3>
-                    <button class="modal-close" onclick="fecharModal('modalCancelamento')">&times;</button>
-                </div>
-                <div style="padding: 30px; text-align: center;">
-                    <i class="fas fa-exclamation-circle" style="font-size: 3rem; color: var(--danger); margin-bottom: 15px;"></i>
-                    <h3 style="color: var(--danger); margin-bottom: 10px;">Erro ao carregar cancelamento</h3>
-                    <p style="color: var(--gray);">${error.message}</p>
-                    <button onclick="fecharModal('modalCancelamento')" style="margin-top: 20px; padding: 10px 20px; background: var(--primary); color: white; border: none; border-radius: 8px; cursor: pointer;">
-                        Fechar
+                <div id="listaAlunosManuais" class="lista-alunos-manuais"></div>
+                <div class="modal-footer-botoes">
+                    <button onclick="fecharModal('modalNotasManuais')" class="btn-voltar">
+                        <i class="fas fa-times"></i> Fechar
                     </button>
                 </div>
-                `;
-                
-                document.getElementById('modalCancelamento').querySelector('.modal-content').innerHTML = errorContent;
-            }
-        }
-        
-        // Função para fechar modal
-        function fecharModal(modalId) {
-            document.getElementById(modalId).style.display = 'none';
-        }
-
-        // Função para imprimir cancelamento
-        function imprimirCancelamento() {
-            const modalContent = document.getElementById('modalCancelamento').querySelector('.modal-content').innerHTML;
-            
-            const printWindow = window.open('', '_blank');
-            printWindow.document.write(`
-                <!DOCTYPE html>
-                <html lang="pt-BR">
-                <head>
-                    <meta charset="UTF-8">
-                    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                    <title>Cancelamento da Prova - EducaPleno</title>
-                    <style>
-                        @media print {
-                            body { 
-                                margin: 0; 
-                                padding: 20px; 
-                                font-family: Arial, sans-serif; 
-                                font-size: 12px;
-                            }
-                            .no-print { display: none !important; }
-                            h3, h4, h5 { color: #000 !important; }
-                            .info-importante { 
-                                background: #f8f9fa !important; 
-                                border: 1px solid #ddd !important;
-                            }
-                        }
-                        body { font-family: Arial, sans-serif; }
-                        .header-print { 
-                            text-align: center; 
-                            margin-bottom: 20px; 
-                            border-bottom: 2px solid #000; 
-                            padding-bottom: 15px;
-                        }
-                        .estatisticas-grid { 
-                            display: grid; 
-                            grid-template-columns: repeat(4, 1fr); 
-                            gap: 10px; 
-                            margin: 15px 0;
-                        }
-                        .estatistica-item { 
-                            border: 1px solid #ddd; 
-                            padding: 10px; 
-                            text-align: center;
-                        }
-                        .timeline { 
-                            margin: 15px 0; 
-                            padding-left: 20px; 
-                            border-left: 2px solid #ddd;
-                        }
-                    </style>
-                </head>
-                <body>
-                    <div class="header-print">
-                        <h1>RELATÓRIO DE CANCELAMENTO DA PROVA</h1>
-                        <p>EducaPleno - ${new Date().toLocaleDateString('pt-BR')}</p>
-                    </div>
-                    
-                    ${modalContent}
-                    
-                    <div style="text-align: center; margin-top: 30px; font-size: 10px; color: #666;">
-                        EducaPleno - Relatório gerado em ${new Date().toLocaleDateString('pt-BR')} às ${new Date().toLocaleTimeString('pt-BR')}
-                    </div>
-                </body>
-                </html>
-            `);
-            printWindow.document.close();
-            
-            setTimeout(() => {
-                printWindow.print();
-                printWindow.onafterprint = function() {
-                    printWindow.close();
-                };
-            }, 500);
-        }
-        // Função para renderizar detalhes do cancelamento (PARA PROFESSOR)
-        function renderizarDetalhesCancelamentoProfessor(dados, alunoNome) {
-            const tipo = dados.tipoCancelamento;
-            const isViolacao = tipo === 'violacao';
-            
-            const config = {
-                titulo: isViolacao ? 'CANCELADA - VIOLAÇÃO DAS REGRAS' : 'CANCELADA - PRAZO EXPIRADO',
-                cor: isViolacao ? '#dc2626' : '#f59e0b',
-                corFundo: isViolacao ? '#fee2e2' : '#fef3c7',
-                icone: isViolacao ? 'user-slash' : 'clock',
-                mensagemPrincipal: isViolacao ? 
-                    'Esta prova foi cancelada por violação das regras estabelecidas para realização da avaliação.' : 
-                    'Esta prova foi cancelada automaticamente por expiração do prazo de entrega.',
-                explicacao: isViolacao ? 
-                    'O sistema de monitoramento detectou comportamentos que violam as regras da prova.' : 
-                    'O tempo limite para realização da prova foi excedido.'
-            };
-            
-            // Formatar datas
-            const dataCancelamento = new Date(dados.cancelamento.data);
-            const dataFormatada = dataCancelamento.toLocaleDateString('pt-BR', {
-                day: '2-digit',
-                month: '2-digit',
-                year: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit'
-            });
-            
-            // Formatar estatísticas
-            let estatisticasHTML = '';
-            if (dados.estatisticas) {
-                const stats = dados.estatisticas;
-                estatisticasHTML = `
-                <div class="detalhes-item">
-                    <h4><i class="fas fa-chart-bar"></i> Estatísticas do Monitoramento</h4>
-                    <div class="estatisticas-grid">
-                        ${stats.avisos !== undefined ? `
-                        <div class="estatistica-item">
-                            <div class="estatistica-valor" style="color: ${config.cor}">${stats.avisos}</div>
-                            <div class="estatistica-label">Avisos Recebidos</div>
-                        </div>
-                        ` : ''}
-                        
-                        ${stats.tentativasAtalho !== undefined ? `
-                        <div class="estatistica-item">
-                            <div class="estatistica-valor" style="color: ${config.cor}">${stats.tentativasAtalho}</div>
-                            <div class="estatistica-label">Tentativas de Atalho</div>
-                        </div>
-                        ` : ''}
-                        
-                        ${stats.capturasTela !== undefined ? `
-                        <div class="estatistica-item">
-                            <div class="estatistica-valor" style="color: ${config.cor}">${stats.capturasTela}</div>
-                            <div class="estatistica-label">Capturas de Tela</div>
-                        </div>
-                        ` : ''}
-                        
-                        ${stats.tempoFora !== undefined ? `
-                        <div class="estatistica-item">
-                            <div class="estatistica-valor" style="color: ${config.cor}">${stats.tempoFora}s</div>
-                            <div class="estatistica-label">Tempo Fora da Página</div>
-                        </div>
-                        ` : ''}
-                    </div>
-                    
-                    ${stats.detalhesLog ? `
-                    <div style="margin-top: 15px;">
-                        <h5><i class="fas fa-list-alt"></i> Log Detalhado:</h5>
-                        <div class="log-detalhado">
-                            <pre>${JSON.stringify(stats.detalhesLog, null, 2)}</pre>
-                        </div>
-                    </div>
-                    ` : ''}
-                </div>
-                `;
-            }
-            
-            // Timeline de eventos
-            let timelineHTML = '';
-            if (dados.cancelamento.historico && dados.cancelamento.historico.length > 0) {
-                timelineHTML = `
-                <div class="detalhes-item">
-                    <h4><i class="fas fa-history"></i> Timeline do Cancelamento</h4>
-                    <div class="timeline">
-                        ${dados.cancelamento.historico.map(evento => {
-                            const dataEvento = new Date(evento.timestamp);
-                            const horaEvento = dataEvento.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-                            const isImportante = evento.tipo === 'violacao_detectada' || evento.tipo === 'cancelamento';
-                            
-                            return `
-                            <div class="timeline-item ${isImportante ? 'importante' : ''}">
-                                <div class="timeline-hora">${horaEvento}</div>
-                                <div class="timeline-descricao">${evento.descricao}</div>
-                            </div>
-                            `;
-                        }).join('')}
-                    </div>
-                </div>
-                `;
-            }
-            
-            // Dados das respostas (se disponível)
-            let respostasHTML = '';
-            if (dados.cancelamento.respostas && dados.cancelamento.respostas.length > 0) {
-                respostasHTML = `
-                <div class="detalhes-item">
-                    <h4><i class="fas fa-file-alt"></i> Respostas da Prova</h4>
-                    <div style="background: #f8fafc; padding: 15px; border-radius: 8px; margin-top: 10px;">
-                        <p><strong>Total de respostas:</strong> ${dados.cancelamento.respostas.length}</p>
-                        <div style="max-height: 200px; overflow-y: auto; margin-top: 10px;">
-                            ${dados.cancelamento.respostas.map((resposta, index) => `
-                            <div style="padding: 5px 0; border-bottom: 1px solid #e5e7eb;">
-                                <strong>Q${index + 1}:</strong> ${resposta || 'Não respondida'}
-                            </div>
-                            `).join('')}
-                        </div>
-                    </div>
-                </div>
-                `;
-            }
-            
-            const modalHTML = `
-                <div class="modal-header ${isViolacao ? 'cancelamento-violacao' : 'cancelamento-prazo'}">
-                    <div style="display: flex; align-items: center; gap: 10px;">
-                        <div style="background: ${config.cor}; color: white; width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
-                            <i class="fas fa-${config.icone}"></i>
-                        </div>
-                        <div>
-                            <h3 style="margin: 0; color: ${config.cor};">${config.titulo}</h3>
-                            <p style="margin: 5px 0 0 0; font-size: 0.9rem; color: #6b7280;">${dados.prova.titulo}</p>
-                        </div>
-                    </div>
-                    <button class="modal-close" onclick="fecharModal('modalCancelamento')">&times;</button>
-                </div>
-                
-                <div style="padding: 20px;">
-                    <!-- Informações gerais -->
-                    <div style="background: ${config.corFundo}; padding: 20px; border-radius: 12px; margin-bottom: 20px; border-left: 4px solid ${config.cor};">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
-                            <div>
-                                <h4 style="margin: 0; color: ${isViolacao ? '#7f1d1d' : '#92400e'};">${alunoNome}</h4>
-                                <p style="margin: 5px 0 0 0; color: ${isViolacao ? '#7f1d1d' : '#92400e'}; font-size: 0.9rem;">
-                                    ${dados.aluno?.matricula ? `Matrícula: ${dados.aluno.matricula}` : ''}
-                                </p>
-                                <p style="margin: 5px 0 0 0; color: ${isViolacao ? '#7f1d1d' : '#92400e'}; font-size: 0.9rem;">
-                                    Email: ${dados.aluno?.email || 'Não informado'}
-                                </p>
-                            </div>
-                            <div style="text-align: right;">
-                                <div style="font-size: 2.5rem; font-weight: bold; color: ${config.cor}">${dados.cancelamento.nota.toFixed(1)}</div>
-                                <div style="font-size: 0.9rem; color: ${config.cor}">Nota Atribuída</div>
-                            </div>
-                        </div>
-                        
-                        <div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid rgba(0,0,0,0.1);">
-                            <p style="margin: 0; color: ${isViolacao ? '#7f1d1d' : '#92400e'}; font-size: 0.95rem;">
-                                <strong><i class="fas fa-exclamation-circle"></i> Motivo:</strong> ${dados.cancelamento.motivo}
-                            </p>
-                            <p style="margin: 10px 0 0 0; color: ${isViolacao ? '#7f1d1d' : '#92400e'}; font-size: 0.9rem;">
-                                <strong><i class="far fa-calendar-alt"></i> Data/Hora:</strong> ${dataFormatada}
-                            </p>
-                            <p style="margin: 10px 0 0 0; color: ${isViolacao ? '#7f1d1d' : '#92400e'}; font-size: 0.9rem;">
-                                <strong><i class="fas fa-clock"></i> Tempo gasto:</strong> ${Math.floor(dados.cancelamento.tempoGasto / 60)} minutos
-                            </p>
-                        </div>
-                    </div>
-                    
-                    <!-- Informações da prova -->
-                    <div class="detalhes-item">
-                        <h4><i class="fas fa-info-circle"></i> Informações da Prova</h4>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-top: 10px;">
-                            <div>
-                                <p style="margin: 8px 0; color: #6b7280; font-size: 0.9rem;">
-                                    <strong>Conteúdo:</strong><br>
-                                    ${dados.prova.conteudo || 'Não especificado'}
-                                </p>
-                                <p style="margin: 8px 0; color: #6b7280; font-size: 0.9rem;">
-                                    <strong>Professor:</strong><br>
-                                    ${dados.professor?.nome || 'Não informado'}
-                                </p>
-                            </div>
-                            <div>
-                                <p style="margin: 8px 0; color: #6b7280; font-size: 0.9rem;">
-                                    <strong>Data limite original:</strong><br>
-                                    ${dados.prova.dataLimite ? new Date(dados.prova.dataLimite).toLocaleDateString('pt-BR') : 'Não definida'}
-                                </p>
-                                <p style="margin: 8px 0; color: #6b7280; font-size: 0.9rem;">
-                                    <strong>Status final:</strong><br>
-                                    <span style="color: ${config.cor}; font-weight: bold;">${config.titulo}</span>
-                                </p>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    ${respostasHTML}
-                    ${estatisticasHTML}
-                    ${timelineHTML}
-                    
-                    <!-- Informações importantes -->
-                    <div class="info-importante">
-                        <h5 style="margin: 0 0 10px 0; color: #92400e; display: flex; align-items: center; gap: 8px;">
-                            <i class="fas fa-lightbulb"></i> Informações Importantes
-                        </h5>
-                        <ul style="margin: 0; padding-left: 20px; color: #92400e;">
-                            <li>Esta prova foi cancelada automaticamente pelo sistema</li>
-                            <li>A nota atribuída é <strong>${dados.cancelamento.nota.toFixed(1)}</strong></li>
-                            ${isViolacao ? 
-                                '<li><strong>Violou as regras estabelecidas:</strong> A realização da prova requer atenção e cumprimento das normas</li>' : 
-                                '<li><strong>Prazo expirado:</strong> O tempo limite para realização da prova foi excedido</li>'
-                            }
-                            <li>O aluno foi notificado sobre este cancelamento</li>
-                            <li>Em caso de dúvidas, entre em contato com o aluno ou o coordenador</li>
-                        </ul>
-                    </div>
-                    
-                    <!-- Botões de ação -->
-                    <div style="display: flex; gap: 10px; margin-top: 25px; padding-top: 20px; border-top: 2px solid #e5e7eb;">
-                        <button onclick="imprimirCancelamento()" style="flex: 1; padding: 12px; background: #3b82f6; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px;">
-                            <i class="fas fa-print"></i> Imprimir Relatório
-                        </button>
-                        <button onclick="fecharModal('modalCancelamento')" style="flex: 1; padding: 12px; background: var(--primary); color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px;">
-                            <i class="fas fa-times"></i> Fechar
-                        </button>
-                    </div>
-                </div>
-            `;
-            
-            document.getElementById('modalCancelamento').querySelector('.modal-content').innerHTML = modalHTML;
-        }
-        
-        // Função para fechar modal
-        function fecharModal(modalId) {
-            document.getElementById(modalId).style.display = 'none';
-        }
-        
-        // Função para imprimir cancelamento
-        function imprimirCancelamento() {
-            const modalContent = document.getElementById('modalCancelamento').querySelector('.modal-content').innerHTML;
-            
-            const printWindow = window.open('', '_blank');
-            printWindow.document.write(`
-                <!DOCTYPE html>
-                <html lang="pt-BR">
-                <head>
-                    <meta charset="UTF-8">
-                    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                    <title>Cancelamento da Prova - EducaPleno</title>
-                    <style>
-                        @media print {
-                            body { 
-                                margin: 0; 
-                                padding: 20px; 
-                                font-family: Arial, sans-serif; 
-                                font-size: 12px;
-                            }
-                            .no-print { display: none !important; }
-                            h3, h4, h5 { color: #000 !important; }
-                            .info-importante { 
-                                background: #f8f9fa !important; 
-                                border: 1px solid #ddd !important;
-                            }
-                        }
-                        body { font-family: Arial, sans-serif; }
-                        .header-print { 
-                            text-align: center; 
-                            margin-bottom: 20px; 
-                            border-bottom: 2px solid #000; 
-                            padding-bottom: 15px;
-                        }
-                        .estatisticas-grid { 
-                            display: grid; 
-                            grid-template-columns: repeat(4, 1fr); 
-                            gap: 10px; 
-                            margin: 15px 0;
-                        }
-                        .estatistica-item { 
-                            border: 1px solid #ddd; 
-                            padding: 10px; 
-                            text-align: center;
-                        }
-                        .timeline { 
-                            margin: 15px 0; 
-                            padding-left: 20px; 
-                            border-left: 2px solid #ddd;
-                        }
-                    </style>
-                </head>
-                <body>
-                    <div class="header-print">
-                        <h1>RELATÓRIO DE CANCELAMENTO DA PROVA</h1>
-                        <p>EducaPleno- ${new Date().toLocaleDateString('pt-BR')}</p>
-                    </div>
-                    
-                    ${modalContent}
-                    
-                    <div style="text-align: center; margin-top: 30px; font-size: 10px; color: #666;">
-                        EducaPleno - Relatório gerado em ${new Date().toLocaleDateString('pt-BR')} às ${new Date().toLocaleTimeString('pt-BR')}
-                    </div>
-                </body>
-                </html>
-            `);
-            printWindow.document.close();
-            
-            setTimeout(() => {
-                printWindow.print();
-                printWindow.onafterprint = function() {
-                    printWindow.close();
-                };
-            }, 500);
-        }
-        
-        // Função para detectar se é cancelamento (NOVA)
-        function isCancelamento(aluno) {
-        return aluno.cancelada === true || 
-                aluno.motivoCancelamento || 
-                aluno.flagViolacao === true ||
-                aluno.status === 'cancelada' ||
-                (aluno.nota === 0 && aluno.motivoCancelamento);
-        }
-
-        // Função para detectar tipo de cancelamento (ATUALIZADA)
-        function detectarTipoCancelamento(aluno) {
-        if (!isCancelamento(aluno)) return null;
-        
-        const motivo = aluno.motivoCancelamento || '';
-        const motivoLower = motivo.toLowerCase();
-        
-        // Verificar se tem estatísticas de violação
-        const temEstatisticasViolacao = aluno.estatisticasCancelamento && 
-                                        (aluno.estatisticasCancelamento.avisos > 0 || 
-                                        aluno.estatisticasCancelamento.tentativasAtalho > 0 ||
-                                        aluno.estatisticasCancelamento.capturasTela > 0);
-        
-        // Palavras-chave para violação
-        const palavrasViolacao = [
-            'violação', 'violacao', 'violou', 'viola', 'regras', 
-            'multiplas', 'múltiplas', 'monitoramento', 'avançar',
-            'trapaça', 'trapaca', 'fraude', 'irregular'
-        ];
-        
-        let isViolacao = false;
-        
-        // 1. Verificar pela flag explícita
-        if (aluno.flagViolacao === true) {
-            isViolacao = true;
-        }
-        // 2. Verificar por palavras no motivo
-        else if (palavrasViolacao.some(palavra => motivoLower.includes(palavra))) {
-            isViolacao = true;
-        }
-        // 3. Verificar por estatísticas
-        else if (temEstatisticasViolacao) {
-            isViolacao = true;
-        }
-        // 4. Verificar por tipo de cancelamento
-        else if (aluno.tipoCancelamento === 'violacao' || aluno.status === 'violacao') {
-            isViolacao = true;
-        }
-        // 5. Se tiver nota 0 e motivo de cancelamento, é violação
-        else if (aluno.nota === 0 && aluno.motivoCancelamento) {
-            isViolacao = true;
-        }
-        
-        return isViolacao ? 'violacao' : 'prazo';
-        }
-        
-        // Atualizar lista de alunos
-        function atualizarListaAlunos() {
-            // Usar variáveis locais que têm os dados
-            const dadosParaUsar = dadosProva || window.dadosProva;
-            const alunosParaFiltrar = alunosFiltrados || window.alunosFiltrados || [];
-            
-            if (!dadosParaUsar || !alunosParaFiltrar || alunosParaFiltrar.length === 0) {
-                console.warn('⚠️  Sem dados para atualizar lista');
-                const container = document.getElementById('alunosGrid');
-                if (container) {
-                    container.innerHTML = `
-                        <div class="empty-state" style="grid-column: 1 / -1;">
-                            <i class="fas fa-exclamation-triangle" style="font-size: 3rem; color: var(--gray-light);"></i>
-                            <h3 style="color: var(--gray); margin: 15px 0;">Sem dados disponíveis</h3>
-                            <p style="color: var(--gray);">Recarregue a página.</p>
-                        </div>
-                    `;
-                }
-                return;
-            }
-            
-            console.log('🔄 Atualizando lista com', alunosParaFiltrar.length, 'alunos');
-            
-            let alunosParaExibir = [...alunosParaFiltrar];
-            
-            // Aplicar filtro
-            switch (filtroAtual) {
-                case 'liberados':
-                    alunosParaExibir = alunosParaExibir.filter(aluno => 
-                        (aluno.notaLiberada || aluno.status === 'corrigida') && 
-                        aluno.nota !== null &&
-                        aluno.cancelada !== true
-                    );
-                    break;
-                case 'pendentes':
-                    alunosParaExibir = alunosParaExibir.filter(aluno => 
-                        !aluno.notaLiberada && 
-                        aluno.nota !== null &&
-                        aluno.cancelada !== true
-                    );
-                    break;
-                case 'cancelados':
-                    alunosParaExibir = alunosParaExibir.filter(aluno => 
-                        aluno.cancelada === true
-                    );
-                    break;
-                case 'aprovados':
-                    alunosParaExibir = alunosParaExibir.filter(aluno => 
-                        aluno.nota >= 7 && 
-                        aluno.cancelada !== true
-                    );
-                    break;
-                case 'todos':
-                default:
-                    // Manter todos
-                    break;
-            }
-            
-            const container = document.getElementById('alunosGrid');
-            if (!container) {
-                console.error('❌ Container alunosGrid não encontrado');
-                return;
-            }
-            
-            if (alunosParaExibir.length === 0) {
-                container.innerHTML = `
-                    <div class="empty-state" style="grid-column: 1 / -1;">
-                        <i class="fas fa-search" style="font-size: 3rem; color: var(--gray-light);"></i>
-                        <h3 style="color: var(--gray); margin: 15px 0;">Nenhum aluno encontrado</h3>
-                        <p style="color: var(--gray);">Tente ajustar os filtros ou a busca.</p>
-                    </div>
-                `;
-                return;
-            }
-            
-            // Gerar HTML dos cards (código ORIGINAL mantido)
-            container.innerHTML = alunosParaExibir.map(aluno => {
-                const nota = aluno.nota !== undefined && aluno.nota !== null ? 
-                    parseFloat(aluno.nota).toFixed(1) : 'N/A';
-                
-                const notaLiberada = aluno.notaLiberada || (aluno.status === 'corrigida' && aluno.nota !== null);
-                const porcentagem = aluno.total ? Math.round((aluno.acertos / aluno.total) * 100) : 0;
-                const notaNum = parseFloat(nota);
-                
-                // Verificar se é cancelamento
-                const isCancelado = aluno.cancelada === true;
-                const tipoCancelamento = isCancelado ? detectarTipoCancelamento(aluno) : null;
-                
-                // Determinar status
-                let statusClass = '';
-                let statusText = '';
-                
-                if (isCancelado) {
-                    statusClass = 'status-cancelado';
-                    statusText = tipoCancelamento === 'violacao' ? 'Cancelado (Violação)' : 'Cancelado (Prazo)';
-                } else if (!aluno.nota && aluno.nota !== 0) {
-                    statusClass = 'status-recuperacao';
-                    statusText = 'Não fez';
-                } else if (notaNum >= 7) {
-                    statusClass = 'status-aprovado';
-                    statusText = 'Aprovado';
-                } else if (notaNum >= 5) {
-                    statusClass = 'status-recuperacao';
-                    statusText = 'Recuperação';
-                } else {
-                    statusClass = 'status-reprovado';
-                    statusText = 'Reprovado';
-                }
-                
-                // Iniciais para avatar
-                const nome = aluno.alunoNome.split(' ');
-                const iniciais = (nome[0][0] + (nome[1] ? nome[1][0] : nome[0][1] || '')).toUpperCase();
-                
-                // Botão de ação baseado no status
-                let botaoAcao = '';
-                if (isCancelado) {
-                    botaoAcao = `
-                        <button class="btn-action btn-cancelamento" 
-                                onclick="verCancelamento('${dadosParaUsar.prova.id || dadosParaUsar.prova._id}', '${aluno.alunoId}', '${aluno.alunoNome.replace(/'/g, "\\'")}')">
-                            <i class="fas fa-info-circle"></i> Ver Detalhes
-                        </button>
-                    `;
-                } else if (!notaLiberada && aluno.nota !== null) {
-                    botaoAcao = `
-                        <button class="btn-action btn-liberar" 
-                                onclick="liberarNotaIndividual('${aluno.alunoId}', '${aluno.alunoNome.replace(/'/g, "\\'")}', ${aluno.nota || 0})">
-                            <i class="fas fa-unlock"></i> Liberar Nota
-                        </button>
-                    `;
-                } else if (notaLiberada) {
-                    botaoAcao = `
-                        <button class="btn-action btn-liberado" disabled>
-                            <i class="fas fa-check-circle"></i> Nota Liberada
-                        </button>
-                    `;
-                } else {
-                    botaoAcao = `
-                        <button class="btn-action" disabled style="background: var(--gray-light); color: var(--gray);">
-                            <i class="fas fa-ban"></i> Aguardando prova
-                        </button>
-                    `;
-                }
-                
-                return `
-                    <div class="aluno-card ${isCancelado ? 'cancelado' : ''}">
-                        <div class="aluno-header">
-                            <div class="aluno-avatar ${isCancelado ? 'cancelado' : ''}">
-                                ${iniciais}
-                            </div>
-                            <div class="nota-badge ${isCancelado ? 'nota-cancelada' : notaLiberada ? 'nota-liberada' : 'nota-pendente'}">
-                                ${nota}
-                                ${isCancelado ? '<i class="fas fa-ban"></i>' : 
-                                notaLiberada ? '<i class="fas fa-check"></i>' : 
-                                '<i class="fas fa-clock"></i>'}
-                            </div>
-                        </div>
-                        
-                        <div class="aluno-info">
-                            <h3>${aluno.alunoNome}</h3>
-                            <p class="aluno-meta">
-                                ${aluno.alunoMatricula || 'Sem matrícula'} • ${aluno.alunoEmail || ''}
-                            </p>
-                            
-                            <span class="status-badge ${statusClass}">
-                                <i class="fas fa-${statusText.includes('Cancelado') ? 'ban' : 
-                                                statusText === 'Aprovado' ? 'check' : 
-                                                statusText === 'Reprovado' ? 'times' : 'exclamation'}"></i>
-                                ${statusText}
-                            </span>
-                            
-                            ${isCancelado ? `
-                            <div style="margin-top: 10px; padding: 8px; background: #fef2f2; border-radius: 6px; border: 1px solid #fecaca;">
-                                <p style="margin: 0; color: #dc2626; font-size: 0.9rem;">
-                                    <i class="fas fa-exclamation-circle"></i> 
-                                    ${aluno.motivoCancelamento || 'Prova cancelada'}
-                                </p>
-                            </div>
-                            ` : ''}
-                            
-                            ${!isCancelado && aluno.acertos !== undefined && aluno.total ? `
-                            <div style="margin-top: 15px;">
-                                <div class="performance-info">
-                                    <span>${aluno.acertos}/${aluno.total} acertos</span>
-                                    <span>${porcentagem}%</span>
-                                </div>
-                                <div class="performance-bar">
-                                    <div class="performance-fill" style="width: ${porcentagem}%"></div>
-                                </div>
-                            </div>
-                            ` : ''}
-                            
-                            <div class="aluno-actions">
-                                ${botaoAcao}
-                            </div>
-                        </div>
-                    </div>
-                `;
-            }).join('');
-            
-            console.log(`✅ Lista atualizada: ${alunosParaExibir.length} alunos visíveis`);
-        }
-        
-        // Atualizar estatísticas (VERSÃO CORRIGIDA E SIMPLIFICADA)
-        function atualizarEstatisticas(resultados) {
-            // Usar dados locais se não for passado parâmetro
-            const dadosParaCalcular = resultados || dadosProva?.resultados || [];
-            
-            if (!dadosParaCalcular || dadosParaCalcular.length === 0) {
-                console.warn('⚠️  Nenhum dado para calcular estatísticas');
-                return;
-            }
-            
-            console.log('🔄 Calculando estatísticas para', dadosParaCalcular.length, 'alunos');
-            
-            // 1. Calcular totais
-            const total = dadosParaCalcular.length;
-            const cancelados = dadosParaCalcular.filter(a => a.cancelada === true).length;
-            const liberados = dadosParaCalcular.filter(a => 
-                a.notaLiberada === true && 
-                a.cancelada !== true
-            ).length;
-            const pendentes = dadosParaCalcular.filter(a => 
-                a.notaLiberada !== true && 
-                a.nota !== null && 
-                a.nota !== undefined &&
-                a.cancelada !== true
-            ).length;
-            
-            // 2. Calcular média (excluindo cancelados)
-            const notasValidas = dadosParaCalcular
-                .filter(a => a.nota !== null && a.nota !== undefined && a.cancelada !== true)
-                .map(a => parseFloat(a.nota));
-            
-            const media = notasValidas.length > 0 
-                ? (notasValidas.reduce((sum, nota) => sum + nota, 0) / notasValidas.length).toFixed(1)
-                : '0.0';
-                
-            const melhorNota = notasValidas.length > 0 
-                ? Math.max(...notasValidas).toFixed(1)
-                : '0.0';
-            
-            // 3. Atualizar DOM com verificação de segurança
-            const statRealizaram = document.getElementById('statRealizaram');
-            const statPendentes = document.getElementById('statPendentes');
-            const statCancelados = document.getElementById('statCancelados');
-            const statMedia = document.getElementById('statMedia');
-            const statMelhorNota = document.getElementById('statMelhorNota');
-            
-            if (statRealizaram) statRealizaram.textContent = total;
-            if (statPendentes) statPendentes.textContent = pendentes;
-            if (statCancelados) statCancelados.textContent = cancelados;
-            if (statMedia) statMedia.textContent = media;
-            if (statMelhorNota) statMelhorNota.textContent = melhorNota;
-            
-            // 4. Atualizar contadores de filtros
-            const aprovados = dadosParaCalcular.filter(a => 
-                a.nota >= 7 && 
-                a.cancelada !== true
-            ).length;
-            
-            // Atualizar botões de filtro
-            const countTodos = document.getElementById('countTodos');
-            const countLiberados = document.getElementById('countLiberados');
-            const countPendentes = document.getElementById('countPendentes');
-            const countCancelados = document.getElementById('countCancelados');
-            const countAprovados = document.getElementById('countAprovados');
-            
-            if (countTodos) countTodos.textContent = total;
-            if (countLiberados) countLiberados.textContent = liberados;
-            if (countPendentes) countPendentes.textContent = pendentes;
-            if (countCancelados) countCancelados.textContent = cancelados;
-            if (countAprovados) countAprovados.textContent = aprovados;
-            
-            // 5. Atualizar botão principal
-            const btnTexto = document.getElementById('btnLiberarTexto');
-            const badge = document.getElementById('badgePendentes');
-            
-            if (btnTexto && badge) {
-                if (pendentes > 0) {
-                    btnTexto.textContent = 'Liberar Todas as Notas';
-                    badge.textContent = pendentes;
-                    badge.style.display = 'inline-flex';
-                } else {
-                    btnTexto.textContent = 'Todas as notas já foram liberadas';
-                    badge.style.display = 'none';
-                }
-            }
-            
-            // 6. Atualizar meta cancelados
-            const metaCancelados = document.getElementById('metaCancelados');
-            if (metaCancelados) {
-                metaCancelados.querySelector('span').textContent = `${cancelados} cancelamentos`;
-            }
-            
-            console.log('📊 Estatísticas atualizadas:', {
-                total,
-                cancelados,
-                liberados,
-                pendentes,
-                media,
-                melhorNota,
-                aprovados
-            });
-        }
-        
-        async function carregarResultados() {
-            try {
-                const urlParams = new URLSearchParams(window.location.search);
-                const provaId = urlParams.get('provaId');
-                
-                if (!provaId) {
-                    mostrarAlerta('Erro: ID da prova não especificado', 'error');
-                    setTimeout(voltarParaDashboard, 2000);
-                    return;
-                }
-                
-                const token = localStorage.getItem('auth_token');
-                
-                // Buscar dados da prova
-                const response = await fetch(`${API_BASE_URL}/provas/${provaId}/resultados`, {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-                
-                if (!response.ok) {
-                    throw new Error(`Erro HTTP ${response.status}`);
-                }
-                
-                const data = await response.json();
-                
-                if (data.success) {
-                    // ATUALIZAÇÃO CRÍTICA: Armazenar nas DUAS variáveis
-                    dadosProva = data;
-                    alunosFiltrados = [...data.resultados];
-                    
-                    // Sincronizar com window para debug
-                    window.dadosProva = data;
-                    window.alunosFiltrados = [...data.resultados];
-                    
-                    console.log('✅ Dados carregados e sincronizados:', {
-                        local: dadosProva.resultados.length,
-                        window: window.dadosProva.resultados.length
-                    });
-                    
-                    // Esconder loading
-                    document.getElementById('loading').style.display = 'none';
-                    
-                    if (data.resultados && data.resultados.length > 0) {
-                        // Mostrar conteúdo
-                        document.getElementById('statsContainer').style.display = 'block';
-                        document.getElementById('filtersContainer').style.display = 'block';
-                        document.getElementById('alunosContainer').style.display = 'block';
-                        document.getElementById('actionContainer').style.display = 'block';
-                        
-                        // Atualizar header
-                        document.getElementById('provaTitulo').textContent = data.prova.titulo;
-                        document.getElementById('provaDescricao').textContent = data.prova.conteudo || 'Prova sem descrição';
-                        document.getElementById('metaQuestoes').querySelector('span').textContent = `${data.prova.quantidadeQuestoes} questões`;
-                        document.getElementById('metaAlunos').querySelector('span').textContent = `${data.resultados.length} alunos`;
-                        document.getElementById('metaMedia').querySelector('span').textContent = `Média: ${data.estatisticas?.mediaNotas || '0.0'}`;
-                        
-                        // Calcular cancelados para meta
-                        const canceladosCount = data.resultados.filter(a => a.cancelada === true).length;
-                        document.getElementById('metaCancelados').querySelector('span').textContent = `${canceladosCount} cancelamentos`;
-                        
-                        // Inicializar dados
-                        alunosFiltrados = [...data.resultados];
-                        window.alunosFiltrados = [...data.resultados];
-                        
-                        // Atualizar estatísticas com delay para garantir DOM
-                        setTimeout(() => {
-                            atualizarEstatisticas(data.resultados);
-                            atualizarListaAlunos();
-                        }, 100);
-                        
-                    } else {
-                        // Mostrar estado vazio
-                        document.getElementById('emptyState').style.display = 'block';
-                    }
-                    
-                } else {
-                    throw new Error(data.error || 'Erro ao carregar resultados');
-                }
-                
-            } catch (error) {
-                console.error('Erro:', error);
-                document.getElementById('loading').innerHTML = `
-                    <div class="empty-state">
-                        <i class="fas fa-exclamation-triangle" style="color: #ef4444;"></i>
-                        <h3 style="color: var(--danger); margin-bottom: 10px;">Erro ao carregar resultados</h3>
-                        <p style="color: var(--gray); max-width: 500px; margin: 0 auto 20px;">
-                            ${error.message}
-                        </p>
-                        <button class="btn-voltar" onclick="voltarParaDashboard()">
-                            <i class="fas fa-arrow-left"></i> Voltar para Dashboard
-                        </button>
-                    </div>
-                `;
-            }
-        }
-        
-        async function liberarTodasNotas() {
-            try {
-                const urlParams = new URLSearchParams(window.location.search);
-                const provaId = urlParams.get('provaId');
-                
-                if (!provaId || !dadosProva) return;
-                
-                const pendentes = dadosProva.resultados.filter(a => 
-                    a.nota !== null && 
-                    !a.notaLiberada && 
-                    !a.motivoCancelamento
-                ).length;
-                
-                if (pendentes === 0) {
-                    mostrarAlerta('Todas as notas já foram liberadas!', 'success');
-                    return;
-                }
-                
-                const confirmacao = await confirm(`Liberar TODAS as ${pendentes} notas?\n\n✅ Notas serão visíveis para todos os alunos\n⚠️ Esta ação não pode ser desfeita`);
-                
-                if (!confirmacao) return;
-                
-                mostrarAlerta('🔧 Liberando todas as notas...', 'info');
-                
-                const token = localStorage.getItem('auth_token');
-                const response = await fetch(`${API_BASE_URL}/provas/${provaId}/liberar-notas-todos`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${token}`,
-                        'Content-Type': 'application/json'
-                    }
-                });
-                
-                const data = await response.json();
-                
-                if (data.success) {
-                    mostrarAlerta(`✅ ${data.message}`, 'success');
-                    setTimeout(() => carregarResultados(), 1500);
-                } else {
-                    throw new Error(data.error || 'Erro ao liberar notas');
-                }
-                
-            } catch (error) {
-                console.error('❌ Erro:', error);
-                mostrarAlerta(`❌ Erro: ${error.message}`, 'error');
-            }
-        }
-        
-        async function liberarNotaIndividual(alunoId, alunoNome, nota) {
-            try {
-                const urlParams = new URLSearchParams(window.location.search);
-                const provaId = urlParams.get('provaId');
-                
-                if (!provaId) return;
-                
-                const confirmacao =await confirm(`Liberar nota para ${alunoNome}?\nNota: ${nota.toFixed(1)}`);
-                
-                if (!confirmacao) return;
-                
-                mostrarAlerta(`🔧 Liberando nota para ${alunoNome}...`, 'info');
-                
-                const token = localStorage.getItem('auth_token');
-                const response = await fetch(`${API_BASE_URL}/professor/provas/${provaId}/corrigir`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${token}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({
-                        alunoId: alunoId,
-                        nota: nota,
-                        liberarNota: true
-                    })
-                });
-                
-                const data = await response.json();
-                
-                if (data.success) {
-                    mostrarAlerta(`✅ Nota liberada para ${alunoNome}!`, 'success');
-                    setTimeout(() => carregarResultados(), 1000);
-                } else {
-                    throw new Error(data.error || 'Erro ao liberar nota');
-                }
-                
-            } catch (error) {
-                console.error('❌ Erro:', error);
-                mostrarAlerta(`❌ Erro: ${error.message}`, 'error');
-            }
-        }
-        
-        function mostrarAlerta(mensagem, tipo = 'info') {
-            const alerta = document.getElementById('alertResultados');
-            
-            const icon = tipo === 'success' ? 'check-circle' : 
-                        tipo === 'error' ? 'exclamation-circle' : 'info-circle';
-            
-            alerta.innerHTML = `
-                <div class="alert-content">
-                    <i class="fas fa-${icon}"></i>
-                    <div>
-                        <strong>${tipo === 'success' ? 'Sucesso!' : tipo === 'error' ? 'Erro!' : 'Atenção'}</strong>
-                        <p style="margin: 5px 0 0 0;">${mensagem}</p>
-                    </div>
-                </div>
-            `;
-            
-            alerta.className = `alert alert-${tipo}`;
-            alerta.style.display = 'block';
-            
-            setTimeout(() => {
-                alerta.style.display = 'none';
-            }, tipo === 'error' ? 8000 : 5000);
-        }
-        
-        // Inicializar
-        document.addEventListener('DOMContentLoaded', function() {
-            // Configurar botões
-            document.getElementById('btnVoltar').addEventListener('click', voltarParaDashboard);
-            document.getElementById('btnLiberarTodos').addEventListener('click', liberarTodasNotas);
-            
-            // Configurar busca
-            document.getElementById('searchAluno').addEventListener('input', buscarAluno);
-            
-            // Configurar tecla ESC
-            document.addEventListener('keydown', function(e) {
-                if (e.key === 'Escape') {
-                    document.getElementById('searchAluno').value = '';
-                    buscarAluno();
-                }
-            });
-            
-            // Carregar resultados
-            carregarResultados();
-            
-            // Tornar funções globais
-            window.filtrarAlunos = filtrarAlunos;
-            window.verCancelamento = verCancelamento;
-            window.fecharModal = fecharModal;
-            window.liberarNotaIndividual = liberarNotaIndividual;
-        });
-    </script>
-
-        <!-- VLibras Oficial (PRIMEIRO) -->
-    <script src="js/vlibras-oficial.js"></script>
-    
-    <!-- Sistema de Acessibilidade (SEGUNDO) -->
-    <script src="js/acessibilidade.js"></script>
-    
-    <!-- Chatbot -->
-    <script src="js/chatbot-frontend.js"></script>
-
-        <!-- ===== MOBILE OPTIMIZATION ===== -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
-    <link rel="stylesheet" href="css/mobile.css">
-    <script src="js/toggle-buttons.js"></script>
-
-        <!-- Botões arrastáveis -->
-    <script src="js/draggable.js"></script>
-    <script src="js/dialog-helper.js"></script> 
-
-        <script>
-
-    // ============================================
-    // PULL-TO-REFRESH - MENOS SENSÍVEL (CORRIGIDO)
-    // ============================================
-
-    let touchStartY = 0;
-    let touchCurrentY = 0;
-    let isPulling = false;
-    const PULL_THRESHOLD = 600; // AUMENTADO para 200px (bem menos sensível)
-    const TOP_TOLERANCE = 100;    // Tolerância maior para considerar "topo"
-
-    document.addEventListener('touchstart', function(e) {
-        // Só ativa se estiver no topo da página (com tolerância)
-        if (window.scrollY <= TOP_TOLERANCE) {
-            touchStartY = e.touches[0].clientY;
-            isPulling = true;
-        }
-    }, { passive: true });
-
-    document.addEventListener('touchmove', function(e) {
-        if (!isPulling) return;
-        
-        touchCurrentY = e.touches[0].clientY;
-        const pullDistance = touchCurrentY - touchStartY;
-        
-        // Só considera movimento para BAIXO
-        if (pullDistance > 0) {
-            // NÃO bloqueia o scroll! (removido e.preventDefault)
-            
-            // Mostrar indicador visual apenas se passar de 50px
-            if (pullDistance > 50) {
-                mostrarIndicadorPull(pullDistance);
-            }
-            
-            // Se passou do limite MUITO MAIOR, atualiza
-            if (pullDistance > PULL_THRESHOLD) {
-                // Agora sim bloqueia para não dar conflito
-                e.preventDefault();
-                atualizarPagina();
-            }
-        }
-    }, { passive: true }); // MUDADO para passive: true (não bloqueia)
-
-    document.addEventListener('touchend', function(e) {
-        if (!isPulling) return;
-        
-        const pullDistance = touchCurrentY - touchStartY;
-        
-        // Se não passou do limite, apenas esconde o indicador
-        if (pullDistance < PULL_THRESHOLD) {
-            esconderIndicadorPull();
-        }
-        
-        isPulling = false;
-        touchStartY = 0;
-        touchCurrentY = 0;
-    }, { passive: true });
-
-    // Função para atualizar a página
-    function atualizarPagina() {
-        // Mostrar mensagem
-        mostrarMensagem('Atualizando página...');
-        
-        // Efeito visual
-        document.body.style.opacity = '0.7';
-        document.body.style.transition = 'opacity 0.3s';
-        
-        // Recarregar a página
-        setTimeout(() => {
-            location.reload();
-        }, 500);
-    }
-
-    // Indicador visual simplificado
-    function mostrarIndicadorPull(distancia) {
-        let indicador = document.getElementById('pull-indicator');
-        
-        if (!indicador) {
-            indicador = document.createElement('div');
-            indicador.id = 'pull-indicator';
-            indicador.style.cssText = `
-                position: fixed;
-                top: 0;
-                left: 0;
-                right: 0;
-                background: #4f46e5;
-                color: white;
-                text-align: center;
-                padding: 10px;
-                font-size: 14px;
-                z-index: 9999;
-                transform: translateY(-100%);
-                transition: transform 0.2s;
-            `;
-            indicador.innerHTML = '↓ Solte para atualizar';
-            document.body.appendChild(indicador);
-        }
-        
-        // Mostrar conforme a distância
-        if (distancia > 50) {
-            indicador.style.transform = 'translateY(0)';
-        }
-    }
-
-    function esconderIndicadorPull() {
-        const indicador = document.getElementById('pull-indicator');
-        if (indicador) {
-            indicador.style.transform = 'translateY(-100%)';
-        }
-    }
-
-    function mostrarMensagem(texto) {
-        const msg = document.createElement('div');
-        msg.style.cssText = `
-            position: fixed;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            background: #10b981;
-            color: white;
-            padding: 15px 30px;
-            border-radius: 10px;
-            font-weight: bold;
-            z-index: 10000;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
-        `;
-        msg.textContent = texto;
-        document.body.appendChild(msg);
-        
-        setTimeout(() => msg.remove(), 1500);
-    }
-
-    </script>
-
-    <script>
-// ============================================
-// SISTEMA DE ESCALONAMENTO PROPORCIONAL - APENAS MOBILE
-// ============================================
-
-(function() {
-    // Só ativar em telas menores que 768px
-    if (window.innerWidth > 768) {
-        console.log('📐 Desktop detectado - escalonamento desativado');
-        return;
-    }
-    
-    console.log('📐 Inicializando sistema de escalonamento proporcional (mobile)...');
-    
-    // Função para calcular a escala baseada na largura (apenas mobile)
-    function calcularEscalaMobile() {
-        const width = window.innerWidth;
-        
-        // Largura de referência para mobile (768px)
-        const baseWidth = 768;
-        
-        // Calcular escala (nunca menor que 0.5 e nunca maior que 1)
-        let escala = Math.max(0.5, Math.min(1, width / baseWidth));
-        
-        // Ajustes específicos para faixas de tamanho
-        if (width <= 320) escala = 0.55;
-        else if (width <= 360) escala = 0.6;
-        else if (width <= 400) escala = 0.65;
-        else if (width <= 500) escala = 0.75;
-        else if (width <= 600) escala = 0.85;
-        else if (width <= 700) escala = 0.95;
-        else escala = 1;
-        
-        return escala;
-    }
-    
-    // Função para aplicar a escala
-    function aplicarEscalaMobile() {
-        // Só aplicar se ainda estiver em mobile
-        if (window.innerWidth > 768) return;
-        
-        const escala = calcularEscalaMobile();
-        
-        // Atualizar variável CSS
-        document.documentElement.style.setProperty('--scale-ratio', escala);
-        document.documentElement.style.setProperty('--current-width', window.innerWidth);
-        
-        console.log(`📐 Mobile: escala ${escala.toFixed(2)} | largura: ${window.innerWidth}px`);
-    }
-    
-    // Aplicar inicial
-    aplicarEscalaMobile();
-    
-    // Aplicar ao redimensionar (com debounce)
-    let timeout;
-    window.addEventListener('resize', function() {
-        clearTimeout(timeout);
-        timeout = setTimeout(() => {
-            // Verificar se ainda está em mobile
-            if (window.innerWidth <= 768) {
-                aplicarEscalaMobile();
-            } else {
-                // Se passou para desktop, resetar escala
-                document.documentElement.style.setProperty('--scale-ratio', '1');
-                console.log('📐 Modo desktop - escala resetada');
-            }
-        }, 100);
-    });
-    
-    // Também aplicar quando orientação mudar
-    window.addEventListener('orientationchange', function() {
-        setTimeout(() => {
-            if (window.innerWidth <= 768) {
-                aplicarEscalaMobile();
-            }
-        }, 200);
-    });
-    
-    console.log('✅ Sistema de escalonamento mobile ativo!');
-    
-})();
-</script>
-
-<!-- ========== MODAL PARA NOTAS MANUAIS (PROVAS IMPRESSAS) ========== -->
-<div class="modal" id="modalNotasManuais">
-    <div class="modal-content" style="max-width: 800px; max-height: 85vh; overflow-y: auto;">
-        <div class="modal-header">
-            <h3 style="margin: 0; display: flex; align-items: center; gap: 10px;">
-                <i class="fas fa-print" style="color: var(--warning);"></i>
-                Notas de Provas Impressas
-            </h3>
-            <button class="modal-close" onclick="fecharModal('modalNotasManuais')">&times;</button>
-        </div>
-        
-        <div style="padding: 20px;">
-            <div style="background: #fef3c7; padding: 12px; border-radius: 10px; margin-bottom: 20px;">
-                <i class="fas fa-info-circle"></i>
-                <span>Lançe aqui as notas das provas realizadas no formato IMPRESSO (gabarito escaneado).</span>
-                <br>
-                <small>Estas notas são INDEPENDENTES das notas online e aparecerão separadas para os alunos.</small>
-            </div>
-            
-            <div style="margin-bottom: 20px;">
-                <input type="text" id="buscaAlunosManuais" placeholder="🔍 Buscar aluno..." style="width: 100%; padding: 10px; border: 2px solid #e5e7eb; border-radius: 8px;">
-            </div>
-            
-            <div id="listaAlunosManuais" style="max-height: 500px; overflow-y: auto;">
-                <!-- Lista de alunos será preenchida aqui -->
-            </div>
-            
-            <div style="margin-top: 20px; text-align: center; padding-top: 15px; border-top: 1px solid #e5e7eb;">
-                <button onclick="fecharModal('modalNotasManuais')" class="btn-voltar" style="padding: 10px 25px;">
-                    <i class="fas fa-times"></i> Fechar
-                </button>
             </div>
         </div>
     </div>
-</div>
 
-<script>
-
-window.addEventListener('online', () => console.log('🌐 Online'));
-window.addEventListener('offline', () => console.log('📴 Offline'));
-
-// ============ FUNÇÕES PARA NOTAS MANUAIS (PROVAS IMPRESSAS) ============
-
-// Abrir modal com todos os alunos da turma
-function abrirModalNotasManuais() {
-    if (!dadosProva || !dadosProva.resultados) {
-        mostrarAlerta('Erro: Dados da prova não carregados', 'error');
-        return;
-    }
-    
-    const modal = document.getElementById('modalNotasManuais');
-    
-    // Limpar busca
-    document.getElementById('buscaAlunosManuais').value = '';
-    
-    // Carregar lista de alunos
-    carregarListaAlunosManuais(dadosProva.resultados);
-    
-    // Configurar busca
-    document.getElementById('buscaAlunosManuais').oninput = function() {
-        const termo = this.value.toLowerCase();
-        const alunosFiltrados = dadosProva.resultados.filter(aluno =>
-            aluno.alunoNome.toLowerCase().includes(termo) ||
-            (aluno.alunoMatricula && aluno.alunoMatricula.toLowerCase().includes(termo)) ||
-            (aluno.alunoEmail && aluno.alunoEmail.toLowerCase().includes(termo))
-        );
-        carregarListaAlunosManuais(alunosFiltrados);
-    };
-    
-    modal.style.display = 'flex';
-}
-
-// Carregar lista de alunos no modal
-function carregarListaAlunosManuais(alunos) {
-    const container = document.getElementById('listaAlunosManuais');
-    
-    if (!alunos || alunos.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state" style="padding: 40px;">
-                <i class="fas fa-users-slash"></i>
-                <h3>Nenhum aluno encontrado</h3>
+    <!-- ====== MODAL DISCURSIVA ====== -->
+    <div class="modal" id="modalDiscursiva">
+        <div class="modal-content modal-content-discursiva">
+            <div class="modal-header">
+                <h3 class="modal-title">
+                    <i class="fas fa-pen-fancy modal-icon-discursiva"></i>
+                    Corrigir Questão Discursiva
+                </h3>
+                <button class="modal-close" onclick="fecharModal('modalDiscursiva')">&times;</button>
             </div>
-        `;
-        return;
-    }
-    
-    container.innerHTML = alunos.map(aluno => {
-        const notaManual = aluno.notaManual !== null && aluno.notaManual !== undefined ? 
-            parseFloat(aluno.notaManual).toFixed(1) : '';
-        
-        return `
-            <div class="aluno-manual-item" style="
-                background: white;
-                border: 1px solid #e5e7eb;
-                border-radius: 12px;
-                padding: 15px;
-                margin-bottom: 12px;
-                transition: all 0.2s;
-            ">
-                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px;">
-                    <div style="flex: 2;">
-                        <h4 style="margin: 0 0 5px 0; color: #1f2937;">${aluno.alunoNome}</h4>
-                        <p style="margin: 0; color: #6b7280; font-size: 0.85rem;">
-                            ${aluno.alunoMatricula || 'Sem matrícula'} • ${aluno.alunoEmail || ''}
-                        </p>
-                        ${aluno.notaAutomatica !== null && aluno.notaAutomatica !== undefined ? `
-                            <p style="margin: 5px 0 0 0; font-size: 0.8rem; color: #10b981;">
-                                <i class="fas fa-laptop-code"></i> Nota Online: ${parseFloat(aluno.notaAutomatica).toFixed(1)}
-                            </p>
-                        ` : ''}
-                    </div>
-                    
-                    <div style="flex: 1; min-width: 150px;">
-                        <label style="display: block; font-size: 0.75rem; color: #6b7280; margin-bottom: 4px;">
-                            <i class="fas fa-print"></i> Nota Impressa
-                        </label>
-                        <input type="number" 
-                               id="notaManual_${aluno.alunoId}" 
-                               value="${notaManual}" 
-                               step="0.5" 
-                               min="0" 
-                               max="10"
-                               style="width: 100%; padding: 8px; border: 2px solid #e5e7eb; border-radius: 8px; font-size: 1rem;"
-                               placeholder="0 a 10">
-                    </div>
-                    
-                    <div style="flex-shrink: 0;">
-                        <button class="btn-salvar-manual" 
-                                onclick="salvarNotaManualAluno('${aluno.alunoId}', '${aluno.alunoNome.replace(/'/g, "\\'")}')"
-                                style="
-                                    padding: 8px 20px;
-                                    background: linear-gradient(135deg, var(--warning), #d97706);
-                                    color: white;
-                                    border: none;
-                                    border-radius: 8px;
-                                    font-weight: 600;
-                                    cursor: pointer;
-                                    display: flex;
-                                    align-items: center;
-                                    gap: 6px;
-                                ">
-                            <i class="fas fa-save"></i> Salvar
-                        </button>
-                    </div>
-                </div>
-            </div>
-        `;
-    }).join('');
-    
-    // Adicionar botão de correção automática no final do modal
-    const modalContent = document.getElementById('modalNotasManuais').querySelector('.modal-content');
-    const existingButton = modalContent.querySelector('.correcao-auto-btn');
-    if (!existingButton) {
-        const autoCorrectionDiv = document.createElement('div');
-        autoCorrectionDiv.className = 'correcao-auto-btn';
-        autoCorrectionDiv.style.cssText = 'margin-top: 20px; padding-top: 15px; border-top: 1px solid #e5e7eb; text-align: center;';
-        autoCorrectionDiv.innerHTML = `
-            <button onclick="abrirCorrecaoAutomatica()" style="
-                width: 100%;
-                padding: 12px;
-                background: linear-gradient(135deg, #10b981, #059669);
-                color: white;
-                border: none;
-                border-radius: 10px;
-                font-weight: 600;
-                cursor: pointer;
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                gap: 10px;
-                margin-bottom: 10px;
-            ">
-                <i class="fas fa-camera"></i> Correção Automática (Câmera)
-            </button>
-            <p style="font-size: 0.8rem; color: #6b7280;">
-                Escaneie o QR Code da prova ou clique aqui para corrigir com a câmera
-            </p>
-        `;
-        modalContent.appendChild(autoCorrectionDiv);
-    }
-}
+            <div class="modal-body" id="modalDiscursivaBody"></div>
+        </div>
+    </div>
 
-// Função para abrir a página de correção automática
-function abrirCorrecaoAutomatica() {
-    const urlParams = new URLSearchParams(window.location.search);
-    const provaId = urlParams.get('provaId');
-    
-    if (!provaId) {
-        mostrarAlerta('Erro: ID da prova não encontrado', 'error');
-        return;
-    }
-    
-    // Redirecionar para a página de correção com o ID da prova
-    window.location.href = `corrigir-prova.html?prova=${provaId}`;
-}
+    <!-- ====== SCRIPTS ====== -->
+    <script src="js/dialog-helper.js"></script>
+    <script src="js/resultados.js"></script>
+    <script src="js/vlibras-oficial.js"></script>
+    <script src="js/acessibilidade.js"></script>
+    <script src="js/chatbot-frontend.js"></script>
+    <script src="js/toggle-buttons.js"></script>
+    <script src="js/draggable.js"></script>
 
-// Salvar nota manual de um aluno específico
-async function salvarNotaManualAluno(alunoId, alunoNome) {
-    try {
-        const input = document.getElementById(`notaManual_${alunoId}`);
-        const novaNota = parseFloat(input.value);
-        
-        if (isNaN(novaNota) || novaNota < 0 || novaNota > 10) {
-            mostrarAlerta('Nota inválida! Digite um valor entre 0 e 10.', 'error');
-            return;
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('/sw.js').catch(err => console.log('SW fail:', err));
+            });
         }
-        
-        const confirmacao = await confirm(`Definir NOTA MANUAL ${novaNota.toFixed(1)} para ${alunoNome}?`);
-        
-        if (!confirmacao) return;
-        
-        const token = localStorage.getItem('auth_token');
-        const urlParams = new URLSearchParams(window.location.search);
-        const provaId = urlParams.get('provaId');
-        
-        mostrarAlerta(`💾 Salvando nota manual para ${alunoNome}...`, 'info');
-        
-        const response = await fetch(`${API_BASE_URL}/professor/provas/${provaId}/nota-manual`, {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${token}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                alunoId: alunoId,
-                nota: novaNota,
-                observacao: `Nota manual lançada em ${new Date().toLocaleDateString('pt-BR')}`
-            })
-        });
-        
-        const data = await response.json();
-        
-        if (data.success) {
-            mostrarAlerta(`✅ Nota manual ${novaNota.toFixed(1)} registrada para ${alunoNome}!`, 'success');
-            // Recarregar lista e modal
-            if (typeof carregarResultados === 'function') {
-                carregarResultados();
-            }
-            if (document.getElementById('modalNotasManuais').style.display === 'flex') {
-                setTimeout(() => {
-                    carregarListaAlunosManuais(dadosProva?.resultados || []);
-                }, 1000);
-            }
-        } else {
-            throw new Error(data.error || 'Erro ao registrar nota');
-        }
-        
-    } catch (error) {
-        console.error('❌ Erro:', error);
-        mostrarAlerta(`❌ Erro: ${error.message}`, 'error');
-    }
-}
-</script>
-    
+    </script>
 </body>
 </html>

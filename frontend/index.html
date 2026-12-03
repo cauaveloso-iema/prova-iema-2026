@@ -99,7 +99,7 @@
                                 <div class="item-text">Acompanhamento de Alunos</div>
                                 <span id="badgeAcompanhamentoTopo" class="sidebar-badge" style="margin-left: auto; background: #ef4444; color: white; font-size: 10px; padding: 2px 6px; border-radius: 10px;">0</span>
                             </div>
-                            <!-- 🔥 NOVO: Acompanhamento de Visitas no Dropdown -->
+                            <!-- Acompanhamento de Visitas no Dropdown -->
                             <div class="dropdown-item" onclick="mostrarTab('visitas-professor'); toggleUserMenu(event);" style="display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; cursor: pointer; color: #1e293b; font-size: 14px; font-weight: 500;">
                                 <div class="icon-box" style="width: 34px; height: 34px; border-radius: 8px; background: linear-gradient(135deg, #667eea, #764ba2); color: white; display: flex; align-items: center; justify-content: center; font-size: 14px;"><i class="fas fa-map-marked-alt"></i></div>
                                 <div class="item-text">Acompanhamento de Visitas</div>
@@ -161,8 +161,32 @@
                             <div class="form-group"><label for="periodoProva" class="form-label"><i class="fas fa-calendar-week"></i> Período Letivo</label><select id="periodoProva" class="form-control" required><option value="">Selecione o período...</option><option value="1">1º Período</option><option value="2">2º Período</option><option value="3">3º Período</option><option value="4">4º Período</option></select></div>
                             <div class="form-group"><label for="tipoProva" class="form-label"><i class="fas fa-file-alt"></i> Tipo de Prova</label><select id="tipoProva" class="form-control" required onchange="mudarTipoProva()"><option value="simples">Prova Simples (5 alternativas)</option><option value="enem">Formato ENEM (com texto base)</option><option value="adaptada">🎯 Prova Adaptada - Acessibilidade (3 alternativas)</option></select></div>
                             <div class="form-group"><label for="quantidadeQuestoes" class="form-label"><i class="fas fa-question-circle"></i> Quantidade</label><select id="quantidadeQuestoes" class="form-control" required><option value="5">5 questões</option><option value="10" selected>10 questões</option><option value="15">15 questões</option><option value="20">20 questões</option></select></div>
+
+                            <!-- 🆕 DISCURSIVAS: campo para definir quantas questões discursivas -->
+                            <div class="form-group" id="containerQuantidadeDiscursivas">
+                                <label for="quantidadeDiscursivas" class="form-label">
+                                    <i class="fas fa-pen-fancy"></i> Discursivas
+                                </label>
+                                <select id="quantidadeDiscursivas" class="form-control">
+                                    <option value="0" selected>0 discursivas</option>
+                                    <option value="1">1 discursiva</option>
+                                    <option value="2">2 discursivas</option>
+                                    <option value="3">3 discursivas</option>
+                                    <option value="4">4 discursivas</option>
+                                    <option value="5">5 discursivas</option>
+                                </select>
+                                <small style="color: var(--gray-500); display: block; margin-top: 0.5rem; font-size: 0.875rem;">O restante será de múltipla escolha.</small>
+                            </div>
+                            <!-- 🆕 FIM DISCURSIVAS -->
+
                             <div class="form-group"><label for="dificuldade" class="form-label"><i class="fas fa-chart-line"></i> Dificuldade</label><select id="dificuldade" class="form-control" required><option value="facil">Fácil</option><option value="media" selected>Médio</option><option value="dificil">Difícil</option></select></div>
-                            <div class="form-group"><label for="turmaProva" class="form-label"><i class="fas fa-school"></i> Turma</label><select id="turmaProva" class="form-control" required><option value="">Selecione uma turma...</option></select></div>
+                            <div class="form-group" style="grid-column: span 2;">
+                                <label class="form-label"><i class="fas fa-school"></i> Turmas (Selecione uma ou mais)</label>
+                                <div id="listaTurmasCheckbox" style="display: flex; flex-wrap: wrap; gap: 10px; padding: 10px; background: #f9fafb; border: 2px solid #e5e7eb; border-radius: 8px; max-height: 150px; overflow-y: auto;">
+                                    <!-- Preenchido via JavaScript -->
+                                    <p style="color: #6b7280; font-size: 0.9rem; margin: 0;">Carregando turmas...</p>
+                                </div>
+                            </div>
                             <div class="form-group"><label for="dataLimite" class="form-label"><i class="fas fa-calendar-alt"></i> Data Limite</label><input type="date" id="dataLimite" class="form-control"></div>
                             <div class="form-group"><label for="horarioInicio" class="form-label"><i class="fas fa-clock"></i> Horário Início</label><input type="time" id="horarioInicio" class="form-control" value="08:00" required></div>
                             <div class="form-group"><label for="horarioTermino" class="form-label"><i class="fas fa-clock"></i> Horário Término</label><input type="time" id="horarioTermino" class="form-control" value="09:30" required></div>
@@ -217,10 +241,25 @@
                     <div id="previewQuestoes" class="preview-container" style="display: none;">
                         <div class="preview-header"><i class="fas fa-eye"></i><h3>Pré-visualização da Prova</h3></div>
                         <div id="questoesPreview"></div>
-                        <div style="display: flex; gap: 1rem; margin-top: 2rem;">
-                            <button class="btn btn-success" onclick="publicarProva()" style="flex: 1;"><i class="fas fa-paper-plane"></i> Publicar para a Turma</button>
-                            <button class="btn btn-warning" onclick="abrirEdicaoQuestoesPreview()" style="flex: 1; min-width: 200px; background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: white;"><i class="fas fa-edit"></i> Editar Questões (Avançado)</button>
-                            <button class="btn btn-danger" onclick="regenerarProva()" style="flex: 1;"><i class="fas fa-redo"></i> Regenerar Prova</button>
+                        
+                        <!-- 🔥 BARRA DE BOTÕES CORRIGIDA E UNIFICADA -->
+                        <div style="display: flex; gap: 1rem; margin-top: 2rem; flex-wrap: wrap;">
+                            <button class="btn btn-success" onclick="publicarProva()" style="flex: 1; min-width: 200px; padding: 14px; background: #10b981; color: white; border: none; border-radius: 8px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;">
+                                <i class="fas fa-paper-plane"></i> Publicar para a Turma
+                            </button>
+                            
+                            <!-- 🔥 NOVO BOTÃO: SALVAR COMO RASCUNHO -->
+                            <button class="btn btn-warning" onclick="salvarComoRascunho()" style="flex: 1; min-width: 200px; padding: 14px; background: #f59e0b; color: white; border: none; border-radius: 8px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;">
+                                <i class="fas fa-save"></i> Salvar como Rascunho
+                            </button>
+        
+                            <button class="btn btn-warning" onclick="abrirEdicaoQuestoesPreview()" style="flex: 1; min-width: 200px; padding: 14px; background: linear-gradient(135deg, #d97706 0%, #b45309 100%); color: white; border: none; border-radius: 8px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;">
+                                <i class="fas fa-edit"></i> Editar Questões (Avançado)
+                            </button>
+                            
+                            <button class="btn btn-danger" onclick="regenerarProva()" style="flex: 1; min-width: 200px; padding: 14px; background: #ef4444; color: white; border: none; border-radius: 8px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;">
+                                <i class="fas fa-redo"></i> Regenerar Prova
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -375,7 +414,7 @@
                 <div id="acompanhamentoLista" class="acompanhamento-lista"><div class="acompanhamento-empty"><i class="fas fa-spinner fa-spin"></i><p>Carregando...</p></div></div>
             </div>
 
-            <!-- 🔥 NOVO: ABA DE ACOMPANHAMENTO DE VISITAS DO PROFESSOR -->
+            <!-- 🔥 ABA DE ACOMPANHAMENTO DE VISITAS DO PROFESSOR -->
             <div id="visitas-professor" class="tab-content">
                 <div style="padding: 20px; max-width: 1400px; margin: 0 auto;">
                     
@@ -486,7 +525,22 @@
 
     <script src="js/toggle-buttons.js"></script>
     <script src="js/draggable.js"></script>
-    <script src="js/index.js"></script>
+    <script src="js/professor/acompanhamento.js"></script>
+    <script src="js/professor/adaptar-documento.js"></script>
+    <script src="js/professor/editor-questoes.js"></script>
+    <script src="js/professor/exportacao.js"></script>
+    <script src="js/professor/impressao.js"></script>
+    <script src="js/professor/nova-prova-anexos.js"></script>
+    <script src="js/professor/nova-prova-mobile.js"></script>
+    <script src="js/professor/nova-prova.js"></script>
+    <script src="js/professor/provas-correcao.js"></script>
+    <script src="js/professor/provas-edicao.js"></script>
+    <script src="js/professor/provas-lista.js"></script>
+    <script src="js/professor/push.js"></script>
+    <script src="js/professor/resultados.js"></script>
+    <script src="js/professor/turmas.js"></script>
+    <script src="js/professor/visitas.js"></script>
+    <script src="js/professor/index.js"></script>
     <script>
         function toggleUserMenu(event) {
             if (event) event.stopPropagation();
