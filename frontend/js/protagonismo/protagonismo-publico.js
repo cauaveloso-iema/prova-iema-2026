@@ -1146,7 +1146,7 @@ function enviarAjudaWhatsApp() {
       if (fechado) fechado.style.display = 'none';
       if (conteudo) conteudo.style.display = 'block';
 
-      // 🆕 MONTA O BANNER DE PRAZO
+      // MONTA O BANNER DE PRAZO
       if (bannerPrazo && textoPrazo) {
         let texto = '';
         if (statusRes.dataFechamento) {
@@ -1175,22 +1175,12 @@ function enviarAjudaWhatsApp() {
         const selTurma = $('acolhimentoTurma');
         const selCurso = $('acolhimentoCurso');
 
-        // 🆕 FILTRO: Remove turmas do 3º ano (mantém apenas 1º e 2º ano)
+        // 🆕 FILTRO CORRIGIDO: Bloqueia qualquer turma que comece com "3"
         if (selTurma && selTurma.options.length <= 1) {
           const turmasPermitidas = (optsRes.turmas || []).filter(t => {
-            const nomeTurma = String(t).toLowerCase();
-            
-            // Bloqueia "3º ano", "3° ano", "3o ano", "3 ano", "terceiro ano"
-            if (/3\s*[º°o]?\s*ano/i.test(nomeTurma)) return false;
-            if (/terceir[oa]\s*ano/i.test(nomeTurma)) return false;
-            
-            // Bloqueia formatos como "3A", "3B", "3C" (3 seguido direto de letra)
-            if (/^\s*3\s*[a-z]/i.test(nomeTurma)) return false;
-            
-            // Bloqueia "3ª série", "3 serie"
-            if (/3\s*[ªa]?\s*s[ée]rie/i.test(nomeTurma)) return false;
-            
-            return true;
+            const strTurma = String(t).trim();
+            // Se começar com '3' (ex: 300, 301, 3A, 3º Ano), é bloqueado.
+            return !strTurma.startsWith('3');
           });
 
           turmasPermitidas.forEach(t => {
