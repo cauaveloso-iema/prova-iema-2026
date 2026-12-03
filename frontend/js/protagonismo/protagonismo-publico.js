@@ -82,8 +82,8 @@ async function carregarStatus() {
     try {
         // Busca status geral E status do acolhimento ao mesmo tempo
         const [resGeral, resAcolhimento] = await Promise.all([
-            fetch('/api/protagonismo-publico/status').then(r => r.json()),
-            fetch('/api/acolhimento/status-publico').then(r => r.json())
+            fetch('/api/protagonismo-publico/status', { cache: 'no-store' }).then(r => r.json()),
+            fetch('/api/acolhimento/status-publico', { cache: 'no-store' }).then(r => r.json())
         ]);
         
         if (resGeral.success) {
@@ -93,6 +93,7 @@ async function carregarStatus() {
         // Salva o status do acolhimento no objeto global
         if (resAcolhimento.success) {
             statusSistema.acolhimentoAberto = resAcolhimento.acolhimentoAberto;
+            statusSistema.avisoAcolhimento = resAcolhimento.avisoAcolhimento || '';
         }
         
         atualizarStatusUI();
@@ -105,7 +106,7 @@ function atualizarStatusUI() {
     // Status das pílulas
     const pillInscricoes = safeGet('statusInscricoes');
     const pillEleicao = safeGet('statusEleicao');
-    const pillAcolhimento = safeGet('statusAcolhimentoHome'); // 🆕 Nova pílula
+    const pillAcolhimento = safeGet('statusAcolhimentoHome');
     
     if (pillInscricoes) {
         if (statusSistema.inscricoesClubesAbertas) {
@@ -127,7 +128,7 @@ function atualizarStatusUI() {
         }
     }
 
-    // 🆕 Atualiza a pílula do Acolhimento
+    // Atualiza a pílula do Acolhimento
     if (pillAcolhimento) {
         if (statusSistema.acolhimentoAberto) {
             pillAcolhimento.className = 'status-pill active';
@@ -142,26 +143,26 @@ function atualizarStatusUI() {
     const cardInscricao = safeGet('cardInscricao');
     const cardEleicao = safeGet('cardEleicao');
     const cardTutores = safeGet('cardTutores');
-    const cardAcolhimento = safeGet('cardAcolhimento'); // 🆕 Card do acolhimento
+    const cardAcolhimento = safeGet('cardAcolhimento');
     
     if (cardInscricao) cardInscricao.disabled = !statusSistema.inscricoesClubesAbertas;
     if (cardEleicao) cardEleicao.disabled = !statusSistema.eleicaoLiderAberta;
     if (cardTutores) cardTutores.disabled = !statusSistema.tutoriaVisivel;
     
-    // 🆕 BLOQUEIA o card de acolhimento quando fechado (igual aos outros)
+    // Bloqueia o card de acolhimento quando fechado (igual aos outros)
     if (cardAcolhimento) {
         const fechado = !statusSistema.acolhimentoAberto;
         cardAcolhimento.disabled = fechado;
-        // dica visual (cursor + tooltip nativo)
         cardAcolhimento.style.cursor = fechado ? 'not-allowed' : 'pointer';
         cardAcolhimento.title = fechado
             ? 'Acolhimento fechado no momento'
             : 'Quero ser Acolhedor';
     }
     
-    // Aviso público
+    // Aviso público geral
     if (statusSistema.avisoPublico) {
-        safeGet('avisoPublicoContainer').style.display = 'block';
+        const container = safeGet('avisoPublicoContainer');
+        if (container) container.style.display = 'block';
         safeSetText('avisoPublicoTexto', statusSistema.avisoPublico);
     }
 }
@@ -1118,33 +1119,94 @@ function enviarAjudaWhatsApp() {
   }
 
   // --------------------------------------------
+  // 1.1) 🆕 Caixa do AVISO DO ACOLHIMENTO (aberto)
+  //      Cria o elemento via JS se não existir no HTML.
+  // --------------------------------------------
+  function renderizarAvisoAcolhimento(texto, bannerPrazo) {
+    let box = $('acolhimentoAvisoBox');
+
+    // Sem texto → remove/esconde a caixa
+    if (!texto || !String(texto).trim()) {
+      if (box) box.style.display = 'none';
+      return;
+    }
+
+    // Cria a caixa se ainda não existir
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'acolhimentoAvisoBox';
+      box.style.cssText = [
+        'background:#eff6ff',
+        'border:1px solid #3b82f6',
+        'color:#1e3a8a',
+        'padding:16px 18px',
+        'border-radius:12px',
+        'margin-bottom:16px',
+        'display:flex',
+        'gap:12px',
+        'align-items:flex-start',
+        'font-size:0.95rem',
+        'line-height:1.5'
+      ].join(';');
+      box.innerHTML =
+        '<i class="fas fa-bullhorn" style="margin-top:3px;color:#3b82f6;"></i>' +
+        '<div id="acolhimentoAvisoTextoAberto" style="white-space:pre-line;flex:1;"></div>';
+
+      const conteudo = $('acolhimentoConteudo');
+      if (bannerPrazo && bannerPrazo.parentNode) {
+        // Logo abaixo do banner de prazo
+        bannerPrazo.parentNode.insertBefore(box, bannerPrazo.nextSibling);
+      } else if (conteudo && conteudo.parentNode) {
+        conteudo.parentNode.insertBefore(box, conteudo);
+      } else {
+        const sec = $('secaoAcolhimento');
+        if (sec) sec.insertBefore(box, sec.firstChild);
+      }
+    }
+
+    const alvo = $('acolhimentoAvisoTextoAberto');
+    if (alvo) alvo.textContent = String(texto).trim(); // textContent = seguro contra XSS
+    box.style.display = 'flex';
+  }
+
+  // --------------------------------------------
   // 2) Carregamento status + turmas/cursos
   // --------------------------------------------
   async function carregarAcolhimento() {
     try {
       const [statusRes, optsRes] = await Promise.all([
-        fetch('/api/acolhimento/status-publico').then(r => r.json()),
+        fetch('/api/acolhimento/status-publico', { cache: 'no-store' }).then(r => r.json()),
         fetch('/api/acolhimento/publico/turmas-cursos').then(r => r.json())
       ]);
+
+      console.log('[acolhimento] status-publico:', statusRes);
 
       const fechado = $('acolhimentoFechado');
       const conteudo = $('acolhimentoConteudo');
       const bannerPrazo = $('acolhimentoPrazoBanner');
       const textoPrazo = $('textoPrazoAcolhimento');
 
+      const avisoTexto = (statusRes.avisoAcolhimento || '').trim();
+
+      // ---------- FECHADO ----------
       if (statusRes.success && !statusRes.acolhimentoAberto) {
         acolhedorAbertoCache = false;
         if (fechado) fechado.style.display = 'flex';
         if (conteudo) conteudo.style.display = 'none';
         if (bannerPrazo) bannerPrazo.style.display = 'none';
+        renderizarAvisoAcolhimento('', bannerPrazo); // esconde a caixa do "aberto"
         const aviso = $('avisoAcolhimentoTexto');
-        if (aviso) aviso.textContent = statusRes.avisoAcolhimento || 'Acolhimento fechado no momento.';
+        if (aviso) aviso.textContent = avisoTexto || 'Acolhimento fechado no momento.';
         return;
       }
 
+      // ---------- ABERTO ----------
       acolhedorAbertoCache = true;
       if (fechado) fechado.style.display = 'none';
       if (conteudo) conteudo.style.display = 'block';
+
+      // 🆕 MOSTRA O AVISO DO ACOLHIMENTO TAMBÉM QUANDO ESTÁ ABERTO
+      renderizarAvisoAcolhimento(avisoTexto, bannerPrazo);
 
       // MONTA O BANNER DE PRAZO
       if (bannerPrazo && textoPrazo) {
@@ -1175,11 +1237,10 @@ function enviarAjudaWhatsApp() {
         const selTurma = $('acolhimentoTurma');
         const selCurso = $('acolhimentoCurso');
 
-        // 🆕 FILTRO CORRIGIDO: Bloqueia qualquer turma que comece com "3"
+        // Bloqueia qualquer turma que comece com "3"
         if (selTurma && selTurma.options.length <= 1) {
           const turmasPermitidas = (optsRes.turmas || []).filter(t => {
             const strTurma = String(t).trim();
-            // Se começar com '3' (ex: 300, 301, 3A, 3º Ano), é bloqueado.
             return !strTurma.startsWith('3');
           });
 
@@ -1250,8 +1311,8 @@ function enviarAjudaWhatsApp() {
         card.innerHTML = `
           ${avatar}
           <div class="info">
-            <h6>${a.nome}</h6>
-            <small>${a.turma || '-'} • ${a.curso || '-'}</small>
+            <h6>${escapeHTML(a.nome || '')}</h6>
+            <small>${escapeHTML(a.turma || '-')} • ${escapeHTML(a.curso || '-')}</small>
           </div>
         `;
         card.addEventListener('click', () => selecionarAlunoAcolhimento(a));
@@ -1280,7 +1341,7 @@ function enviarAjudaWhatsApp() {
 
     const info = document.getElementById('acolhimentoAlunoSelecionado');
     if (info) {
-      info.innerHTML = `<i class="fas fa-user-check"></i> Selecionado: <strong>${aluno.nome}</strong> — ${aluno.turma || '-'} • ${aluno.curso || '-'}`;
+      info.innerHTML = `<i class="fas fa-user-check"></i> Selecionado: <strong>${escapeHTML(aluno.nome || '')}</strong> — ${escapeHTML(aluno.turma || '-')} • ${escapeHTML(aluno.curso || '-')}`;
     }
 
     const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
@@ -1400,7 +1461,7 @@ function enviarAjudaWhatsApp() {
     if (sigRespBox) sigRespBox.style.display = 'none';
   }
 
-    // --------------------------------------------
+  // --------------------------------------------
   // 6.1) Voltar para a HOME (após sucesso)
   // --------------------------------------------
   function voltarHomeAcolhimento() {
@@ -1416,7 +1477,11 @@ function enviarAjudaWhatsApp() {
 
     // Mostra os cards da home novamente
     const grid = document.querySelector('.action-grid');
-    if (grid) grid.style.display = 'grid'; // ou 'flex', dependendo do seu CSS original
+    if (grid) grid.style.display = 'grid';
+
+    // Mostra o hero novamente
+    const hero = document.querySelector('.hero-section');
+    if (hero) hero.style.display = 'block';
 
     // Reseta o formulário internamente para a próxima vez
     acolhedorAlunoSelecionado = null;
@@ -1534,8 +1599,8 @@ function enviarAjudaWhatsApp() {
       const resumo = $('acolhedorResumo');
       if (resumo) {
         resumo.innerHTML = `
-          <strong>${res.acolhedor.nomeCompleto}</strong><br>
-          ${res.acolhedor.turma} • ${res.acolhedor.curso}<br>
+          <strong>${escapeHTML(res.acolhedor.nomeCompleto || '')}</strong><br>
+          ${escapeHTML(res.acolhedor.turma || '')} • ${escapeHTML(res.acolhedor.curso || '')}<br>
           <small>Status: <strong>Pendente de aprovação</strong></small>
         `;
       }
@@ -1555,7 +1620,7 @@ function enviarAjudaWhatsApp() {
     const el = $('acolhedorMsg');
     if (!el) return;
     const icone = tipo === 'erro' ? 'fa-exclamation-triangle' : 'fa-check-circle';
-    el.innerHTML = `<div class="alert-warning-box"><i class="fas ${icone}"></i><span>${msg}</span></div>`;
+    el.innerHTML = `<div class="alert-warning-box"><i class="fas ${icone}"></i><span>${escapeHTML(msg)}</span></div>`;
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
@@ -1596,6 +1661,7 @@ function enviarAjudaWhatsApp() {
 
     const btnVoltarHome = $('btnVoltarHomeAcolhimento');
     if (btnVoltarHome) {
+      btnVoltarHome.addEventListener('click', voltarHomeAcolhimento);
     }
 
     document.querySelectorAll('[data-limpar]').forEach(btn => {
@@ -1619,7 +1685,6 @@ function enviarAjudaWhatsApp() {
 
   // --------------------------------------------
   // 10) Boot: instala o wrap DEPOIS do DOMContentLoaded
-  //     (garante que o protagonismo-publico.js já definiu mostrarSecao)
   // --------------------------------------------
   function boot() {
     instalarWrapMostrarSecao();
@@ -1630,7 +1695,6 @@ function enviarAjudaWhatsApp() {
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot);
   } else {
-    // Se o arquivo for carregado depois, ainda roda no próximo tick
     setTimeout(boot, 0);
   }
 })();
