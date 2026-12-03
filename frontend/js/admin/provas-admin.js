@@ -7351,9 +7351,9 @@ window.EditorAdmin = EditorAdmin;
             this.showToast('❌ Dados da prova não encontrados.', 'error');
             return;
         }
-        
+ 
         this.closeAllModals();
-        
+ 
         const modal = document.createElement('div');
         modal.className = 'modal';
         modal.id = 'modalPerguntaAdaptacao';
@@ -7367,89 +7367,206 @@ window.EditorAdmin = EditorAdmin;
         modal.style.zIndex = '10001';
         modal.style.alignItems = 'center';
         modal.style.justifyContent = 'center';
-        
-        const alunos = window.alunosDaTurma || [];
+ 
+        // Ordena por nome para facilitar a escolha
+        const alunos = [...(window.alunosDaTurma || [])]
+            .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+        window.alunosDaTurma = alunos;
         const temAlunos = alunos.length > 0;
-        
-        let selectOptions = '<option value="">Selecione um aluno...</option>';
-        if (temAlunos) {
-            selectOptions += alunos.map(aluno => `
-                <option value="${aluno.id}">
-                    ${aluno.nome} ${aluno.matricula ? `(${aluno.matricula})` : ''}
-                </option>
-            `).join('');
-        } else {
-            selectOptions = '<option value="" disabled>Nenhum aluno encontrado</option>';
-        }
-        
+ 
+        const listaHTML = temAlunos
+            ? alunos.map(aluno => `
+                <label style="display: flex; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; border-radius: 6px; transition: background 0.15s;"
+                       onmouseover="this.style.background='#f3f4f6'"
+                       onmouseout="this.style.background='transparent'">
+                    <input type="checkbox" class="checkbox-aluno" value="${this.escAdmin(aluno.id)}"
+                           data-nome="${this.escAdmin(aluno.nome)}"
+                           onchange="admin.atualizarContadorSelecionados()"
+                           style="width: 18px; height: 18px; cursor: pointer; accent-color: #4f46e5;">
+                    <span style="flex: 1; font-size: 0.9rem;">
+                        <strong>${this.escAdmin(aluno.nome)}</strong>
+                        ${aluno.matricula ? `<span style="color: #6b7280; font-size: 0.8rem;"> (${this.escAdmin(aluno.matricula)})</span>` : ''}
+                    </span>
+                </label>
+            `).join('')
+            : `<div style="padding: 10px; color: #dc2626; text-align: center; font-size: 0.9rem;">Nenhum aluno encontrado nesta turma</div>`;
+ 
         modal.innerHTML = `
-            <div class="modal-content" style="max-width: 500px; width: 90%; background: white; border-radius: 24px; padding: 0; box-shadow: 0 20px 40px rgba(0,0,0,0.2);">
+            <div class="modal-content" style="max-width: 560px; width: 90%; background: white; border-radius: 24px; padding: 0; box-shadow: 0 20px 40px rgba(0,0,0,0.2); max-height: 92vh; overflow-y: auto;">
                 <div class="modal-header" style="background: linear-gradient(135deg, #4f46e5, #7c3aed); color: white; padding: 20px 25px; border-radius: 24px 24px 0 0; display: flex; justify-content: space-between; align-items: center;">
                     <h3 style="margin: 0; display: flex; align-items: center; gap: 10px;">
                         <i class="fas fa-print"></i> Imprimir Prova
                     </h3>
-                    <button onclick="admin.fecharModalImpressao()" style="background: none; border: none; color: white; font-size: 28px; cursor: pointer;">&times;</button>
+                    <button onclick="admin.fecharModalImpressao()" style="color: white; background: rgba(255,255,255,0.2); border: none; width: 36px; height: 36px; border-radius: 50%; font-size: 22px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center;">&times;</button>
                 </div>
-                
+ 
                 <div style="padding: 25px;">
                     <p style="color: #4b5563; margin-bottom: 20px; text-align: center; font-size: 1rem;">
                         Deseja adaptar esta prova para acessibilidade?
                     </p>
-                    
+ 
                     <div style="margin-bottom: 20px; padding: 15px; background: #f8fafc; border-radius: 16px;">
                         <label style="display: flex; align-items: center; gap: 12px; cursor: pointer; margin-bottom: 12px;">
                             <input type="radio" name="tipoImpressao" value="individual" ${temAlunos ? 'checked' : 'disabled'} onchange="admin.toggleOpcaoAlunos()">
-                            <span><strong>👤 Imprimir para um aluno específico</strong></span>
+                            <span><strong>👤 Imprimir para aluno(s) específico(s)</strong></span>
                         </label>
-                        
+ 
                         <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
                             <input type="radio" name="tipoImpressao" value="todos" ${temAlunos ? '' : 'checked disabled'} onchange="admin.toggleOpcaoAlunos()">
                             <span><strong>👥 Imprimir para todos os alunos da turma</strong></span>
                         </label>
-                        
+ 
                         <div id="selectAlunosContainer" style="margin-top: 15px; ${temAlunos ? 'display: block;' : 'display: none;'}">
-                            <label style="display: block; margin-bottom: 8px; font-weight: 500;">
-                                <i class="fas fa-user-graduate"></i> Selecione o aluno:
+                            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: #374151;">
+                                <i class="fas fa-user-graduate"></i> Selecione o(s) aluno(s):
                             </label>
-                            <select id="selectAlunoImpressao" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #ddd;">
-                                ${selectOptions}
-                            </select>
+                            <div id="listaAlunosCheckbox" style="max-height: 220px; overflow-y: auto; background: white; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px;">
+                                ${listaHTML}
+                            </div>
+                            <div style="margin-top: 8px; display: flex; gap: 8px; align-items: center;">
+                                <button type="button" onclick="admin.selecionarTodosAlunos(true)" style="padding: 5px 10px; background: #e5e7eb; border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem;">Selecionar todos</button>
+                                <button type="button" onclick="admin.selecionarTodosAlunos(false)" style="padding: 5px 10px; background: #e5e7eb; border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem;">Desmarcar todos</button>
+                                <span id="contadorSelecionados" style="margin-left: auto; padding: 5px; font-size: 0.8rem; color: #6b7280;">0 selecionado(s)</span>
+                            </div>
                         </div>
-                        
-                        <div style="margin-top: 12px; padding: 10px; background: #e0f2fe; border-radius: 8px; font-size: 0.85rem;">
+ 
+                        <div style="margin-top: 12px; padding: 10px; background: #e0f2fe; border-radius: 8px; font-size: 0.85rem; color: #0369a1;">
                             <i class="fas fa-info-circle"></i>
-                            <span id="infoImpressao">${temAlunos ? 'Selecione um aluno ou imprima para todos.' : 'Nenhum aluno encontrado nesta turma.'}</span>
+                            <span id="infoImpressao">${temAlunos
+                                ? 'Marque um ou mais alunos. Será gerada uma prova para cada aluno selecionado, com seu QR Code individual.'
+                                : 'Nenhum aluno encontrado nesta turma.'}</span>
                         </div>
                     </div>
-                    
-                    <div style="display: flex; gap: 15px;">
-                        <button onclick="admin.gerarImpressaoNormal()" style="flex: 1; padding: 14px; background: #6b7280; color: white; border: none; border-radius: 12px; font-weight: 600; cursor: pointer;">
+ 
+                    <div style="display: flex; gap: 15px; margin-top: 20px;">
+                        <button onclick="admin.gerarImpressaoNormal()" style="flex: 1; padding: 14px; background: #6b7280; color: white; border: none; border-radius: 12px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
                             <i class="fas fa-times"></i> Não, imprimir normal
                         </button>
-                        <button onclick="admin.mostrarModalOpcoesAdaptacao()" style="flex: 1; padding: 14px; background: linear-gradient(135deg, #10b981, #059669); color: white; border: none; border-radius: 12px; font-weight: 600; cursor: pointer;">
+                        <button onclick="admin.mostrarModalOpcoesAdaptacao()" style="flex: 1; padding: 14px; background: linear-gradient(135deg, #10b981, #059669); color: white; border: none; border-radius: 12px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
                             <i class="fas fa-universal-access"></i> Sim, adaptar
                         </button>
                     </div>
                 </div>
             </div>
         `;
-        
+ 
         document.body.appendChild(modal);
+        this.atualizarContadorSelecionados();
     },
-
+ 
     // ============ ALTERNAR ENTRE IMPRESSÃO INDIVIDUAL E TODOS ============
     toggleOpcaoAlunos() {
         const tipoImpressao = document.querySelector('input[name="tipoImpressao"]:checked')?.value;
         const selectContainer = document.getElementById('selectAlunosContainer');
         const infoSpan = document.getElementById('infoImpressao');
-        
+ 
         if (tipoImpressao === 'individual') {
             if (selectContainer) selectContainer.style.display = 'block';
-            if (infoSpan) infoSpan.innerHTML = 'Será gerada uma prova com QR Code específico para o aluno selecionado.';
+            if (infoSpan) {
+                infoSpan.innerHTML = 'Marque um ou mais alunos. Será gerada uma prova para cada aluno selecionado, com seu QR Code individual.';
+            }
         } else {
             if (selectContainer) selectContainer.style.display = 'none';
-            if (infoSpan) infoSpan.innerHTML = 'Será gerado um documento único com todos os alunos da turma.';
+            if (infoSpan) {
+                infoSpan.innerHTML = 'Será gerado um documento único com todos os alunos da turma. Cada aluno terá seu próprio QR Code e haverá quebra de página entre eles.';
+            }
         }
+ 
+        console.log(`🔄 Tipo de impressão alterado para: ${tipoImpressao === 'individual' ? 'Aluno(s) específico(s)' : 'Todos os alunos'}`);
+    },
+ 
+    // ============ SELEÇÃO DE ALUNOS (CHECKBOXES) ============
+    atualizarContadorSelecionados() {
+        const marcados = document.querySelectorAll('.checkbox-aluno:checked');
+        const contador = document.getElementById('contadorSelecionados');
+        if (contador) {
+            contador.textContent = `${marcados.length} selecionado(s)`;
+            contador.style.color = marcados.length > 0 ? '#059669' : '#6b7280';
+            contador.style.fontWeight = marcados.length > 0 ? 'bold' : 'normal';
+        }
+    },
+ 
+    selecionarTodosAlunos(marcar) {
+        document.querySelectorAll('.checkbox-aluno').forEach(cb => { cb.checked = marcar; });
+        this.atualizarContadorSelecionados();
+    },
+ 
+    getAlunosSelecionados() {
+        return Array.from(document.querySelectorAll('.checkbox-aluno:checked')).map(cb => ({
+            id: cb.value,
+            nome: cb.dataset.nome
+        }));
+    },
+ 
+    // ============ BUSCAR QR CODE DO ALUNO (SALVO NO BANCO) ============
+    async buscarQRCodeAluno(alunoId, alunoNome = 'Aluno') {
+        try {
+            const token = localStorage.getItem('auth_token');
+            console.log(`📱 Buscando QR Code do aluno ${alunoNome} no banco...`);
+ 
+            const response = await fetch(`/api/aluno/qrcode/${alunoId}`, {
+                method: 'GET',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                }
+            });
+ 
+            const data = await response.json();
+ 
+            if (data.success && data.qrCode) {
+                console.log(`✅ QR Code do aluno ${alunoNome} obtido do banco`);
+                return data.qrCode;
+            }
+ 
+            console.warn(`⚠️ QR Code não encontrado para ${alunoNome}`);
+            return '';
+        } catch (error) {
+            console.error(`❌ Erro ao buscar QR Code para ${alunoNome}:`, error);
+            return '';
+        }
+    },
+ 
+    // ============ LER / VALIDAR A SELEÇÃO ============
+    _lerSelecaoImpressao() {
+        const tipo = document.querySelector('input[name="tipoImpressao"]:checked')?.value || 'individual';
+        if (tipo === 'todos') {
+            return { tipo, alunos: window.alunosDaTurma || [] };
+        }
+        return { tipo, alunos: this.getAlunosSelecionados() };
+    },
+ 
+    _validarSelecaoImpressao(selecao) {
+        if (selecao.alunos.length > 0) return true;
+ 
+        if (selecao.tipo === 'todos') {
+            this.showToast('⚠️ Nenhum aluno encontrado nesta turma', 'info');
+        } else {
+            this.showToast('⚠️ Selecione pelo menos um aluno', 'info');
+        }
+        return false;
+    },
+ 
+    // ============ DECIDE: INDIVIDUAL OU DOCUMENTO ÚNICO COM VÁRIOS ============
+    async _despacharImpressao(prova, questoes, qrCodeDataUrl, opcoes, selecao) {
+        const { tipo, alunos } = selecao;
+ 
+        // Um único aluno selecionado: fluxo individual
+        if (tipo === 'individual' && alunos.length === 1) {
+            const { id, nome } = alunos[0];
+            const qrCodeAlunoUrl = await this.buscarQRCodeAluno(id, nome);
+ 
+            if (!qrCodeAlunoUrl) {
+                this.showToast('⚠️ QR Code do aluno não encontrado. Peça para o aluno atualizar o cadastro.', 'warning');
+            }
+ 
+            window.alunoSelecionadoNome = nome;
+            await this.gerarHTMLImpressao(prova, questoes, qrCodeDataUrl, opcoes, qrCodeAlunoUrl || null, nome);
+            return;
+        }
+ 
+        // Vários alunos (ou todos): documento único com quebra de página
+        await this.gerarImpressaoTodosAlunos(prova, questoes, qrCodeDataUrl, opcoes, alunos);
     },
 
     // ============ MODAL DE OPÇÕES DE ADAPTAÇÃO COM CAIXA ALTA ============
@@ -7651,82 +7768,36 @@ window.EditorAdmin = EditorAdmin;
     // ============ IMPRESSÃO NORMAL (SEM ADAPTAÇÃO) ============
     async gerarImpressaoNormal() {
         console.log('🖨️ Gerando impressão normal (sem adaptações)...');
-        
+ 
         const { prova, questoes, qrCodeDataUrl } = window.provaParaImpressao || {};
         if (!prova) {
             console.error('❌ Dados da prova não encontrados');
             this.showToast('❌ Erro: dados da prova não encontrados', 'error');
             return;
         }
-        
-        const tipoImpressao = document.querySelector('input[name="tipoImpressao"]:checked')?.value;
-        const selectAluno = document.getElementById('selectAlunoImpressao');
-        const alunoId = selectAluno?.value;
-        const alunoNome = selectAluno?.options[selectAluno.selectedIndex]?.text.split('(')[0].trim();
-        
+ 
+        // Lê a seleção ANTES de fechar o modal (fechar remove os checkboxes)
+        const selecao = this._lerSelecaoImpressao();
+        if (!this._validarSelecaoImpressao(selecao)) return; // modal continua aberto
+ 
         this.fecharModalImpressao();
-        
-        if (tipoImpressao === 'todos') {
-            const alunos = window.alunosDaTurma || [];
-            if (alunos.length === 0) {
-                this.showToast('⚠️ Nenhum aluno encontrado', 'info');
-                return;
-            }
-            await this.gerarImpressaoTodosAlunos(prova, questoes, qrCodeDataUrl, {}, alunos);
-            return;
-        }
-        
-        if (!alunoId) {
-            this.showToast('⚠️ Selecione um aluno', 'info');
-            this.mostrarModalPerguntaAdaptacao();
-            return;
-        }
-        
-        // 🔥 BUSCAR QR CODE DO ALUNO SALVO NO BANCO (EM VEZ DE GERAR NOVO)
-        let qrCodeAlunoUrl = null;
-        try {
-            const token = localStorage.getItem('auth_token');
-            console.log(`📱 Buscando QR Code do aluno ${alunoId} no banco...`);
-            
-            const response = await fetch(`/api/aluno/qrcode/${alunoId}`, {
-                method: 'GET',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json'
-                }
-            });
-            
-            const data = await response.json();
-            
-            if (data.success && data.qrCode) {
-                qrCodeAlunoUrl = data.qrCode;
-                window.alunoSelecionadoNome = alunoNome;
-                console.log(`✅ QR Code do aluno ${alunoNome} obtido do banco (gerado em ${data.geradoEm})`);
-            } else {
-                console.warn('⚠️ QR Code não encontrado no banco para o aluno:', alunoId);
-                this.showToast('⚠️ QR Code do aluno não encontrado. Peça para o aluno atualizar o cadastro.', 'warning');
-            }
-        } catch (error) {
-            console.error('❌ Erro ao buscar QR Code do aluno no banco:', error);
-            this.showToast('❌ Erro ao buscar QR Code do aluno', 'error');
-        }
-        
-        await this.gerarHTMLImpressao(prova, questoes, qrCodeDataUrl, {}, qrCodeAlunoUrl, alunoNome);
+ 
+        await this._despacharImpressao(prova, questoes, qrCodeDataUrl, {}, selecao);
     },
-
-    // ============ IMPRESSÃO COM OPÇÕES ============
+ 
+    // ============ IMPRESSÃO COM OPÇÕES DE ADAPTAÇÃO ============
     async gerarImpressaoComOpcoes() {
         console.log('🎨 Gerando impressão com as opções selecionadas...');
-        
+ 
         const { prova, questoes, qrCodeDataUrl } = window.provaParaImpressao || {};
         if (!prova) {
             this.showToast('❌ Dados da prova não encontrados', 'error');
             return;
         }
-        
+ 
         const fonteDinamicaHabilitada = document.getElementById('optFonteDinamica')?.checked || false;
         const tamanhoFonte = fonteDinamicaHabilitada ? (document.getElementById('fonteSlider')?.value || 12) : 12;
-        
+ 
         const opcoes = {
             fonteAmpliada: fonteDinamicaHabilitada ? tamanhoFonte : false,
             fontePersonalizada: fonteDinamicaHabilitada ? tamanhoFonte : false,
@@ -7736,172 +7807,100 @@ window.EditorAdmin = EditorAdmin;
             tamanhoFonte: parseInt(tamanhoFonte),
             caixaAlta: document.getElementById('optCaixaAlta')?.checked || false
         };
-        
+ 
         console.log('🎨 Opções selecionadas:', opcoes);
-        
-        const nenhumaOpcao = !opcoes.fonteAmpliada && !opcoes.negrito && !opcoes.altoContraste && !opcoes.layoutSimplificado && !opcoes.caixaAlta;
-        
+ 
+        // Lê a seleção de alunos (checkboxes ficam na tela anterior, só escondida)
+        const selecao = this._lerSelecaoImpressao();
+        if (!this._validarSelecaoImpressao(selecao)) {
+            // Volta para a tela anterior para o usuário marcar os alunos
+            this.fecharModalOpcoesAdaptacao();
+            return;
+        }
+ 
+        const nenhumaOpcao = !opcoes.fontePersonalizada && !opcoes.negrito &&
+                             !opcoes.altoContraste && !opcoes.layoutSimplificado && !opcoes.caixaAlta;
+ 
         if (nenhumaOpcao) {
-            const confirmar = await confirm('Nenhuma opção de adaptação foi selecionada. Deseja imprimir a prova normalmente?');
+            const confirmar = await this.mostrarConfirmacao(
+                'Nenhuma adaptação selecionada',
+                'Nenhuma opção de adaptação foi selecionada. Deseja imprimir a prova normalmente?',
+                {
+                    textoConfirmar: 'Imprimir normal',
+                    textoCancelar: 'Voltar',
+                    icone: '🖨️'
+                }
+            );
             if (confirmar) {
-                this.fecharModalOpcoesAdaptacao();
+                this.fecharModalOpcoesAdaptacao(); // reexibe o modal com os checkboxes
                 await this.gerarImpressaoNormal();
             }
             return;
         }
-        
-        const tipoImpressao = document.querySelector('input[name="tipoImpressao"]:checked')?.value;
-        const selectAluno = document.getElementById('selectAlunoImpressao');
-        const alunoId = selectAluno?.value;
-        const alunoNome = selectAluno?.options[selectAluno.selectedIndex]?.text.split('(')[0].trim();
-        
+ 
         this.fecharModalOpcoesAdaptacao();
         this.fecharModalImpressao();
-        
-        if (tipoImpressao === 'todos') {
-            const alunos = window.alunosDaTurma || [];
-            if (alunos.length === 0) {
-                this.showToast('⚠️ Nenhum aluno encontrado', 'info');
-                return;
-            }
-            await this.gerarImpressaoTodosAlunos(prova, questoes, qrCodeDataUrl, opcoes, alunos);
-            return;
-        }
-        
-        if (!alunoId) {
-            this.showToast('⚠️ Selecione um aluno', 'info');
-            this.mostrarModalPerguntaAdaptacao();
-            return;
-        }
-        
-        // 🔥 BUSCAR QR CODE DO ALUNO SALVO NO BANCO
-        let qrCodeAlunoUrl = null;
-        try {
-            const token = localStorage.getItem('auth_token');
-            console.log(`📱 Buscando QR Code do aluno ${alunoId} no banco...`);
-            
-            const response = await fetch(`/api/aluno/qrcode/${alunoId}`, {
-                method: 'GET',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json'
-                }
-            });
-            
-            const data = await response.json();
-            
-            if (data.success && data.qrCode) {
-                qrCodeAlunoUrl = data.qrCode;
-                window.alunoSelecionadoNome = alunoNome;
-                console.log(`✅ QR Code do aluno ${alunoNome} obtido do banco (gerado em ${data.geradoEm})`);
-            } else {
-                console.warn('⚠️ QR Code não encontrado no banco para o aluno:', alunoId);
-                this.showToast('⚠️ QR Code do aluno não encontrado. Peça para o aluno atualizar o cadastro.', 'warning');
-            }
-        } catch (error) {
-            console.error('❌ Erro ao buscar QR Code do aluno no banco:', error);
-            this.showToast('❌ Erro ao buscar QR Code do aluno', 'error');
-        }
-        
-        await this.gerarHTMLImpressao(prova, questoes, qrCodeDataUrl, opcoes, qrCodeAlunoUrl, alunoNome);
+ 
+        await this._despacharImpressao(prova, questoes, qrCodeDataUrl, opcoes, selecao);
     },
-
-    // ============ GERAR IMPRESSÃO PARA TODOS OS ALUNOS ============
+ 
+    // ============ GERAR IMPRESSÃO PARA VÁRIOS ALUNOS (DOCUMENTO ÚNICO) ============
     async gerarImpressaoTodosAlunos(prova, questoes, qrCodeDataUrl, opcoesAdaptacao, alunos) {
         this.showToast(`🖨️ Gerando prova para ${alunos.length} aluno(s)...`, 'info');
-        
+ 
         try {
-            const token = localStorage.getItem('auth_token');
-            
-            // 🔥 DETECTAR AMBIENTE PARA OS LINKS DOS QR CODES
-            const IS_LOCALHOST = window.location.hostname === 'localhost' || 
-                                window.location.hostname === '127.0.0.1';
-            const IS_RENDER = window.location.hostname.includes('render.com') || 
-                            window.location.hostname.includes('sistema-avaliativo');
-            
-            let BASE_URL;
-            if (IS_LOCALHOST) {
-                BASE_URL = 'http://localhost:3000';
-                console.log('🔧 Modo: DESENVOLVIMENTO LOCAL - QR Codes com localhost');
-            } else if (IS_RENDER) {
-                BASE_URL = window.location.origin;
-                console.log('🚀 Modo: PRODUÇÃO (Render) - QR Codes com domínio do Render');
-            } else {
-                BASE_URL = window.location.origin;
-                console.log('⚙️ Modo: FALLBACK - Usando origem atual');
-            }
-            
-            this.showToast(`📱 Buscando QR Codes dos ${alunos.length} alunos no banco...`, 'info');
-            
-            // 🔥 BUSCAR QR CODES DE TODOS OS ALUNOS DO BANCO (EM VEZ DE GERAR NOVOS)
+            // Busca os QR Codes de todos os alunos em paralelo
             const alunosComQRCode = await Promise.all(alunos.map(async (aluno) => {
                 const alunoId = aluno.id || aluno._id;
                 const alunoNome = aluno.nome || aluno.alunoNome || 'Aluno';
-                
-                console.log(`📱 Buscando QR Code do aluno ${alunoNome} no banco...`);
-                
-                let qrCodeAlunoUrl = '';
-                try {
-                    const response = await fetch(`/api/aluno/qrcode/${alunoId}`, {
-                        method: 'GET',
-                        headers: {
-                            'Authorization': `Bearer ${token}`,
-                            'Content-Type': 'application/json'
-                        }
-                    });
-                    
-                    const data = await response.json();
-                    if (data.success && data.qrCode) {
-                        qrCodeAlunoUrl = data.qrCode;
-                        console.log(`✅ QR Code do aluno ${alunoNome} obtido do banco`);
-                    } else {
-                        console.warn(`⚠️ QR Code não encontrado para ${alunoNome}`);
-                    }
-                } catch (error) {
-                    console.error(`❌ Erro ao buscar QR Code para ${alunoNome}:`, error);
-                }
-                
-                return { 
-                    ...aluno, 
-                    qrCodeDataUrl: qrCodeAlunoUrl,
-                    id: alunoId,
-                    nome: alunoNome
-                };
+                const qrCodeAluno = await this.buscarQRCodeAluno(alunoId, alunoNome);
+ 
+                return { ...aluno, id: alunoId, nome: alunoNome, qrCodeDataUrl: qrCodeAluno };
             }));
-            
-            // Gerar HTML completo com todos os alunos
+ 
+            const semQR = alunosComQRCode.filter(a => !a.qrCodeDataUrl).map(a => a.nome);
+            if (semQR.length > 0) {
+                this.showToast(`⚠️ Sem QR Code: ${semQR.slice(0, 3).join(', ')}${semQR.length > 3 ? ` e mais ${semQR.length - 3}` : ''}`, 'warning');
+            }
+ 
+            // Monta o documento completo com quebra de página entre os alunos
             let htmlCompleto = '';
-            
+ 
             for (let i = 0; i < alunosComQRCode.length; i++) {
                 const aluno = alunosComQRCode[i];
-                
                 console.log(`📄 Gerando prova para: ${aluno.nome} (${i + 1}/${alunosComQRCode.length})`);
-                
+ 
                 window.alunoSelecionadoNome = aluno.nome;
-                
-                const htmlAluno = this.gerarHTMLProvaCompleta(prova, questoes, qrCodeDataUrl, opcoesAdaptacao, aluno.qrCodeDataUrl, aluno.nome);
-                htmlCompleto += htmlAluno;
-                
+ 
+                htmlCompleto += this.gerarHTMLProvaCompleta(
+                    prova, questoes, qrCodeDataUrl, opcoesAdaptacao, aluno.qrCodeDataUrl, aluno.nome
+                );
+ 
                 if (i < alunosComQRCode.length - 1) {
                     htmlCompleto += `<div style="page-break-before: always; break-before: page;"></div>`;
                 }
             }
-            
+ 
             const printWindow = window.open('', '_blank');
+            if (!printWindow) {
+                this.showToast('⚠️ Permita pop-ups para abrir a impressão', 'warning');
+                return;
+            }
+ 
             printWindow.document.write(htmlCompleto);
             printWindow.document.close();
-            
-            printWindow.onload = function() {
+ 
+            printWindow.onload = function () {
                 setTimeout(() => {
                     printWindow.print();
-                    printWindow.onafterprint = function() {
+                    printWindow.onafterprint = function () {
                         printWindow.close();
                     };
                 }, 500);
             };
-            
+ 
             this.showToast(`✅ Impressão preparada para ${alunosComQRCode.length} aluno(s)!`, 'success');
-            
+ 
         } catch (error) {
             console.error('❌ Erro:', error);
             this.showToast(`❌ Erro: ${error.message}`, 'error');
@@ -8537,13 +8536,31 @@ window.EditorAdmin = EditorAdmin;
 
     // ============ GERAR HTML E IMPRIMIR ============
     async gerarHTMLImpressao(prova, questoes, qrCodeDataUrl, opcoesAdaptacao = {}, qrCodeAlunoUrl = null, alunoNome = null) {
+        this.showToast('🖨️ Preparando impressão...', 'info');
+ 
         try {
-            const printHTML = this.gerarHTMLProvaCompleta(prova, questoes, qrCodeDataUrl, opcoesAdaptacao, qrCodeAlunoUrl, alunoNome);
+            const printHTML = this.gerarHTMLProvaCompleta(
+                prova, questoes, qrCodeDataUrl, opcoesAdaptacao, qrCodeAlunoUrl, alunoNome
+            );
+ 
             const printWindow = window.open('', '_blank');
+            if (!printWindow) {
+                this.showToast('⚠️ Permita pop-ups para abrir a impressão', 'warning');
+                return;
+            }
+ 
             printWindow.document.write(printHTML);
             printWindow.document.close();
-            printWindow.onload = () => { printWindow.print(); printWindow.onafterprint = () => printWindow.close(); };
+ 
+            printWindow.onload = function () {
+                printWindow.print();
+                printWindow.onafterprint = function () {
+                    printWindow.close();
+                };
+            };
+ 
             this.showToast('✅ Impressão preparada!', 'success');
+ 
         } catch (error) {
             console.error('❌ Erro:', error);
             this.showToast(`❌ Erro: ${error.message}`, 'error');
