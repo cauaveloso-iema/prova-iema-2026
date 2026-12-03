@@ -1,4 +1,4 @@
-   // ============================================================================
+// ============================================================================
 // MÓDULO PROVAS ADMIN
 // Arquivo: frontend/js/admin/provas-admin.js
 // ============================================================================    
@@ -6,6 +6,1525 @@
 (function () {
     'use strict';
     
+// ============================================================================
+// EDITOR DE QUESTÕES DO ADMIN (independente, não usa arquivos do professor)
+// ============================================================================
+const EditorAdmin = (function () {
+let provaGerada = null;
+let aoAplicar = () => {};
+let alertar = () => {};
+const mostrarAlerta = (id, mensagem, tipo) => alertar(mensagem, tipo);
+// ============ EDITOR AVANÇADO DE QUESTÕES ============
+let questoesParaEditar = [];
+let editoresAtivos = {};
+let imagensCarregadas = {};
+
+// ============================================
+// HELPERS LOCAIS
+// ============================================
+function _stripHtml(html) {
+    if (!html) return '';
+    return String(html).replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
+}
+
+function _isDiscursiva(questao) {
+    return questao && questao.tipo === 'discursiva';
+}
+
+function _normalizarQuestaoParaEditor(questao, index) {
+    const base = {
+        pergunta: questao.pergunta || '<p>Digite aqui a pergunta da questão...</p>',
+        explicacao: questao.explicacao || '<p>Explique por que esta resposta está correta...</p>',
+        dificuldade: questao.dificuldade || 'media',
+        tags: questao.tags || [],
+        imagens: questao.imagens || [],
+        temLatex: questao.temLatex || false,
+        _id: questao._id || `temp-${index}`,
+        ...(questao.contexto ? { contexto: questao.contexto } : {})
+    };
+
+    if (questao.tipo === 'discursiva') {
+        return {
+            ...base,
+            tipo: 'discursiva',
+            respostaEsperada: questao.respostaEsperada || '<p>Resposta esperada (modelo)...</p>',
+            palavrasChave: Array.isArray(questao.palavrasChave) ? [...questao.palavrasChave] : [],
+            pontuacaoMaxima: questao.pontuacaoMaxima != null ? Number(questao.pontuacaoMaxima) : 10,
+            linhasResposta: questao.linhasResposta != null ? Number(questao.linhasResposta) : 8
+        };
+    }
+
+    return {
+        ...base,
+        tipo: 'multipla_escolha',
+        opcoes: questao.opcoes || [
+            '<p>Resposta correta</p>',
+            '<p>Resposta incorreta</p>',
+            '<p>Resposta incorreta</p>',
+            '<p>Resposta incorreta</p>',
+            '<p>Resposta incorreta</p>'
+        ],
+        respostaCorreta: questao.respostaCorreta !== undefined ? questao.respostaCorreta : 0
+    };
+}
+
+// Retorna a prova ativa (turma selecionada no preview) ou null
+function _obterProvaAtiva() {
+    if (typeof provaGerada === 'undefined' || !provaGerada) return null;
+    const provas = provaGerada.provasPorTurma || [];
+    if (provas.length > 0) {
+        return provas[provaGerada.turmaPreviewAtiva || 0] || provas[0];
+    }
+    return null;
+}
+
+// Retorna lista de provas-alvo para salvar (multi-turma) ou fallback
+function _obterProvasAlvo() {
+    if (typeof provaGerada === 'undefined' || !provaGerada) return [];
+    const provas = provaGerada.provasPorTurma || [];
+    if (provas.length > 0) {
+        return provas.filter(p => p && p.provaId);
+    }
+    if (provaGerada.id) {
+        return [{ provaId: provaGerada.id, turmaNome: provaGerada.titulo }];
+    }
+    return [];
+}
+
+// ============================================
+// ABRIR EDITOR
+// ============================================
+async function abrirEdicaoQuestoesPreview() {
+    const provaAtiva = _obterProvaAtiva();
+    const questoesBase = provaAtiva?.questoes || provaGerada?.questoes || [];
+
+    if (!provaGerada || questoesBase.length === 0) {
+        mostrarAlerta('mostrarAlertaGeralProva', '⚠️ Nenhuma prova gerada para editar', 'info');
+        return;
+    }
+
+    console.log('✅ Abrindo editor avançado de questões (modo memória)...');
+
+    questoesParaEditar = JSON.parse(JSON.stringify(questoesBase));
+    questoesParaEditar = questoesParaEditar.map((questao, index) =>
+        _normalizarQuestaoParaEditor(questao, index)
+    );
+
+    console.log('📝 Preparando editor com', questoesParaEditar.length, 'questões');
+
+    let modal = document.getElementById('modalEditorAvancado');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.className = 'modal';
+        modal.id = 'modalEditorAvancado';
+        document.body.appendChild(modal);
+    }
+
+    modal.innerHTML = `
+        <div class="modal-content" style="max-width: 1000px; max-height: 95vh; width: 95%; padding: 0; overflow: hidden;">
+            <div class="modal-header" style="position: sticky; top: 0; background: white; z-index: 100; border-bottom: 1px solid #e5e7eb; padding: 15px 20px;">
+                <h3 style="margin: 0; color: var(--gray-800); display: flex; align-items: center; gap: 10px;">
+                    <i class="fas fa-edit" style="color: #f59e0b;"></i>
+                    <div>
+                        <div>Editor Avançado de Questões</div>
+                        <div style="font-size: 0.9rem; font-weight: normal; color: #6b7280; margin-top: 5px;">
+                            "${provaGerada.titulo || 'Prova Gerada'}" • Edição aplicada a TODAS as turmas selecionadas
+                        </div>
+                    </div>
+                </h3>
+                <button class="modal-close" onclick="EditorAdmin.fecharEditorAvancado()" style="font-size: 1.5rem; background: none; border: none; cursor: pointer;">&times;</button>
+            </div>
+
+            <div style="padding: 0; height: calc(95vh - 70px); display: flex; flex-direction: column;">
+                <div style="background: #f8fafc; padding: 15px 20px; border-bottom: 1px solid #e5e7eb; display: flex; gap: 10px; flex-wrap: wrap;">
+                    <button onclick="EditorAdmin.adicionarNovaQuestaoEditor()" style="padding: 8px 16px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                        <i class="fas fa-plus-circle"></i> Nova MC
+                    </button>
+                    <button onclick="EditorAdmin.adicionarNovaQuestaoDiscursiva()" style="padding: 8px 16px; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                        <i class="fas fa-pen-fancy"></i> Nova Discursiva
+                    </button>
+                    <button onclick="EditorAdmin.visualizarProvaEditada()" style="padding: 8px 16px; background: #3b82f6; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                        <i class="fas fa-eye"></i> Visualizar
+                    </button>
+                    <div style="margin-left: auto; display: flex; gap: 10px;">
+                        <button onclick="EditorAdmin.fecharEditorAvancado()" style="padding: 8px 16px; background: #6b7280; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">Cancelar</button>
+                        <button onclick="EditorAdmin.salvarQuestoesEditadasAvancado()" style="padding: 8px 16px; background: #10b981; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                            <i class="fas fa-save"></i> Aplicar em todas as turmas
+                        </button>
+                    </div>
+                </div>
+
+                <div id="mostrarAlertaGeralEditorAvancado" class="mostrarAlertaGeral" style="display: none; margin: 0; border-radius: 0;"></div>
+
+                <div style="background: #f1f5f9; padding: 10px 20px; border-bottom: 1px solid #e5e7eb;">
+                    <div style="display: flex; align-items: center; gap: 15px; overflow-x: auto;">
+                        <span style="font-weight: 600; color: #4b5563; white-space: nowrap;">Navegar:</span>
+                        <div id="navegacaoQuestoes" style="display: flex; gap: 5px;"></div>
+                    </div>
+                </div>
+
+                <div id="containerEditorQuestoes" style="flex: 1; overflow-y: auto; padding: 20px;"></div>
+            </div>
+        </div>
+    `;
+
+    carregarNavegacaoQuestoes();
+    await carregarQuestoesEditorAvancado();
+    modal.style.display = 'flex';
+}
+
+// ============================================
+// NAVEGAÇÃO
+// ============================================
+function carregarNavegacaoQuestoes() {
+    const container = document.getElementById('navegacaoQuestoes');
+    if (!container) return;
+
+    let html = '';
+
+    questoesParaEditar.forEach((questao, index) => {
+        const temImagem = questao.imagens && questao.imagens.length > 0;
+        const temLatex = questao.temLatex;
+        const isDisc = _isDiscursiva(questao);
+
+        html += `
+            <button onclick="EditorAdmin.mostrarQuestaoEditor(${index})" 
+                    class="btn-navegacao-questao" 
+                    data-index="${index}"
+                    title="${isDisc ? 'Discursiva' : 'Múltipla escolha'}"
+                    style="padding: 8px 12px; background: white; border: 2px solid ${isDisc ? '#f59e0b' : '#e5e7eb'}; border-radius: 6px; cursor: pointer; font-weight: 600; color: #4b5563; min-width: 40px; display: flex; align-items: center; gap: 5px; white-space: nowrap;">
+                ${index + 1}
+                ${isDisc ? '<i class="fas fa-pen-fancy" style="color: #f59e0b; font-size: 0.8rem;"></i>' : ''}
+                ${temImagem ? '<i class="fas fa-image" style="color: #8b5cf6; font-size: 0.8rem;"></i>' : ''}
+                ${temLatex ? '<i class="fas fa-square-root-alt" style="color: #ef4444; font-size: 0.8rem;"></i>' : ''}
+            </button>
+        `;
+    });
+
+    html += `
+        <button onclick="EditorAdmin.adicionarNovaQuestaoEditor()" 
+                style="padding: 8px 12px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; white-space: nowrap;">
+            <i class="fas fa-plus"></i> MC
+        </button>
+        <button onclick="EditorAdmin.adicionarNovaQuestaoDiscursiva()" 
+                style="padding: 8px 12px; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; white-space: nowrap;">
+            <i class="fas fa-pen-fancy"></i> Disc
+        </button>
+    `;
+
+    container.innerHTML = html;
+
+    if (questoesParaEditar.length > 0) {
+        setTimeout(() => mostrarQuestaoEditor(0), 100);
+    }
+}
+
+async function carregarQuestoesEditorAvancado() {
+    const container = document.getElementById('containerEditorQuestoes');
+    if (!container) return;
+
+    if (!questoesParaEditar || questoesParaEditar.length === 0) {
+        container.innerHTML = `
+            <div style="text-align: center; padding: 40px; color: #6b7280;">
+                <i class="fas fa-question-circle" style="font-size: 2rem; margin-bottom: 10px;"></i>
+                <p>Nenhuma questão para editar</p>
+                <button onclick="EditorAdmin.adicionarNovaQuestaoEditor()" 
+                        style="margin-top: 15px; padding: 10px 20px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer;">
+                    Criar Primeira Questão
+                </button>
+            </div>
+        `;
+        return;
+    }
+
+    container.innerHTML = `
+        <div style="text-align: center; padding: 20px; color: #6b7280;">
+            <i class="fas fa-spinner fa-spin"></i>
+            <p>Carregando editor...</p>
+        </div>
+    `;
+
+    await mostrarQuestaoEditor(0);
+}
+
+// ============================================
+// RENDER — MC
+// ============================================
+function _renderEditorMC(index, questao) {
+    return `
+        <div style="margin-bottom: 30px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                <label style="font-weight: 700; color: #4b5563; font-size: 1.1rem;">
+                    <i class="fas fa-question-circle"></i> Texto da Pergunta:
+                </label>
+                <div style="display: flex; gap: 10px;">
+                    <button onclick="EditorAdmin.inserirFormulaMatematica(${index})" 
+                            style="padding: 6px 12px; background: #fef3c7; color: #92400e; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
+                        <i class="fas fa-square-root-alt"></i> Fórmula
+                    </button>
+                    <button onclick="EditorAdmin.inserirImagemQuestao(${index}, 'pergunta')" 
+                            style="padding: 6px 12px; background: #e0e7ff; color: #3730a3; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
+                        <i class="fas fa-image"></i> Imagem
+                    </button>
+                    <button onclick="EditorAdmin.inserirTabelaQuestao(${index})" 
+                            style="padding: 6px 12px; background: #d1fae5; color: #065f46; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
+                        <i class="fas fa-table"></i> Tabela
+                    </button>
+                </div>
+            </div>
+            <div id="editor-pergunta-${index}" class="editor-ckeditor" style="min-height: 150px; border: 1px solid #d1d5db; border-radius: 8px; overflow: hidden;">
+                ${questao.pergunta || '<p>Digite aqui a pergunta da questão...</p>'}
+            </div>
+        </div>
+        <div style="margin-bottom: 30px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                <label style="font-weight: 700; color: #4b5563; font-size: 1.1rem;">
+                    <i class="fas fa-list-ul"></i> Opções de Resposta:
+                </label>
+                <button onclick="EditorAdmin.adicionarOpcaoAvancada(${index})" 
+                        style="padding: 8px 16px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px;">
+                    <i class="fas fa-plus"></i> Nova Opção
+                </button>
+            </div>
+            <div id="container-opcoes-${index}" style="display: flex; flex-direction: column; gap: 15px;">
+                ${(questao.opcoes || []).map((opcao, opcaoIndex) => `
+                    <div class="opcao-editor" data-opcao-index="${opcaoIndex}" style="border: 2px solid ${opcaoIndex === questao.respostaCorreta ? '#10b981' : '#e5e7eb'}; border-radius: 8px; overflow: hidden; background: ${opcaoIndex === questao.respostaCorreta ? '#f0fdf4' : 'white'}; transition: all 0.3s;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; padding: 12px 15px; background: ${opcaoIndex === questao.respostaCorreta ? '#d1fae5' : '#f8fafc'}; border-bottom: 1px solid ${opcaoIndex === questao.respostaCorreta ? '#10b981' : '#e5e7eb'};">
+                            <div style="display: flex; align-items: center; gap: 15px;">
+                                <span style="font-weight: 700; font-size: 1.2rem; color: ${opcaoIndex === questao.respostaCorreta ? '#065f46' : '#4b5563'};">
+                                    ${String.fromCharCode(65 + opcaoIndex)}
+                                </span>
+                                <div style="display: flex; gap: 8px;">
+                                    <button onclick="EditorAdmin.marcarOpcaoCorreta(${index}, ${opcaoIndex})" 
+                                            style="padding: 6px 12px; background: ${opcaoIndex === questao.respostaCorreta ? '#10b981' : '#e5e7eb'}; color: ${opcaoIndex === questao.respostaCorreta ? 'white' : '#4b5563'}; border: none; border-radius: 6px; cursor: pointer; font-weight: ${opcaoIndex === questao.respostaCorreta ? 'bold' : 'normal'}; display: flex; align-items: center; gap: 5px;">
+                                        ${opcaoIndex === questao.respostaCorreta ? '<i class="fas fa-check-circle"></i> Correta' : 'Marcar como correta'}
+                                    </button>
+                                    <button onclick="EditorAdmin.inserirImagemQuestao(${index}, 'opcao', ${opcaoIndex})" 
+                                            style="padding: 6px 12px; background: #e0e7ff; color: #3730a3; border: none; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                                        <i class="fas fa-image"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            <div style="display: flex; gap: 8px;">
+                                ${opcaoIndex >= 2 ? `
+                                    <button onclick="EditorAdmin.removerOpcaoAvancada(${index}, ${opcaoIndex})" 
+                                            style="padding: 6px 10px; background: #fee2e2; color: #dc2626; border: none; border-radius: 6px; cursor: pointer;">
+                                        <i class="fas fa-times"></i>
+                                    </button>
+                                ` : ''}
+                            </div>
+                        </div>
+                        <div id="editor-opcao-${index}-${opcaoIndex}" class="editor-ckeditor-opcao" style="min-height: 100px; padding: 15px;">
+                            ${opcao || `<p>Texto da opção ${String.fromCharCode(65 + opcaoIndex)}...</p>`}
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        </div>
+        <div style="margin-bottom: 20px;">
+            <label style="font-weight: 700; color: #4b5563; font-size: 1.1rem; display: block; margin-bottom: 15px;">
+                <i class="fas fa-lightbulb"></i> Explicação da Resposta (Opcional):
+            </label>
+            <div id="editor-explicacao-${index}" class="editor-ckeditor" style="min-height: 120px; border: 1px solid #d1d5db; border-radius: 8px; overflow: hidden;">
+                ${questao.explicacao || '<p>Explique por que esta resposta está correta...</p>'}
+            </div>
+        </div>
+    `;
+}
+
+// ============================================
+// RENDER — DISCURSIVA
+// ============================================
+function _renderEditorDiscursiva(index, questao) {
+    const palavras = (questao.palavrasChave || []).map((p, pIdx) => `
+        <span class="palavra-chip" data-palavra-index="${pIdx}" style="display: inline-flex; align-items: center; gap: 6px; background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; border-radius: 999px; padding: 4px 10px; font-size: 0.85rem; font-weight: 600;">
+            ${p}
+            <button onclick="EditorAdmin.removerPalavraChave(${index}, ${pIdx})" 
+                    style="background: none; border: none; color: #4338ca; cursor: pointer; padding: 0; font-size: 0.9rem; line-height: 1;">
+                &times;
+            </button>
+        </span>
+    `).join('');
+
+    return `
+        <div style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 10px 15px; margin-bottom: 20px; color: #92400e; font-size: 0.9rem;">
+            <i class="fas fa-pen-fancy"></i>
+            <strong> Questão discursiva:</strong> o aluno responderá com texto livre. Você fará a correção depois, atribuindo pontos a cada resposta.
+        </div>
+        <div style="margin-bottom: 30px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                <label style="font-weight: 700; color: #4b5563; font-size: 1.1rem;">
+                    <i class="fas fa-question-circle"></i> Enunciado da Pergunta:
+                </label>
+                <div style="display: flex; gap: 10px;">
+                    <button onclick="EditorAdmin.inserirFormulaMatematica(${index})" 
+                            style="padding: 6px 12px; background: #fef3c7; color: #92400e; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
+                        <i class="fas fa-square-root-alt"></i> Fórmula
+                    </button>
+                    <button onclick="EditorAdmin.inserirImagemQuestao(${index}, 'pergunta')" 
+                            style="padding: 6px 12px; background: #e0e7ff; color: #3730a3; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
+                        <i class="fas fa-image"></i> Imagem
+                    </button>
+                </div>
+            </div>
+            <div id="editor-pergunta-${index}" class="editor-ckeditor" style="min-height: 150px; border: 1px solid #d1d5db; border-radius: 8px; overflow: hidden;">
+                ${questao.pergunta || '<p>Digite aqui a pergunta discursiva...</p>'}
+            </div>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 25px;">
+            <div>
+                <label style="font-weight: 700; color: #4b5563; display: block; margin-bottom: 6px;">
+                    <i class="fas fa-list-ol"></i> Linhas para resposta:
+                </label>
+                <input type="number" min="3" max="30" id="linhasResposta-${index}" class="form-control"
+                       value="${questao.linhasResposta || 8}"
+                       style="width: 100%; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px;">
+            </div>
+            <div>
+                <label style="font-weight: 700; color: #4b5563; display: block; margin-bottom: 6px;">
+                    <i class="fas fa-star"></i> Pontuação máxima:
+                </label>
+                <input type="number" min="1" max="100" id="pontuacaoMaxima-${index}" class="form-control"
+                       value="${questao.pontuacaoMaxima || 10}"
+                       style="width: 100%; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px;">
+            </div>
+        </div>
+        <div style="margin-bottom: 25px;">
+            <label style="font-weight: 700; color: #4b5563; font-size: 1.1rem; display: block; margin-bottom: 15px;">
+                <i class="fas fa-check-double"></i> Resposta Esperada (modelo para correção):
+            </label>
+            <div id="editor-resposta-esperada-${index}" class="editor-ckeditor" style="min-height: 120px; border: 1px solid #d1d5db; border-radius: 8px; overflow: hidden;">
+                ${questao.respostaEsperada || '<p>Descreva aqui o que o aluno precisa responder para ganhar a nota máxima...</p>'}
+            </div>
+        </div>
+        <div style="margin-bottom: 25px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <label style="font-weight: 700; color: #4b5563;">
+                    <i class="fas fa-key"></i> Palavras-chave (sugestão de correção):
+                </label>
+                <button onclick="EditorAdmin.adicionarPalavraChave(${index})" 
+                        style="padding: 6px 12px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
+                    <i class="fas fa-plus"></i> Adicionar
+                </button>
+            </div>
+            <div id="container-palavras-${index}" style="display: flex; flex-wrap: wrap; gap: 8px; min-height: 40px; padding: 8px; background: #f9fafb; border: 1px dashed #d1d5db; border-radius: 8px;">
+                ${palavras || '<span style="color: #9ca3af; font-size: 0.9rem;">Nenhuma palavra-chave cadastrada</span>'}
+            </div>
+        </div>
+        <div style="margin-bottom: 20px;">
+            <label style="font-weight: 700; color: #4b5563; font-size: 1.1rem; display: block; margin-bottom: 15px;">
+                <i class="fas fa-lightbulb"></i> Explicação / Critérios de correção (Opcional):
+            </label>
+            <div id="editor-explicacao-${index}" class="editor-ckeditor" style="min-height: 120px; border: 1px solid #d1d5db; border-radius: 8px; overflow: hidden;">
+                ${questao.explicacao || '<p>O que a resposta deve conter para ser considerada completa...</p>'}
+            </div>
+        </div>
+    `;
+}
+
+// ============================================
+// RENDER — GERAL (mostra questão)
+// ============================================
+async function mostrarQuestaoEditor(index) {
+    if (!questoesParaEditar[index]) return;
+
+    const container = document.getElementById('containerEditorQuestoes');
+    if (!container) return;
+
+    const questao = questoesParaEditar[index];
+    const questaoId = `questao-${index}`;
+    const isDisc = _isDiscursiva(questao);
+
+    document.querySelectorAll('.btn-navegacao-questao').forEach(btn => {
+        btn.style.background = 'white';
+        btn.style.borderColor = btn.title === 'Discursiva' ? '#f59e0b' : '#e5e7eb';
+        btn.style.color = '#4b5563';
+    });
+
+    const btnAtivo = document.querySelector(`.btn-navegacao-questao[data-index="${index}"]`);
+    if (btnAtivo) {
+        btnAtivo.style.background = isDisc ? '#f59e0b' : '#4f46e5';
+        btnAtivo.style.borderColor = isDisc ? '#f59e0b' : '#4f46e5';
+        btnAtivo.style.color = 'white';
+    }
+
+    const badgeTipo = isDisc
+        ? `<span style="background: #f59e0b; color: white; padding: 2px 10px; border-radius: 12px; font-size: 0.85rem;">
+              <i class="fas fa-pen-fancy"></i> Discursiva
+           </span>`
+        : `<span style="background: #4f46e5; color: white; padding: 2px 10px; border-radius: 12px; font-size: 0.85rem;">
+              <i class="fas fa-list-ul"></i> Múltipla Escolha
+           </span>`;
+
+    const corpo = isDisc
+        ? _renderEditorDiscursiva(index, questao)
+        : _renderEditorMC(index, questao);
+
+    const html = `
+        <div id="${questaoId}" class="editor-questao-container" data-tipo="${questao.tipo}" style="max-width: 900px; margin: 0 auto;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 25px; padding-bottom: 15px; border-bottom: 2px solid #e5e7eb;">
+                <div>
+                    <h3 style="margin: 0; color: #4b5563; display: flex; align-items: center; gap: 10px;">
+                        <span style="background: ${isDisc ? '#f59e0b' : '#4f46e5'}; color: white; padding: 2px 12px; border-radius: 12px; font-size: 1rem;">
+                            Questão ${index + 1}
+                        </span>
+                        ${badgeTipo}
+                        <span style="font-size: 0.9rem; color: #6b7280;">
+                            (${index + 1} de ${questoesParaEditar.length})
+                        </span>
+                    </h3>
+                </div>
+                <div style="display: flex; gap: 10px;">
+                    <button onclick="EditorAdmin.alternarTipoQuestao(${index})" 
+                            title="${isDisc ? 'Converter para múltipla escolha' : 'Converter para discursiva'}"
+                            style="padding: 8px 12px; background: #e0e7ff; color: #3730a3; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px;">
+                        <i class="fas fa-exchange-alt"></i>
+                    </button>
+                    <button onclick="EditorAdmin.removerQuestaoEditor(${index})" 
+                            style="padding: 8px 12px; background: #fee2e2; color: #dc2626; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px;">
+                        <i class="fas fa-trash"></i> Remover
+                    </button>
+                    ${index > 0 ? `
+                        <button onclick="EditorAdmin.moverQuestaoEditor(${index}, 'cima')" 
+                                style="padding: 8px 12px; background: #e5e7eb; color: #4b5563; border: none; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                            <i class="fas fa-arrow-up"></i>
+                        </button>
+                    ` : ''}
+                    ${index < questoesParaEditar.length - 1 ? `
+                        <button onclick="EditorAdmin.moverQuestaoEditor(${index}, 'baixo')" 
+                                style="padding: 8px 12px; background: #e5e7eb; color: #4b5563; border: none; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                            <i class="fas fa-arrow-down"></i>
+                        </button>
+                    ` : ''}
+                </div>
+            </div>
+            ${corpo}
+            <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e5e7eb;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px;">
+                    <div>
+                        <label style="display: block; margin-bottom: 8px; font-weight: 600; color: #4b5563;">
+                            <i class="fas fa-chart-line"></i> Dificuldade:
+                        </label>
+                        <select id="dificuldade-questao-${index}" class="form-control" style="width: 100%;">
+                            <option value="facil" ${questao.dificuldade === 'facil' ? 'selected' : ''}>Fácil</option>
+                            <option value="media" ${!questao.dificuldade || questao.dificuldade === 'media' ? 'selected' : ''}>Médio</option>
+                            <option value="dificil" ${questao.dificuldade === 'dificil' ? 'selected' : ''}>Difícil</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display: block; margin-bottom: 8px; font-weight: 600; color: #4b5563;">
+                            <i class="fas fa-tags"></i> Tópicos (separados por vírgula):
+                        </label>
+                        <input type="text" 
+                            id="tags-questao-${index}" 
+                            class="form-control" 
+                            value="${questao.tags ? questao.tags.join(', ') : ''}"
+                            placeholder="Ex: matemática, álgebra, equações">
+                    </div>
+                </div>
+            </div>
+            ${questao.imagens && questao.imagens.length > 0 ? `
+                <div style="margin-top: 25px; padding-top: 20px; border-top: 1px solid #e5e7eb;">
+                    <h4 style="color: #4b5563; margin-bottom: 15px; display: flex; align-items: center; gap: 10px;">
+                        <i class="fas fa-images"></i> Imagens desta Questão
+                    </h4>
+                    <div id="galeria-imagens-${index}" style="display: flex; flex-wrap: wrap; gap: 15px;">
+                        ${questao.imagens.map((img, imgIndex) => `
+                            <div style="position: relative; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; width: 120px;">
+                                <img src="${img.url || img}" style="width: 100%; height: 80px; object-fit: cover;">
+                                <div style="padding: 8px; background: #f8fafc; font-size: 0.8rem; color: #6b7280; word-break: break-all;">
+                                    ${img.nome || `Imagem ${imgIndex + 1}`}
+                                </div>
+                                <button onclick="EditorAdmin.removerImagemQuestao(${index}, ${imgIndex})" 
+                                        style="position: absolute; top: 5px; right: 5px; background: rgba(239, 68, 68, 0.9); color: white; border: none; border-radius: 50%; width: 24px; height: 24px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.8rem;">
+                                    <i class="fas fa-times"></i>
+                                </button>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            ` : ''}
+            <div style="display: flex; justify-content: space-between; margin-top: 40px; padding-top: 20px; border-top: 1px solid #e5e7eb;">
+                ${index > 0 ? `
+                    <button onclick="EditorAdmin.mostrarQuestaoEditor(${index - 1})" 
+                            style="padding: 10px 20px; background: #e5e7eb; color: #4b5563; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                        <i class="fas fa-arrow-left"></i> Questão Anterior
+                    </button>
+                ` : '<div></div>'}
+                ${index < questoesParaEditar.length - 1 ? `
+                    <button onclick="EditorAdmin.mostrarQuestaoEditor(${index + 1})" 
+                            style="padding: 10px 20px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                        Próxima Questão <i class="fas fa-arrow-right"></i>
+                    </button>
+                ` : '<div></div>'}
+            </div>
+        </div>
+    `;
+
+    container.innerHTML = html;
+    await inicializarEditoresQuestao(index);
+
+    if (typeof MathJax !== 'undefined' && MathJax.typesetPromise) {
+        MathJax.typesetPromise();
+    }
+}
+
+// ============================================
+// INICIALIZAR EDITORES
+// ============================================
+async function inicializarEditoresQuestao(index) {
+    try {
+        const questao = questoesParaEditar[index];
+        if (!questao) return;
+
+        const isDisc = _isDiscursiva(questao);
+
+        const perguntaElement = document.getElementById(`editor-pergunta-${index}`);
+        if (perguntaElement) {
+            perguntaElement.setAttribute('contenteditable', 'true');
+            perguntaElement.style.cssText = `
+                min-height: 150px;
+                border: 1px solid #d1d5db;
+                border-radius: 8px;
+                padding: 15px;
+                background: white;
+                outline: none;
+                overflow-y: auto;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                font-size: 1rem;
+                line-height: 1.5;
+            `;
+            perguntaElement.addEventListener('input', function() {
+                questao.pergunta = this.innerHTML;
+            });
+            adicionarBarraFerramentas(perguntaElement, index, 'pergunta');
+        }
+
+        if (isDisc) {
+            const respElement = document.getElementById(`editor-resposta-esperada-${index}`);
+            if (respElement) {
+                respElement.setAttribute('contenteditable', 'true');
+                respElement.style.cssText = `
+                    min-height: 120px;
+                    border: 1px solid #d1d5db;
+                    border-radius: 8px;
+                    padding: 15px;
+                    background: white;
+                    outline: none;
+                    overflow-y: auto;
+                    font-size: 0.95rem;
+                    line-height: 1.5;
+                `;
+                respElement.addEventListener('input', function() {
+                    questao.respostaEsperada = this.innerHTML;
+                });
+                adicionarBarraFerramentas(respElement, index, 'resposta-esperada');
+            }
+
+            const linhasInput = document.getElementById(`linhasResposta-${index}`);
+            if (linhasInput) {
+                linhasInput.addEventListener('input', function() {
+                    let v = parseInt(this.value, 10);
+                    if (isNaN(v)) v = 8;
+                    questao.linhasResposta = Math.max(3, Math.min(30, v));
+                });
+            }
+            const pontInput = document.getElementById(`pontuacaoMaxima-${index}`);
+            if (pontInput) {
+                pontInput.addEventListener('input', function() {
+                    let v = parseInt(this.value, 10);
+                    if (isNaN(v)) v = 10;
+                    questao.pontuacaoMaxima = Math.max(1, Math.min(100, v));
+                });
+            }
+        } else {
+            const opcoes = questao.opcoes || [];
+            for (let opcaoIndex = 0; opcaoIndex < opcoes.length; opcaoIndex++) {
+                const opcaoElement = document.getElementById(`editor-opcao-${index}-${opcaoIndex}`);
+                if (opcaoElement) {
+                    opcaoElement.setAttribute('contenteditable', 'true');
+                    opcaoElement.style.cssText = `
+                        min-height: 100px;
+                        padding: 15px;
+                        outline: none;
+                        font-size: 0.95rem;
+                        line-height: 1.5;
+                    `;
+                    opcaoElement.addEventListener('input', function() {
+                        if (questao.opcoes && questao.opcoes[opcaoIndex] !== undefined) {
+                            questao.opcoes[opcaoIndex] = this.innerHTML;
+                        }
+                    });
+                }
+            }
+        }
+
+        const explicacaoElement = document.getElementById(`editor-explicacao-${index}`);
+        if (explicacaoElement) {
+            explicacaoElement.setAttribute('contenteditable', 'true');
+            explicacaoElement.style.cssText = `
+                min-height: 120px;
+                border: 1px solid #d1d5db;
+                border-radius: 8px;
+                padding: 15px;
+                background: white;
+                outline: none;
+                overflow-y: auto;
+                font-size: 0.95rem;
+                line-height: 1.5;
+            `;
+            explicacaoElement.addEventListener('input', function() {
+                questao.explicacao = this.innerHTML;
+            });
+            adicionarBarraFerramentas(explicacaoElement, index, 'explicacao');
+        }
+
+        configurarControlesQuestao(index);
+
+    } catch (error) {
+        console.error('❌ Erro ao inicializar editores:', error);
+        mostrarAlertaEditor('⚠️ Editores configurados em modo básico.', 'warning');
+    }
+}
+
+// ============================================
+// BARRA DE FERRAMENTAS
+// ============================================
+function adicionarBarraFerramentas(elementoEditor, questaoIndex, tipo) {
+    const toolbar = document.createElement('div');
+    toolbar.style.cssText = `
+        display: flex; gap: 5px; padding: 8px; background: #f8fafc;
+        border-bottom: 1px solid #e5e7eb; border-radius: 8px 8px 0 0; flex-wrap: wrap;
+    `;
+
+    const botoes = [
+        { icon: 'bold', title: 'Negrito', cmd: 'bold' },
+        { icon: 'italic', title: 'Itálico', cmd: 'italic' },
+        { icon: 'underline', title: 'Sublinhado', cmd: 'underline' },
+        { icon: 'list-ul', title: 'Lista', cmd: 'insertUnorderedList' },
+        { icon: 'list-ol', title: 'Lista numerada', cmd: 'insertOrderedList' },
+        { icon: 'link', title: 'Link', cmd: 'createLink' },
+        { icon: 'image', title: 'Imagem', onclick: () => inserirImagemQuestao(questaoIndex, tipo) }
+    ];
+
+    botoes.forEach(botao => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.title = botao.title;
+        btn.innerHTML = `<i class="fas fa-${botao.icon}"></i>`;
+        btn.style.cssText = `
+            width: 32px; height: 32px; border: 1px solid #d1d5db; background: white;
+            border-radius: 4px; cursor: pointer; display: flex; align-items: center;
+            justify-content: center; color: #4b5563; transition: all 0.2s;
+        `;
+        btn.addEventListener('mouseenter', () => { btn.style.background = '#f3f4f6'; });
+        btn.addEventListener('mouseleave', () => { btn.style.background = 'white'; });
+        if (botao.onclick) {
+            btn.addEventListener('click', botao.onclick);
+        } else {
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                elementoEditor.focus();
+                document.execCommand(botao.cmd, false, null);
+            });
+        }
+        toolbar.appendChild(btn);
+    });
+
+    elementoEditor.parentNode.insertBefore(toolbar, elementoEditor);
+    elementoEditor.addEventListener('focus', () => { toolbar.style.display = 'flex'; });
+    elementoEditor.addEventListener('blur', () => {
+        setTimeout(() => {
+            if (!toolbar.contains(document.activeElement) && document.activeElement !== elementoEditor) {
+                toolbar.style.display = 'none';
+            }
+        }, 200);
+    });
+    toolbar.style.display = 'none';
+}
+
+function configurarControlesQuestao(index) {
+    const selectDificuldade = document.getElementById(`dificuldade-questao-${index}`);
+    if (selectDificuldade) {
+        selectDificuldade.addEventListener('change', function() {
+            if (questoesParaEditar[index]) questoesParaEditar[index].dificuldade = this.value;
+        });
+    }
+    const inputTags = document.getElementById(`tags-questao-${index}`);
+    if (inputTags) {
+        inputTags.addEventListener('input', function() {
+            if (questoesParaEditar[index]) {
+                questoesParaEditar[index].tags =
+                    this.value.split(',').map(t => t.trim()).filter(Boolean);
+            }
+        });
+    }
+}
+
+function destruirEditoresQuestao(index) {
+    const perguntaEditor = document.getElementById(`editor-pergunta-${index}`);
+    if (perguntaEditor) perguntaEditor.removeEventListener('input', perguntaEditor._listener);
+    const explicacaoEditor = document.getElementById(`editor-explicacao-${index}`);
+    if (explicacaoEditor) explicacaoEditor.removeEventListener('input', explicacaoEditor._listener);
+}
+
+// ============================================
+// ADICIONAR QUESTÕES
+// ============================================
+function adicionarNovaQuestaoEditor() {
+    questoesParaEditar.push({
+        tipo: 'multipla_escolha',
+        pergunta: '<p>Digite aqui a nova pergunta...</p>',
+        opcoes: ['<p>Resposta correta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>'],
+        respostaCorreta: 0,
+        explicacao: '<p>Explique por que esta resposta está correta...</p>',
+        dificuldade: 'media',
+        tags: [], imagens: [], temLatex: false
+    });
+    carregarNavegacaoQuestoes();
+    const novoIndex = questoesParaEditar.length - 1;
+    mostrarQuestaoEditor(novoIndex);
+    const container = document.getElementById('containerEditorQuestoes');
+    if (container) container.scrollTop = 0;
+}
+
+function adicionarNovaQuestaoDiscursiva() {
+    questoesParaEditar.push({
+        tipo: 'discursiva',
+        pergunta: '<p>Digite aqui a pergunta discursiva...</p>',
+        respostaEsperada: '<p>Resposta esperada (modelo para correção)...</p>',
+        palavrasChave: [],
+        pontuacaoMaxima: 10,
+        linhasResposta: 8,
+        explicacao: '<p>O que a resposta deve conter para ser considerada completa...</p>',
+        dificuldade: 'media',
+        tags: [], imagens: [], temLatex: false
+    });
+    carregarNavegacaoQuestoes();
+    const novoIndex = questoesParaEditar.length - 1;
+    mostrarQuestaoEditor(novoIndex);
+    const container = document.getElementById('containerEditorQuestoes');
+    if (container) container.scrollTop = 0;
+}
+
+// ============================================
+// ALTERNAR TIPO
+// ============================================
+function alternarTipoQuestao(index) {
+    const q = questoesParaEditar[index];
+    if (!q) return;
+
+    if (_isDiscursiva(q)) {
+        if (!confirm('Converter para múltipla escolha? A resposta esperada vira explicação.')) return;
+        questoesParaEditar[index] = {
+            tipo: 'multipla_escolha',
+            pergunta: q.pergunta,
+            explicacao: q.explicacao || (q.respostaEsperada ? `<p><strong>Resposta modelo:</strong> ${q.respostaEsperada}</p>` : ''),
+            dificuldade: q.dificuldade,
+            tags: q.tags || [], imagens: q.imagens || [], temLatex: q.temLatex || false,
+            _id: q._id,
+            opcoes: ['<p>Resposta correta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>'],
+            respostaCorreta: 0
+        };
+    } else {
+        if (!confirm('Converter para discursiva? As alternativas serão descartadas.')) return;
+        questoesParaEditar[index] = {
+            tipo: 'discursiva',
+            pergunta: q.pergunta,
+            explicacao: q.explicacao || '',
+            dificuldade: q.dificuldade,
+            tags: q.tags || [], imagens: q.imagens || [], temLatex: q.temLatex || false,
+            _id: q._id,
+            respostaEsperada: '<p>Descreva a resposta esperada...</p>',
+            palavrasChave: [],
+            pontuacaoMaxima: 10,
+            linhasResposta: 8
+        };
+    }
+
+    carregarNavegacaoQuestoes();
+    mostrarQuestaoEditor(index);
+}
+
+// ============================================
+// REMOVER / MOVER
+// ============================================
+async function removerQuestaoEditor(index) {
+    if (!questoesParaEditar || questoesParaEditar.length === 0) return;
+    if (index < 0 || index >= questoesParaEditar.length) return;
+    if (questoesParaEditar.length <= 1) {
+        mostrarAlertaEditor('❌ A prova deve ter pelo menos uma questão.', 'error');
+        return;
+    }
+
+    const confirmacao = await confirm(`Remover a Questão ${index + 1}?`);
+    if (!confirmacao) return;
+
+    limparEditoresQuestao(index);
+    questoesParaEditar.splice(index, 1);
+    atualizarNavegacaoQuestoes();
+
+    const novaIndex = index > 0 ? index - 1 : 0;
+    mostrarQuestaoEditor(novaIndex);
+    mostrarAlertaEditor('✅ Questão removida.', 'success');
+}
+
+function atualizarNavegacaoQuestoes() {
+    const container = document.getElementById('navegacaoQuestoes');
+    if (!container) return;
+
+    let html = '';
+    questoesParaEditar.forEach((questao, index) => {
+        const temImagem = questao.imagens && questao.imagens.length > 0;
+        const temLatex = questao.temLatex;
+        const isDisc = _isDiscursiva(questao);
+        html += `
+            <button onclick="EditorAdmin.mostrarQuestaoEditor(${index})" 
+                    class="btn-navegacao-questao" data-index="${index}"
+                    title="${isDisc ? 'Discursiva' : 'Múltipla escolha'}"
+                    style="padding: 8px 12px; background: white; border: 2px solid ${isDisc ? '#f59e0b' : '#e5e7eb'}; border-radius: 6px; cursor: pointer; font-weight: 600; color: #4b5563; min-width: 40px; display: flex; align-items: center; gap: 5px; white-space: nowrap;">
+                ${index + 1}
+                ${isDisc ? '<i class="fas fa-pen-fancy" style="color: #f59e0b; font-size: 0.8rem;"></i>' : ''}
+                ${temImagem ? '<i class="fas fa-image" style="color: #8b5cf6; font-size: 0.8rem;"></i>' : ''}
+                ${temLatex ? '<i class="fas fa-square-root-alt" style="color: #ef4444; font-size: 0.8rem;"></i>' : ''}
+            </button>
+        `;
+    });
+
+    html += `
+        <button onclick="EditorAdmin.adicionarNovaQuestaoEditor()" style="padding: 8px 12px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; white-space: nowrap;"><i class="fas fa-plus"></i> MC</button>
+        <button onclick="EditorAdmin.adicionarNovaQuestaoDiscursiva()" style="padding: 8px 12px; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; white-space: nowrap;"><i class="fas fa-pen-fancy"></i> Disc</button>
+    `;
+
+    container.innerHTML = html;
+
+    const questaoAtiva = document.querySelector('.editor-questao-container');
+    if (questaoAtiva && questaoAtiva.id) {
+        const match = questaoAtiva.id.match(/questao-(\d+)/);
+        if (match) {
+            const indexAtivo = parseInt(match[1]);
+            const btnAtivo = container.querySelector(`[data-index="${indexAtivo}"]`);
+            if (btnAtivo) {
+                const isDisc = _isDiscursiva(questoesParaEditar[indexAtivo]);
+                btnAtivo.style.background = isDisc ? '#f59e0b' : '#4f46e5';
+                btnAtivo.style.borderColor = isDisc ? '#f59e0b' : '#4f46e5';
+                btnAtivo.style.color = 'white';
+            }
+        }
+    }
+}
+
+function limparEditoresQuestao(index) {
+    const ids = [
+        `editor-pergunta-${index}`, `editor-explicacao-${index}`,
+        `editor-resposta-esperada-${index}`
+    ];
+    const questao = questoesParaEditar[index];
+    if (questao && questao.opcoes) {
+        for (let i = 0; i < questao.opcoes.length; i++) ids.push(`editor-opcao-${index}-${i}`);
+    }
+    ids.forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.parentNode) {
+            const clone = el.cloneNode(false);
+            el.parentNode.replaceChild(clone, el);
+        }
+    });
+    [`dificuldade-questao-${index}`, `tags-questao-${index}`].forEach(id => {
+        const controle = document.getElementById(id);
+        if (controle) controle.replaceWith(controle.cloneNode(true));
+    });
+}
+
+function moverQuestaoEditor(index, direcao) {
+    if (direcao === 'cima' && index > 0) {
+        destruirEditoresQuestao(index);
+        destruirEditoresQuestao(index - 1);
+        const temp = questoesParaEditar[index];
+        questoesParaEditar[index] = questoesParaEditar[index - 1];
+        questoesParaEditar[index - 1] = temp;
+        carregarNavegacaoQuestoes();
+        mostrarQuestaoEditor(index - 1);
+    } else if (direcao === 'baixo' && index < questoesParaEditar.length - 1) {
+        destruirEditoresQuestao(index);
+        destruirEditoresQuestao(index + 1);
+        const temp = questoesParaEditar[index];
+        questoesParaEditar[index] = questoesParaEditar[index + 1];
+        questoesParaEditar[index + 1] = temp;
+        carregarNavegacaoQuestoes();
+        mostrarQuestaoEditor(index + 1);
+    }
+}
+
+// ============================================
+// OPÇÕES MC
+// ============================================
+function marcarOpcaoCorreta(questaoIndex, opcaoIndex) {
+    if (_isDiscursiva(questoesParaEditar[questaoIndex])) return;
+    if (!questoesParaEditar[questaoIndex]) return;
+    questoesParaEditar[questaoIndex].respostaCorreta = opcaoIndex;
+    const opcaoElement = document.querySelector(`#container-opcoes-${questaoIndex} .opcao-editor[data-opcao-index="${opcaoIndex}"]`);
+    if (!opcaoElement) return;
+    document.querySelectorAll(`#container-opcoes-${questaoIndex} .opcao-editor`).forEach(el => {
+        el.style.borderColor = '#e5e7eb';
+        el.style.background = 'white';
+        const btn = el.querySelector('button');
+        if (btn) {
+            btn.style.background = '#e5e7eb';
+            btn.style.color = '#4b5563';
+            btn.innerHTML = 'Marcar como correta';
+        }
+    });
+    opcaoElement.style.borderColor = '#10b981';
+    opcaoElement.style.background = '#f0fdf4';
+    const btnCorreta = opcaoElement.querySelector('button');
+    if (btnCorreta) {
+        btnCorreta.style.background = '#10b981';
+        btnCorreta.style.color = 'white';
+        btnCorreta.innerHTML = '<i class="fas fa-check-circle"></i> Correta';
+    }
+}
+
+function adicionarOpcaoAvancada(questaoIndex) {
+    if (_isDiscursiva(questoesParaEditar[questaoIndex])) {
+        mostrarAlertaEditor('❌ Questão discursiva não tem alternativas.', 'error');
+        return;
+    }
+    const q = questoesParaEditar[questaoIndex];
+    if (!q) return;
+    if (q.opcoes.length >= 5) {
+        mostrarAlertaEditor('❌ Limite de 5 opções.', 'error');
+        return;
+    }
+    const novaLetra = String.fromCharCode(65 + q.opcoes.length);
+    q.opcoes.push(`<p>Texto da opção ${novaLetra}...</p>`);
+    mostrarQuestaoEditor(questaoIndex);
+}
+
+function removerOpcaoAvancada(questaoIndex, opcaoIndex) {
+    if (_isDiscursiva(questoesParaEditar[questaoIndex])) return;
+    const q = questoesParaEditar[questaoIndex];
+    if (!q || q.opcoes.length <= 2) return;
+    if (opcaoIndex === q.respostaCorreta) q.respostaCorreta = 0;
+    else if (opcaoIndex < q.respostaCorreta) q.respostaCorreta--;
+    q.opcoes.splice(opcaoIndex, 1);
+    mostrarQuestaoEditor(questaoIndex);
+}
+
+// ============================================
+// PALAVRAS-CHAVE
+// ============================================
+function adicionarPalavraChave(index) {
+    const q = questoesParaEditar[index];
+    if (!_isDiscursiva(q)) return;
+    const palavra = prompt('Digite a palavra-chave:');
+    if (!palavra) return;
+    const limpa = palavra.trim();
+    if (!limpa) return;
+    if (!Array.isArray(q.palavrasChave)) q.palavrasChave = [];
+    if (q.palavrasChave.some(p => String(p).toLowerCase() === limpa.toLowerCase())) {
+        mostrarAlertaEditor('⚠️ Já cadastrada.', 'warning');
+        return;
+    }
+    q.palavrasChave.push(limpa);
+    mostrarQuestaoEditor(index);
+}
+
+function removerPalavraChave(index, palavraIndex) {
+    const q = questoesParaEditar[index];
+    if (!_isDiscursiva(q) || !Array.isArray(q.palavrasChave)) return;
+    q.palavrasChave.splice(palavraIndex, 1);
+    mostrarQuestaoEditor(index);
+}
+
+// ============================================
+// IMAGENS
+// ============================================
+function getEditorId(questaoIndex, tipo, opcaoIndex = null) {
+    if (tipo === 'pergunta') return `editor-pergunta-${questaoIndex}`;
+    if (tipo === 'opcao' && opcaoIndex !== null) return `editor-opcao-${questaoIndex}-${opcaoIndex}`;
+    if (tipo === 'explicacao') return `editor-explicacao-${questaoIndex}`;
+    if (tipo === 'resposta-esperada') return `editor-resposta-esperada-${questaoIndex}`;
+    return null;
+}
+
+function inserirImagemQuestao(questaoIndex, tipo, opcaoIndex = null) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*,.jpg,.jpeg,.png,.gif,.webp';
+    input.style.display = 'none';
+    document.body.appendChild(input);
+
+    input.onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) { input.remove(); return; }
+        if (file.size > 5 * 1024 * 1024) {
+            mostrarAlertaEditor('❌ Máximo 5MB.', 'error'); input.remove(); return;
+        }
+        const tiposPermitidos = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+        if (!tiposPermitidos.includes(file.type)) {
+            mostrarAlertaEditor('❌ Tipo não suportado.', 'error'); input.remove(); return;
+        }
+        try {
+            mostrarAlertaEditor('📤 Enviando imagem...', 'info');
+            const token = localStorage.getItem('auth_token');
+            if (!token) throw new Error('Token não encontrado');
+            const formData = new FormData();
+            formData.append('imagem', file);
+            const response = await fetch('/api/upload/imagem', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}` },
+                body: formData
+            });
+            if (!response.ok) throw new Error(`Erro ${response.status}`);
+            const data = await response.json();
+            if (!data.success) throw new Error(data.error || 'Erro upload');
+
+            let editorElement;
+            if (tipo === 'pergunta') editorElement = document.getElementById(`editor-pergunta-${questaoIndex}`);
+            else if (tipo === 'opcao' && opcaoIndex !== null) editorElement = document.getElementById(`editor-opcao-${questaoIndex}-${opcaoIndex}`);
+            else if (tipo === 'explicacao') editorElement = document.getElementById(`editor-explicacao-${questaoIndex}`);
+            else if (tipo === 'resposta-esperada') editorElement = document.getElementById(`editor-resposta-esperada-${questaoIndex}`);
+            if (!editorElement) throw new Error('Editor não encontrado');
+
+            editorElement.focus();
+            const img = document.createElement('img');
+            img.src = data.url;
+            img.alt = data.nome;
+            img.style.cssText = 'max-width: 100%; max-height: 300px; display: block; margin: 10px 0; border-radius: 4px; border: 1px solid #e5e7eb;';
+            editorElement.appendChild(img);
+            editorElement.appendChild(document.createElement('br'));
+
+            const questao = questoesParaEditar[questaoIndex];
+            if (!questao.imagens) questao.imagens = [];
+            questao.imagens.push({
+                url: data.url, nome: data.nome,
+                nomeArquivo: data.nomeArquivo, tamanho: data.tamanho,
+                tipo: data.tipo, posicao: tipo, opcaoIndex
+            });
+            atualizarGaleriaImagens(questaoIndex);
+            mostrarAlertaEditor('✅ Imagem adicionada.', 'success');
+        } catch (err) {
+            console.error('❌ Erro no upload:', err);
+            mostrarAlertaEditor(`❌ Erro: ${err.message}`, 'error');
+        } finally {
+            setTimeout(() => { if (input.parentNode) input.remove(); }, 100);
+        }
+    };
+    input.click();
+}
+
+async function removerImagemQuestao(questaoIndex, imgIndex) {
+    if (!await confirm('Remover esta imagem?')) return;
+    const q = questoesParaEditar[questaoIndex];
+    if (!q || !q.imagens || !q.imagens[imgIndex]) return;
+    try {
+        const rem = q.imagens[imgIndex];
+        q.imagens.splice(imgIndex, 1);
+        const editores = [
+            document.getElementById(`editor-pergunta-${questaoIndex}`),
+            document.getElementById(`editor-explicacao-${questaoIndex}`),
+            document.getElementById(`editor-resposta-esperada-${questaoIndex}`)
+        ];
+        if (q.opcoes) {
+            for (let i = 0; i < q.opcoes.length; i++) {
+                const el = document.getElementById(`editor-opcao-${questaoIndex}-${i}`);
+                if (el) editores.push(el);
+            }
+        }
+        editores.forEach(editor => {
+            if (editor) editor.querySelectorAll('img').forEach(img => {
+                if (img.src.includes(rem.url) || img.src.endsWith(rem.nomeArquivo || '') || img.src.includes(rem.nome)) img.remove();
+            });
+        });
+        atualizarGaleriaImagens(questaoIndex);
+        mostrarAlertaEditor('🗑️ Imagem removida.', 'success');
+    } catch (error) {
+        console.error('❌ Erro:', error);
+        mostrarAlertaEditor('❌ Erro ao remover imagem', 'error');
+    }
+}
+
+function atualizarGaleriaImagens(questaoIndex) {
+    const q = questoesParaEditar[questaoIndex];
+    if (!q) return;
+    let galeria = document.getElementById(`galeria-imagens-${questaoIndex}`);
+    if (!galeria) {
+        const container = document.getElementById(`questao-${questaoIndex}`);
+        if (!container) return;
+        const div = document.createElement('div');
+        div.id = `galeria-imagens-${questaoIndex}`;
+        div.style.cssText = 'display:flex;flex-wrap:wrap;gap:15px;margin-top:20px;padding-top:20px;border-top:1px solid #e5e7eb;';
+        container.appendChild(div);
+        galeria = div;
+    }
+    if (!q.imagens || q.imagens.length === 0) {
+        galeria.style.display = 'none';
+        galeria.innerHTML = '';
+        return;
+    }
+    galeria.style.display = 'flex';
+    galeria.innerHTML = q.imagens.map((img, i) => {
+        const nome = (img.nome || `Imagem ${i + 1}`);
+        const nomeTrunc = nome.length > 15 ? nome.substring(0, 15) + '...' : nome;
+        let badge = '';
+        if (img.posicao === 'pergunta') badge = '<span style="background:#3b82f6;color:white;padding:2px 6px;border-radius:4px;font-size:0.7rem;">Pergunta</span>';
+        else if (img.posicao === 'opcao') badge = `<span style="background:#8b5cf6;color:white;padding:2px 6px;border-radius:4px;font-size:0.7rem;">Opção ${String.fromCharCode(65 + (img.opcaoIndex || 0))}</span>`;
+        else if (img.posicao === 'explicacao') badge = '<span style="background:#10b981;color:white;padding:2px 6px;border-radius:4px;font-size:0.7rem;">Explicação</span>';
+        else if (img.posicao === 'resposta-esperada') badge = '<span style="background:#f59e0b;color:white;padding:2px 6px;border-radius:4px;font-size:0.7rem;">Resposta</span>';
+        return `
+            <div style="border:1px solid #e5e7eb;border-radius:8px;overflow:hidden;width:140px;background:#f8fafc;">
+                <div style="height:100px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;">
+                    <img src="${img.url}" style="max-width:100%;max-height:100px;object-fit:contain;" alt="${nome}">
+                </div>
+                <div style="padding:8px;">
+                    <div style="font-size:0.8rem;color:#4b5563;font-weight:600;margin-bottom:4px;word-break:break-all;">${nomeTrunc}</div>
+                    <div style="margin-bottom:8px;">${badge}</div>
+                    <button onclick="EditorAdmin.removerImagemQuestao(${questaoIndex}, ${i})" style="width:100%;padding:4px 8px;background:#ef4444;color:white;border:none;border-radius:4px;cursor:pointer;font-size:0.75rem;">
+                        <i class="fas fa-trash"></i> Remover
+                    </button>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function inserirTabelaQuestao(questaoIndex) {
+    const linhas = parseInt(prompt('Número de linhas:', '3')) || 3;
+    const colunas = parseInt(prompt('Número de colunas:', '2')) || 2;
+    const el = document.getElementById(`editor-pergunta-${questaoIndex}`);
+    if (!el) return;
+    let html = '<table border="1" style="border-collapse:collapse;width:100%;"><tbody>';
+    for (let i = 0; i < linhas; i++) {
+        html += '<tr>';
+        for (let j = 0; j < colunas; j++) {
+            html += `<td style="padding:6px;min-width:40px;">${i === 0 ? 'Cabeçalho' : ''}</td>`;
+        }
+        html += '</tr>';
+    }
+    html += '</tbody></table>';
+    el.focus();
+    document.execCommand('insertHTML', false, html);
+    questoesParaEditar[questaoIndex].pergunta = el.innerHTML;
+}
+
+function inserirFormulaMatematica(questaoIndex) {
+    const formula = prompt('Fórmula LaTeX (ex: \\frac{a}{b} ou x^2):');
+    if (!formula) return;
+    const el = document.getElementById(`editor-pergunta-${questaoIndex}`);
+    if (!el) return;
+    el.focus();
+    document.execCommand('insertHTML', false, `\\(${formula}\\)`);
+    questoesParaEditar[questaoIndex].pergunta = el.innerHTML;
+}
+
+// ============================================
+// VISUALIZAR
+// ============================================
+function visualizarProvaEditada() {
+    coletarDadosQuestoesEditadas();
+    let modal = document.getElementById('modalVisualizacaoEditada');
+    if (!modal) {
+        modal = document.createElement('div');
+        modal.className = 'modal';
+        modal.id = 'modalVisualizacaoEditada';
+        document.body.appendChild(modal);
+    }
+
+    let html = '<div style="max-width:800px;margin:0 auto;padding:20px;">';
+    html += '<h2 style="color:#4b5563;margin-bottom:20px;">Pré-visualização da Prova Editada</h2>';
+    questoesParaEditar.forEach((q, i) => {
+        const isDisc = _isDiscursiva(q);
+        const badge = isDisc
+            ? '<span style="background:#f59e0b;color:white;padding:2px 8px;border-radius:10px;font-size:.75rem;margin-left:8px;">DISCURSIVA</span>'
+            : '<span style="background:#4f46e5;color:white;padding:2px 8px;border-radius:10px;font-size:.75rem;margin-left:8px;">MC</span>';
+        let corpo = '';
+        if (isDisc) {
+            corpo = `
+                <div style="margin:15px 0;">
+                    <div style="font-size:0.9rem;color:#6b7280;margin-bottom:6px;">
+                        <strong>Linhas:</strong> ${q.linhasResposta || 8} &nbsp;•&nbsp;
+                        <strong>Pontuação máx.:</strong> ${q.pontuacaoMaxima || 10}
+                    </div>
+                    ${Array.isArray(q.palavrasChave) && q.palavrasChave.length ? `<div style="font-size:0.85rem;color:#3730a3;"><strong>Palavras-chave:</strong> ${q.palavrasChave.join(', ')}</div>` : ''}
+                    <div style="margin-top:10px;padding:10px;background:#f9fafb;border-left:3px solid #f59e0b;font-size:0.85rem;color:#4b5563;">
+                        <strong>Resposta esperada:</strong> ${_stripHtml(q.respostaEsperada).substring(0, 200) || '(não definida)'}
+                    </div>
+                </div>
+            `;
+        } else {
+            corpo = `
+                <div style="margin:15px 0;">
+                    <strong>Opções:</strong>
+                    <ul style="margin:10px 0 0 20px;">
+                        ${(q.opcoes || []).map((o, oi) => `<li style="color:${oi === q.respostaCorreta ? '#10b981' : '#6b7280'};">
+                            ${String.fromCharCode(65 + oi)}: ${_stripHtml(o).substring(0, 60)}${oi === q.respostaCorreta ? ' ✓' : ''}
+                        </li>`).join('')}
+                    </ul>
+                </div>
+            `;
+        }
+        html += `
+            <div style="margin-bottom:30px;padding:20px;border:1px solid #e5e7eb;border-radius:10px;background:white;">
+                <h3 style="color:#4b5563;margin-bottom:15px;">
+                    <span style="background:${isDisc ? '#f59e0b' : '#4f46e5'};color:white;padding:2px 10px;border-radius:12px;margin-right:10px;">${i + 1}</span>
+                    ${_stripHtml(q.pergunta).substring(0, 100) || 'Pergunta'}...
+                    ${badge}
+                </h3>
+                ${corpo}
+                <div style="font-size:0.9rem;color:#6b7280;margin-top:10px;">
+                    Dificuldade: <span style="font-weight:600;color:#4b5563;">${q.dificuldade || 'Média'}</span>
+                </div>
+            </div>
+        `;
+    });
+    html += '</div>';
+
+    modal.innerHTML = `
+        <div class="modal-content" style="max-width:900px;max-height:90vh;overflow-y:auto;">
+            <div class="modal-header">
+                <h3 style="margin:0;color:var(--gray-800);display:flex;align-items:center;gap:10px;">
+                    <i class="fas fa-eye"></i> Visualização da Prova Editada
+                </h3>
+                <button class="modal-close" onclick="EditorAdmin.fecharModal('modalVisualizacaoEditada')">&times;</button>
+            </div>
+            ${html}
+            <div style="padding:20px;text-align:center;border-top:1px solid #e5e7eb;">
+                <button onclick="EditorAdmin.fecharModal('modalVisualizacaoEditada')" style="padding:10px 30px;background:#4f46e5;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;">Fechar</button>
+            </div>
+        </div>
+    `;
+    modal.style.display = 'flex';
+}
+
+// ============================================
+// COLETAR DADOS
+// ============================================
+function coletarDadosQuestoesEditadas() {
+    questoesParaEditar.forEach((questao, index) => {
+        const isDisc = _isDiscursiva(questao);
+        const perguntaEl = document.getElementById(`editor-pergunta-${index}`);
+        if (perguntaEl) questao.pergunta = perguntaEl.innerHTML;
+
+        if (isDisc) {
+            const respEl = document.getElementById(`editor-resposta-esperada-${index}`);
+            if (respEl) questao.respostaEsperada = respEl.innerHTML;
+            const linhasEl = document.getElementById(`linhasResposta-${index}`);
+            if (linhasEl) {
+                let v = parseInt(linhasEl.value, 10);
+                questao.linhasResposta = isNaN(v) ? 8 : Math.max(3, Math.min(30, v));
+            }
+            const pontEl = document.getElementById(`pontuacaoMaxima-${index}`);
+            if (pontEl) {
+                let v = parseInt(pontEl.value, 10);
+                questao.pontuacaoMaxima = isNaN(v) ? 10 : Math.max(1, Math.min(100, v));
+            }
+        } else {
+            const opcoes = questao.opcoes || [];
+            for (let oi = 0; oi < opcoes.length; oi++) {
+                const el = document.getElementById(`editor-opcao-${index}-${oi}`);
+                if (el) questao.opcoes[oi] = el.innerHTML;
+            }
+        }
+
+        const explEl = document.getElementById(`editor-explicacao-${index}`);
+        if (explEl) questao.explicacao = explEl.innerHTML;
+
+        const selDif = document.getElementById(`dificuldade-questao-${index}`);
+        if (selDif) questao.dificuldade = selDif.value;
+
+        const tagsEl = document.getElementById(`tags-questao-${index}`);
+        if (tagsEl) questao.tags = tagsEl.value.split(',').map(t => t.trim()).filter(Boolean);
+    });
+}
+
+// ============================================
+// SALVAR — EM MEMÓRIA (aplica a TODAS as provas)
+// ============================================
+async function salvarQuestoesEditadasAvancado() {
+    try {
+        coletarDadosQuestoesEditadas();
+
+        for (let i = 0; i < questoesParaEditar.length; i++) {
+            const q = questoesParaEditar[i];
+            const perguntaLimpa = _stripHtml(q.pergunta);
+            if (!perguntaLimpa || perguntaLimpa.length < 5) {
+                mostrarAlertaEditor(`❌ Questão ${i + 1}: pergunta inválida (mín. 5).`, 'error');
+                mostrarQuestaoEditor(i); return;
+            }
+            if (_isDiscursiva(q)) {
+                const respLimpa = _stripHtml(q.respostaEsperada || '');
+                if (!respLimpa || respLimpa.length < 5) {
+                    mostrarAlertaEditor(`❌ Questão ${i + 1}: resposta esperada inválida.`, 'error');
+                    mostrarQuestaoEditor(i); return;
+                }
+                if (!q.pontuacaoMaxima || q.pontuacaoMaxima < 1) {
+                    mostrarAlertaEditor(`❌ Questão ${i + 1}: pontuação inválida.`, 'error');
+                    mostrarQuestaoEditor(i); return;
+                }
+                if (!q.linhasResposta || q.linhasResposta < 3) {
+                    mostrarAlertaEditor(`❌ Questão ${i + 1}: linhas inválidas.`, 'error');
+                    mostrarQuestaoEditor(i); return;
+                }
+            } else {
+                if (!q.opcoes || q.opcoes.length < 2) {
+                    mostrarAlertaEditor(`❌ Questão ${i + 1}: precisa de 2+ opções.`, 'error');
+                    mostrarQuestaoEditor(i); return;
+                }
+                for (let j = 0; j < q.opcoes.length; j++) {
+                    if (!_stripHtml(q.opcoes[j])) {
+                        mostrarAlertaEditor(`❌ Opção ${String.fromCharCode(65 + j)} da questão ${i + 1} vazia.`, 'error');
+                        mostrarQuestaoEditor(i); return;
+                    }
+                }
+                if (q.respostaCorreta < 0 || q.respostaCorreta >= q.opcoes.length) {
+                    mostrarAlertaEditor(`❌ Questão ${i + 1}: resposta correta inválida.`, 'error');
+                    mostrarQuestaoEditor(i); return;
+                }
+            }
+        }
+
+        const questoesFinal = questoesParaEditar.map(q => {
+            const base = {
+                tipo: q.tipo,
+                pergunta: q.pergunta,
+                explicacao: q.explicacao || '',
+                dificuldade: q.dificuldade || 'media',
+                tags: Array.isArray(q.tags) ? q.tags : [],
+                imagens: Array.isArray(q.imagens) ? q.imagens : [],
+                temLatex: !!q.temLatex
+            };
+            if (q._id && !String(q._id).startsWith('temp-')) base._id = q._id;
+            if (q.contexto) base.contexto = q.contexto;
+            ['pergunta', 'explicacao'].forEach(c => { base[c] = String(base[c]).trim(); });
+            if (_isDiscursiva(q)) {
+                base.respostaEsperada = (q.respostaEsperada || '').trim();
+                base.palavrasChave = Array.isArray(q.palavrasChave) ? q.palavrasChave : [];
+                base.pontuacaoMaxima = Number(q.pontuacaoMaxima) || 10;
+                base.linhasResposta = Number(q.linhasResposta) || 8;
+            } else {
+                base.opcoes = q.opcoes.map(o => String(o).trim());
+                base.respostaCorreta = q.respostaCorreta;
+            }
+            return base;
+        });
+
+        // 🔥 Modo memória: propaga para todas as turmas
+        const provas = (typeof provaGerada !== 'undefined' && provaGerada && provaGerada.provasPorTurma)
+            ? provaGerada.provasPorTurma
+            : [];
+        if (provas.length > 0) {
+            provas.forEach(p => { p.questoes = JSON.parse(JSON.stringify(questoesFinal)); });
+        } else if (typeof provaGerada !== 'undefined' && provaGerada) {
+            provaGerada.questoes = JSON.parse(JSON.stringify(questoesFinal));
+        }
+
+        // Guarda a última edição aplicada
+        aoAplicar(JSON.parse(JSON.stringify(questoesFinal)));
+
+        const qtd = provas.length > 0 ? provas.length : 1;
+        mostrarAlertaEditor(
+            `✅ Edições aplicadas em memória para ${qtd} turma(s). Clique em "Publicar" para gravar.`,
+            'success'
+        );
+
+        setTimeout(() => {
+            fecharEditorAvancado();
+            mostrarAlerta('mostrarAlertaGeralProva',
+                `✅ Questões atualizadas. Serão aplicadas a ${qtd} turma(s) ao publicar.`,
+                'success');
+        }, 1500);
+
+    } catch (error) {
+        console.error('❌ Erro ao aplicar edições:', error);
+        mostrarAlertaEditor(`❌ Erro: ${error.message}`, 'error');
+    }
+}
+
+// ============================================
+// ALERTA / FECHAR
+// ============================================
+function mostrarAlertaEditor(mensagem, tipo = 'info') {
+    const alerta = document.getElementById('mostrarAlertaGeralEditorAvancado');
+    if (alerta) {
+        alerta.innerHTML = `
+            <div style="display:flex;align-items:center;gap:10px;">
+                <i class="fas fa-${tipo === 'success' ? 'check-circle' : tipo === 'error' ? 'exclamation-circle' : 'info-circle'}"></i>
+                <div>${mensagem}</div>
+            </div>
+        `;
+        alerta.className = `mostrarAlertaGeral mostrarAlertaGeral-${tipo}`;
+        alerta.style.display = 'block';
+        if (tipo !== 'error') {
+            setTimeout(() => { alerta.style.display = 'none'; }, 3000);
+        }
+    } else {
+        alert(mensagem);
+    }
+}
+
+function processarConteudoQuestao(conteudo) {
+    if (!conteudo) return '';
+    let processado = conteudo.replace(/\\\(([^)]+)\\\)/g, '<span class="math-inline">\\($1\\)</span>');
+    processado = processado.replace(/\\\[([^\]]+)\\\]/g, '<div class="math-display">\\[$1\\]</div>');
+    return processado;
+}
+
+function fecharEditorAvancado() {
+    const editores = document.querySelectorAll('[contenteditable="true"]');
+    editores.forEach(editor => editor.setAttribute('contenteditable', 'false'));
+
+    const modal = document.getElementById('modalEditorAvancado');
+    if (modal) {
+        modal.style.transition = 'opacity 0.2s ease-out';
+        modal.style.opacity = '0';
+        setTimeout(() => {
+            modal.style.display = 'none';
+            modal.style.opacity = '1';
+            modal.style.transition = '';
+            modal.remove();
+        }, 200);
+    }
+    questoesParaEditar = [];
+}
+
+function fecharModal(id) {
+    const modal = document.getElementById(id || 'modalVisualizacaoEditada');
+    if (modal) modal.style.display = 'none';
+}
+
+function abrir(dados, quandoAplicar, funcaoAlerta) {
+    provaGerada = dados;
+    aoAplicar = quandoAplicar;
+    alertar = funcaoAlerta;
+    return abrirEdicaoQuestoesPreview();
+}
+
+return {
+    abrir,
+    adicionarNovaQuestaoDiscursiva,
+    adicionarNovaQuestaoEditor,
+    adicionarOpcaoAvancada,
+    adicionarPalavraChave,
+    alternarTipoQuestao,
+    fecharEditorAvancado,
+    inserirFormulaMatematica,
+    inserirImagemQuestao,
+    inserirTabelaQuestao,
+    marcarOpcaoCorreta,
+    mostrarQuestaoEditor,
+    moverQuestaoEditor,
+    removerImagemQuestao,
+    removerOpcaoAvancada,
+    removerPalavraChave,
+    removerQuestaoEditor,
+    salvarQuestoesEditadasAvancado,
+    visualizarProvaEditada,
+    fecharModal
+};
+})();
+window.EditorAdmin = EditorAdmin;
+
     const ProvasadminModule = {    
 
     // ============ PROVAS ============
@@ -926,13 +2445,10 @@
                             <div class="form-group">
                                 <label class="form-label">
                                     <i class="fas fa-school"></i>
-                                    <span>Turma <span class="required">*</span></span>
+                                    <span>Turmas (selecione uma ou mais) <span class="required">*</span></span>
                                 </label>
-                                <div class="input-wrapper select-wrapper">
-                                    <select id="turmaProvaAdmin" class="form-control" required>
-                                        <option value="" disabled selected>Carregando turmas...</option>
-                                    </select>
-                                    <i class="fas fa-chevron-down select-arrow"></i>
+                                <div id="turmasProvaAdmin" style="display:flex;flex-wrap:wrap;gap:8px;padding:12px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;max-height:220px;overflow-y:auto;">
+                                    <span style="color:#94a3b8;font-size:13px;">Selecione um professor para ver as turmas</span>
                                 </div>
                             </div>
                         </div>
@@ -2074,89 +3590,146 @@
         }, 200);
     },
 
+   // [NOVA] ============ ESCAPAR TEXTO ============
+    escAdmin(s) {
+        return String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+            .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    },
+ 
+    // [NOVA] ============ A TURMA É DESTE PROFESSOR? ============
+    turmaPertenceAoProfessor(turma, professor) {
+        const idDe = (v) => String(v?._id || v?.id || v || '');
+        const profId = idDe(professor);
+
+        // 1) A turma aponta para o professor
+        const professoresDaTurma = [
+            turma.professorId,
+            turma.professor,
+            turma.userId,
+            ...(turma.professoresIds || []),
+            ...(turma.professores || []).map(p => p?.professorId || p)
+        ].filter(Boolean).map(idDe);
+
+        if (professoresDaTurma.includes(profId)) return true;
+
+        // 2) O professor aponta para a turma
+        const turmasDoProfessor = [...(professor.turmas || []), ...(professor.turmasIds || [])]
+            .map(t => idDe(t?.turmaId || t));
+
+        if (turmasDoProfessor.includes(idDe(turma))) return true;
+
+        // 3) Mesmo eixo
+        const norm = (v) => String(v?.nome || v || '').trim().toLowerCase();
+        return !!norm(professor.eixo) && norm(professor.eixo) === norm(turma.eixo);
+    },
+
+    // [NOVA] ============ CAIXAS DE SELEÇÃO DAS TURMAS ============
+    renderizarTurmasDoProfessor() {
+        const box = document.getElementById('turmasProvaAdmin');
+        if (!box) return;
+
+        const aviso = (texto) => { box.innerHTML = `<span style="color:#94a3b8;font-size:13px;">${texto}</span>`; };
+
+        const profId = document.getElementById('professorProvaAdmin')?.value;
+        if (!profId) return aviso('Selecione um professor para ver as turmas');
+        if (!this._turmasCarregadas) return aviso('Carregando turmas...');
+
+        const professor = (this.professoresAdmin || []).find(p => String(p._id || p.id) === profId);
+        if (!professor) return aviso('Professor não encontrado');
+
+        const turmas = this.turmas.filter(t => this.turmaPertenceAoProfessor(t, professor));
+
+        if (turmas.length === 0) {
+            console.warn('Nenhuma turma vinculada. Professor:', professor, 'Exemplo de turma:', this.turmas[0]);
+            return aviso('Nenhuma turma encontrada para este professor');
+        }
+
+        box.innerHTML = turmas.map(t => {
+            const semAlunos = t.totalAlunos === 0;
+            const total = t.totalAlunos || 0;
+            return `
+                <label style="display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid #e2e8f0;border-radius:10px;background:white;margin:0;cursor:${semAlunos ? 'not-allowed' : 'pointer'};opacity:${semAlunos ? '.5' : '1'};">
+                    <input type="checkbox" name="turmasProvaAdmin" value="${this.escAdmin(t.id || t._id)}"
+                        data-nome="${this.escAdmin(t.nome)}" ${semAlunos ? 'disabled' : ''}
+                        style="width:16px;height:16px;margin:0;padding:0;">
+                    <span>${this.escAdmin(t.nome)}${t.disciplina ? ' — ' + this.escAdmin(t.disciplina) : ''}
+                        <small style="color:#64748b;">(${total} aluno${total === 1 ? '' : 's'})</small>
+                    </span>
+                </label>
+            `;
+        }).join('');
+    },
+
+    // [NOVA] ============ NORMALIZAR RESPOSTA DO BACKEND ============
+    normalizarRespostaProvaAdmin(data, turmasSelecionadas) {
+        const nomeDa = (id) => turmasSelecionadas.find(t => t.id === String(id))?.nome;
+
+        if (Array.isArray(data.provas) && data.provas.length > 0) {
+            return data.provas.map(p => ({
+                provaId: p.id || p.provaId || p._id,
+                turmaId: p.turmaId,
+                turmaNome: p.turmaNome || nomeDa(p.turmaId) || p.turmaId
+            }));
+        }
+
+        const provaId = data.provaId || data.prova?.id || data.prova?._id;
+        if (!provaId) return [];
+
+        const turmaId = data.prova?.turmaId || turmasSelecionadas[0].id;
+        return [{ provaId, turmaId, turmaNome: nomeDa(turmaId) || turmasSelecionadas[0].nome }];
+    },
+
     // ============ CARREGAR PROFESSORES PARA O SELECT ============
     async carregarProfessoresParaProva() {
+        const select = document.getElementById('professorProvaAdmin');
+        if (!select) return;
+ 
+        this.professoresAdmin = [];
+ 
         try {
-            console.log('👨‍🏫 Carregando professores para o select...');
             const token = localStorage.getItem('auth_token');
             const response = await fetch(`${this.apiBase}/usuarios?role=professor&limit=100`, {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
-
             const data = await response.json();
-
-            if (data.success) {
-                const professores = data.usuarios || [];
-                console.log(`✅ ${professores.length} professores carregados`);
-                
-                // Verificar se o select existe
-                const select = document.getElementById('professorProvaAdmin');
-                if (select) {
-                    select.innerHTML = '<option value="">Selecione um professor...</option>';
-                    
-                    if (professores.length === 0) {
-                        select.innerHTML += '<option value="" disabled>Nenhum professor disponível</option>';
-                    } else {
-                        professores.forEach(prof => {
-                            const option = document.createElement('option');
-                            option.value = prof._id;
-                            option.textContent = `${prof.nome} - ${prof.email}`;
-                            select.appendChild(option);
-                        });
-                    }
-                } else {
-                    console.error('❌ Select professorProvaAdmin não encontrado');
-                }
-            }
+            if (!data.success) throw new Error(data.error || 'Erro ao carregar professores');
+ 
+            this.professoresAdmin = data.usuarios || [];
+ 
+            select.innerHTML = '<option value="">Selecione um professor...</option>'
+                + this.professoresAdmin.map(p =>
+                    `<option value="${this.escAdmin(p._id || p.id)}">${this.escAdmin(p.nome)} - ${this.escAdmin(p.email)}</option>`
+                ).join('');
+ 
+            select.onchange = () => this.renderizarTurmasDoProfessor();
+            this.renderizarTurmasDoProfessor();
+ 
         } catch (error) {
             console.error('Erro ao carregar professores:', error);
-            const select = document.getElementById('professorProvaAdmin');
-            if (select) {
-                select.innerHTML = '<option value="">Erro ao carregar professores</option>';
-            }
+            select.innerHTML = '<option value="">Erro ao carregar professores</option>';
         }
     },
-
-    // ============ CARREGAR TURMAS PARA O SELECT ============
+ 
+    // ============ CARREGAR TURMAS ============
     async carregarTurmasParaProva() {
+        this._turmasCarregadas = false;
+ 
         try {
-            console.log('📚 Carregando turmas para o select...');
             const token = localStorage.getItem('auth_token');
             const response = await fetch('/api/admin/turmas?limit=100', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
-            
             const data = await response.json();
-            
-            if (data.success) {
-                this.turmas = data.turmas || [];
-                console.log(`✅ ${this.turmas.length} turmas carregadas`);
-                
-                // Verificar se o select existe
-                const select = document.getElementById('turmaProvaAdmin');
-                if (select) {
-                    select.innerHTML = '<option value="">Selecione uma turma...</option>';
-                    
-                    if (this.turmas.length === 0) {
-                        select.innerHTML += '<option value="" disabled>Nenhuma turma disponível</option>';
-                    } else {
-                        this.turmas.forEach(turma => {
-                            const option = document.createElement('option');
-                            option.value = turma.id;
-                            option.textContent = `${turma.nome} - ${turma.disciplina} (${turma.totalAlunos || 0} alunos)`;
-                            select.appendChild(option);
-                        });
-                    }
-                } else {
-                    console.error('❌ Select turmaProvaAdmin não encontrado');
-                }
-            }
+            if (!data.success) throw new Error(data.error || 'Erro ao carregar turmas');
+ 
+            this.turmas = data.turmas || [];
+            this._turmasCarregadas = true;
+            this.renderizarTurmasDoProfessor();
+ 
         } catch (error) {
             console.error('Erro ao carregar turmas:', error);
-            const select = document.getElementById('turmaProvaAdmin');
-            if (select) {
-                select.innerHTML = '<option value="">Erro ao carregar turmas</option>';
-            }
+            const box = document.getElementById('turmasProvaAdmin');
+            if (box) box.innerHTML = '<span style="color:#dc2626;">Erro ao carregar turmas</span>';
         }
     },
 
@@ -2482,223 +4055,145 @@
 
     // ============ GERAR PROVA ============
     async gerarProvaAdmin() {
+        if (this._gerandoProva) return false;
+        this._gerandoProva = true;
+
         const btn = document.getElementById('btnGerarProvaAdmin');
-        // Só mudar o botão se ele existir (caso contrário é regeneração)
         if (btn) {
             btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Gerando...';
             btn.disabled = true;
         }
-        
+
         try {
             const token = localStorage.getItem('auth_token');
-            
-            // PEGAR O ID DO PROFESSOR SELECIONADO
+            const val = (id) => document.getElementById(id)?.value || '';
+
             const professorSelect = document.getElementById('professorProvaAdmin');
-            const professorId = professorSelect ? professorSelect.value : null;
-            
-            const turmaId = document.getElementById('turmaProvaAdmin')?.value;
-            const titulo = document.getElementById('tituloProvaAdmin')?.value;
-            const tema = document.getElementById('temaProvaAdmin')?.value;
-            const periodo = document.getElementById('periodoProvaAdmin')?.value;
-            const tipoProva = document.getElementById('tipoProvaAdmin')?.value;
-            const quantidade = parseInt(document.getElementById('quantidadeQuestoesAdmin')?.value);
-            const dificuldade = document.getElementById('dificuldadeAdmin')?.value;
-            const horarioInicio = document.getElementById('horarioInicioAdmin')?.value;
-            const horarioTermino = document.getElementById('horarioTerminoAdmin')?.value;
-            
-            // VALIDAÇÃO DO PROFESSOR
-            if (!professorId) {
-                throw new Error('Selecione um professor responsável pela prova');
-            }
-            
-            // Mostrar qual professor foi selecionado (para debug)
+            const professorId = professorSelect?.value;
+            if (!professorId) throw new Error('Selecione um professor responsável pela prova');
             const professorNome = professorSelect.options[professorSelect.selectedIndex]?.text || 'Desconhecido';
-            console.log(`👨‍🏫 Professor selecionado: ${professorNome} (ID: ${professorId})`);
-            
-            // Validar outros campos
-            if (!turmaId) {
-                throw new Error('Selecione uma turma');
+
+            const turmasSelecionadas = Array.from(
+                document.querySelectorAll('input[name="turmasProvaAdmin"]:checked')
+            ).map(cb => ({ id: cb.value, nome: cb.dataset.nome }));
+            if (turmasSelecionadas.length === 0) throw new Error('Selecione pelo menos uma turma');
+            const turmasIds = turmasSelecionadas.map(t => t.id);
+
+            const titulo = val('tituloProvaAdmin').trim();
+            const tema = val('temaProvaAdmin').trim();
+            const periodo = val('periodoProvaAdmin');
+            if (!tema || !titulo) throw new Error('Preencha o tema e o título');
+            if (!periodo) throw new Error('Selecione o período letivo');
+
+            const tipoProva = val('tipoProvaAdmin');
+            const quantidade = parseInt(val('quantidadeQuestoesAdmin'), 10);
+            const composicao = val('composicaoProvaAdmin') || 'mc';
+
+            let discursivas = 0;
+            if (composicao === 'discursiva') discursivas = quantidade;
+            if (composicao === 'mista') {
+                discursivas = Math.max(0, Math.min(parseInt(val('qtdDiscursivasAdmin'), 10) || 0, quantidade));
             }
-            
-            if (!periodo) {
-                throw new Error('Selecione o período letivo');
-            }
-            
+
             let dataLimite = null;
-            const dataLimiteInput = document.getElementById('dataLimiteAdmin')?.value;
-            if (dataLimiteInput) {
-                const [ano, mes, dia] = dataLimiteInput.split('-').map(Number);
+            if (val('dataLimiteAdmin')) {
+                const [ano, mes, dia] = val('dataLimiteAdmin').split('-').map(Number);
                 dataLimite = new Date(ano, mes - 1, dia, 23, 59, 59).toISOString();
             }
-            
-            // Dados base da prova
-            // 🆕 Composição das questões (MC / mista / discursiva)
-            const composicao = document.getElementById('composicaoProvaAdmin')?.value || 'mc';
-            const qtdDiscursivas = parseInt(document.getElementById('qtdDiscursivasAdmin')?.value || 0);
 
-            // Dados base da prova
-            const dadosBase = {
-                professorId: professorId,
-                turmaId: turmaId,
-                titulo: titulo,
+            const dados = {
+                professorId,
+                turmasIds,   // 1 requisição: o backend gera 1x e duplica por turma
+                titulo,
                 conteudo: tema,
-                tipoProva: tipoProva,
-                periodo: periodo,
+                tipoProva,
+                periodo,
                 quantidadeQuestoes: quantidade,
-                dificuldade: dificuldade,
-                dataLimite: dataLimite,
-                horarioInicio: horarioInicio,
-                horarioTermino: horarioTermino,
-                composicao: composicao,
+                quantidadeDiscursivas: discursivas,
+                dificuldade: val('dificuldadeAdmin'),
+                dataLimite,
+                horarioInicio: val('horarioInicioAdmin'),
+                horarioTermino: val('horarioTerminoAdmin'),
+                composicao,
                 permiteDiscursivas: composicao !== 'mc',
-                mixQuestoes: composicao === 'mista'
-                    ? { discursiva: qtdDiscursivas, multiplaEscolha: Math.max(0, quantidade - qtdDiscursivas) }
-                    : (composicao === 'discursiva'
-                        ? { discursiva: quantidade, multiplaEscolha: 0 }
-                        : null)
+                mixQuestoes: composicao === 'mc'
+                    ? null
+                    : { discursiva: discursivas, multiplaEscolha: quantidade - discursivas }
             };
 
             if (tipoProva === 'adaptada') {
-                dadosBase.adaptada = true;
-                dadosBase.alternativas = 3;
+                dados.adaptada = true;
+                dados.alternativas = 3;
             }
-            
-            console.log('📤 Enviando dados da prova:', dadosBase);
-            
-            // Fazer backup dos arquivos para regeneração
-            this.arquivosOriginaisBackupAdmin = [...(this.arquivosParaUploadAdmin || [])];
-            
-            let response;
-            const temAnexos = tipoProva === 'enem' && 
-                            ((this.anexosAdmin?.length || 0) + (this.arquivosParaUploadAdmin?.length || 0) > 0);
-            
+
+            const anexos = this.anexosAdmin || [];
+            const arquivos = this.arquivosParaUploadAdmin || [];
+            const temAnexos = tipoProva === 'enem' && (anexos.length + arquivos.length) > 0;
+
+            const opcoesFetch = { method: 'POST', headers: { 'Authorization': `Bearer ${token}` } };
+
             if (temAnexos) {
-                // ===== CASO 1: ENEM COM ARQUIVOS =====
-                console.log('📤 Enviando como FormData (com arquivos)...');
-                
                 const formData = new FormData();
-                
-                // Adicionar todos os campos
-                formData.append('professorId', dadosBase.professorId);
-                formData.append('turmaId', dadosBase.turmaId);
-                formData.append('titulo', dadosBase.titulo);
-                formData.append('conteudo', dadosBase.conteudo);
-                formData.append('tipoProva', dadosBase.tipoProva);
-                formData.append('periodo', dadosBase.periodo);
-                formData.append('quantidadeQuestoes', dadosBase.quantidadeQuestoes);
-                formData.append('dificuldade', dadosBase.dificuldade);
-                formData.append('dataLimite', dadosBase.dataLimite || '');
-                formData.append('horarioInicio', dadosBase.horarioInicio);
-                formData.append('horarioTermino', dadosBase.horarioTermino);
-                
-                if (dadosBase.adaptada) {
-                    formData.append('adaptada', 'true');
-                    formData.append('alternativas', '3');
-                }
-                
-                // Preparar anexos (textos/links)
-                const todosAnexos = [...(this.anexosAdmin || [])];
-                
-                // Adicionar arquivos físicos DIRETAMENTE (sem upload temporário)
-                if (this.arquivosParaUploadAdmin && this.arquivosParaUploadAdmin.length > 0) {
-                    console.log(`📎 Adicionando ${this.arquivosParaUploadAdmin.length} arquivo(s) diretamente`);
-                    this.arquivosParaUploadAdmin.forEach(file => {
-                        formData.append('arquivos', file);
-                    });
-                }
-                
-                // Adicionar anexos como JSON
-                // 🆕 Composição para envio multipart
-                formData.append('composicao', composicao);
-                formData.append('permiteDiscursivas', String(composicao !== 'mc'));
-                formData.append('mixQuestoes', JSON.stringify(dadosBase.mixQuestoes || null));
-                formData.append('anexosData', JSON.stringify(todosAnexos));
-                
-                // Log do FormData
-                console.log('📦 Conteúdo do FormData:');
-                for (let pair of formData.entries()) {
-                    if (pair[0] === 'arquivos') {
-                        console.log(`   arquivos: ${pair[1].name} (${pair[1].size} bytes)`);
-                    } else if (pair[0] === 'anexosData') {
-                        console.log(`   anexosData: JSON com ${todosAnexos.length} anexos`);
-                    } else {
-                        console.log(`   ${pair[0]}: ${pair[1]}`);
-                    }
-                }
-                
-                response = await fetch(`/api/turmas/${turmaId}/prova-v2`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    },
-                    body: formData
+                Object.entries(dados).forEach(([chave, valor]) => {
+                    const ehObjeto = valor !== null && typeof valor === 'object';
+                    formData.append(chave, ehObjeto ? JSON.stringify(valor) : (valor ?? ''));
                 });
-                
+                arquivos.forEach(file => formData.append('arquivos', file));
+                formData.append('anexosData', JSON.stringify(anexos));
+                opcoesFetch.body = formData;
             } else {
-                // ===== CASO 2: SEM ARQUIVOS =====
-                console.log('📤 Enviando como JSON (sem arquivos)...');
-                
-                response = await fetch(`/api/turmas/${turmaId}/prova-v2`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${token}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify(dadosBase)
-                });
+                opcoesFetch.headers['Content-Type'] = 'application/json';
+                opcoesFetch.body = JSON.stringify(dados);
             }
-            
-            // Processar resposta
-            const responseText = await response.text();
-            console.log('📥 Resposta do servidor:', responseText.substring(0, 200));
-            
+
+            console.log('📤 Gerando prova para as turmas:', turmasIds);
+            const response = await fetch(`/api/turmas/${turmasIds[0]}/prova-v2`, opcoesFetch);
+
+            const texto = await response.text();
             let data;
             try {
-                data = JSON.parse(responseText);
+                data = JSON.parse(texto);
             } catch (e) {
-                console.error('❌ Resposta não é JSON:', responseText);
-                throw new Error(`Erro ${response.status}: ${responseText.substring(0, 100)}`);
+                throw new Error(`Erro ${response.status}: ${texto.substring(0, 100)}`);
             }
-            
-            if (!response.ok) {
+            if (!response.ok || !data.success) {
                 throw new Error(data.error || `Erro HTTP ${response.status}`);
             }
-            
-            if (data.success) {
-                this.provaGeradaAdmin = {
-                    id: data.provaId,
-                    ...data.prova,
-                    questoes: data.questoes || [],
-                    professor: {
-                        id: professorId,
-                        nome: professorNome
-                    }
-                };
-                
-                console.log('✅ Prova gerada com sucesso! Professor atribuído:', professorNome);
-                
-                this.mostrarPreviewQuestoesAdmin(data.questoes || []);
-                this.mostrarAlertaAdmin(`✅ Prova gerada com sucesso! Professor: ${professorNome}`, 'success');
-            } else {
-                throw new Error(data.error || 'Erro ao gerar prova');
-            }
-            
+
+            const provasPorTurma = this.normalizarRespostaProvaAdmin(data, turmasSelecionadas);
+            if (provasPorTurma.length === 0) throw new Error('Backend não retornou nenhuma prova');
+
+            const questoes = data.questoes || data.prova?.questoes || [];
+
+            this.provaGeradaAdmin = {
+                ...(data.prova || {}),
+                id: provasPorTurma[0].provaId,
+                titulo,
+                provasPorTurma,
+                questoes,
+                questoesOriginaisJSON: JSON.stringify(questoes),
+                professor: { id: professorId, nome: professorNome }
+            };
+
+            this.mostrarPreviewQuestoesAdmin(questoes);
+
+            const nomes = provasPorTurma.map(p => p.turmaNome).join(', ');
+            const faltou = turmasIds.length - provasPorTurma.length;
+            this.mostrarAlertaAdmin(
+                faltou > 0
+                    ? `⚠️ Atenção: ${turmasIds.length} turmas marcadas, mas só ${provasPorTurma.length} prova(s) criada(s): ${nomes}`
+                    : `✅ Prova gerada para ${provasPorTurma.length} turma(s): ${nomes}`,
+                faltou > 0 ? 'error' : 'success'
+            );
+            return true;
+
         } catch (error) {
             console.error('❌ Erro ao gerar prova:', error);
             this.mostrarAlertaAdmin('❌ ' + error.message, 'error');
-            
-            // Se for regeneração, mostrar erro no preview
-            const questoesPreview = document.getElementById('questoesPreviewAdmin');
-            if (questoesPreview && !document.getElementById('btnGerarProvaAdmin')) {
-                questoesPreview.innerHTML = `
-                    <div style="text-align: center; padding: 40px;">
-                        <i class="fas fa-exclamation-triangle" style="font-size: 3rem; color: #dc3545; margin-bottom: 15px;"></i>
-                        <h3 style="color: #721c24;">Erro ao regenerar prova</h3>
-                        <p style="color: #6c757d;">${error.message}</p>
-                    </div>
-                `;
-            }
+            return false;
+
         } finally {
+            this._gerandoProva = false;
             if (btn) {
                 btn.innerHTML = '<i class="fas fa-magic"></i> Gerar Prova com IA';
                 btn.disabled = false;
@@ -2793,421 +4288,64 @@
         preview.scrollIntoView({ behavior: 'smooth', block: 'start' });
     },
 
-    // ============ ABRIR EDIÇÃO DE QUESTÕES (MC + DISCURSIVAS) ============
+    // ============ EDITAR QUESTÕES ============
     abrirEdicaoQuestoesPreview() {
-        if (!this.provaGeradaAdmin || !this.provaGeradaAdmin.questoes || this.provaGeradaAdmin.questoes.length === 0) {
+        const gerada = this.provaGeradaAdmin;
+        if (!gerada?.questoes?.length) {
             this.mostrarAlertaAdmin('⚠️ Nenhuma prova gerada para editar', 'info');
             return;
         }
 
-        const modalBody = document.getElementById('modalBody');
-        const questoes = this.provaGeradaAdmin.questoes;
-        const esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-
-        let questoesHTML = '';
-
-        questoes.forEach((questao, index) => {
-            const isDisc = questao.tipo === 'discursiva';
-
-            // ============ DISCURSIVA ============
-            if (isDisc) {
-                questoesHTML += `
-                    <div class="questao-editavel" id="questao-${index}"
-                         style="margin-bottom:30px;padding:20px;background:#fffbeb;border-radius:8px;border:1px solid #fde68a;position:relative;">
-                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px;padding-bottom:10px;border-bottom:2px solid #fde68a;">
-                            <div style="display:flex;align-items:center;gap:10px;">
-                                <span style="background:#f59e0b;color:white;padding:5px 12px;border-radius:20px;font-weight:bold;">
-                                    Questão ${index + 1}
-                                </span>
-                                <span style="background:#fef3c7;color:#92400e;padding:3px 8px;border-radius:12px;font-size:0.8rem;font-weight:600;">
-                                    <i class="fas fa-pen-fancy"></i> Discursiva
-                                </span>
-                            </div>
-                            <button type="button" class="btn-icon danger" onclick="admin.excluirQuestao(${index})"
-                                    style="background:#dc3545;color:white;" title="Excluir questão">
-                                <i class="fas fa-trash"></i>
-                            </button>
-                        </div>
-
-                        <div style="margin-bottom:15px;">
-                            <label style="font-weight:bold;display:block;margin-bottom:5px;">
-                                <i class="fas fa-question-circle"></i> Pergunta:
-                            </label>
-                            <textarea class="form-control" id="pergunta-${index}" rows="3">${esc(questao.pergunta || '')}</textarea>
-                        </div>
-
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:15px;margin-bottom:15px;">
-                            <div>
-                                <label style="font-weight:bold;display:block;margin-bottom:5px;">
-                                    <i class="fas fa-star"></i> Pontuação máxima:
-                                </label>
-                                <input type="number" class="form-control" id="pontuacao-${index}"
-                                    min="1" max="100" step="0.5" value="${questao.pontuacaoMaxima ?? 10}">
-                            </div>
-                            <div>
-                                <label style="font-weight:bold;display:block;margin-bottom:5px;">
-                                    <i class="fas fa-align-left"></i> Linhas para resposta:
-                                </label>
-                                <input type="number" class="form-control" id="linhas-${index}"
-                                    min="1" max="30" value="${questao.linhasResposta ?? 8}">
-                            </div>
-                        </div>
-
-                        <div style="margin-bottom:15px;">
-                            <label style="font-weight:bold;display:block;margin-bottom:5px;">
-                                <i class="fas fa-check-double"></i> Resposta esperada (gabarito):
-                            </label>
-                            <textarea class="form-control" id="resposta-esperada-${index}" rows="3">${esc(questao.respostaEsperada || '')}</textarea>
-                        </div>
-
-                        <div style="margin-bottom:15px;">
-                            <label style="font-weight:bold;display:block;margin-bottom:5px;">
-                                <i class="fas fa-tags"></i> Palavras-chave (separadas por vírgula):
-                            </label>
-                            <input type="text" class="form-control" id="palavras-chave-${index}"
-                                value="${(questao.palavrasChave || []).join(', ')}"
-                                placeholder="Ex: fotossíntese, clorofila, luz solar">
-                        </div>
-
-                        <div style="margin-bottom:15px;">
-                            <label style="font-weight:bold;display:block;margin-bottom:5px;">
-                                <i class="fas fa-lightbulb"></i> Explicação (opcional):
-                            </label>
-                            <textarea class="form-control" id="explicacao-${index}" rows="2">${esc(questao.explicacao || '')}</textarea>
-                        </div>
-                    </div>
-                `;
-                return;
-            }
-
-            // ============ MÚLTIPLA ESCOLHA ============
-            const tipo = questao.tipo === 'enem' ? 'ENEM' : (questao.tipo === 'adaptada' ? 'Adaptada' : 'Simples');
-            const badgeColor = questao.tipo === 'enem' ? '#0dcaf0' : (questao.tipo === 'adaptada' ? '#198754' : '#0d6efd');
-
-            let opcoesHTML = '';
-            (questao.opcoes || []).forEach((opcao, opcaoIndex) => {
-                const isCorreta = opcaoIndex === questao.respostaCorreta;
-                opcoesHTML += `
-                    <div style="margin-bottom:10px;padding:10px;background:${isCorreta ? '#d4edda' : '#f8f9fa'};border:2px solid ${isCorreta ? '#28a745' : '#dee2e6'};border-radius:6px;position:relative;">
-                        <div style="display:flex;align-items:center;gap:10px;margin-bottom:5px;">
-                            <span style="width:30px;height:30px;background:${isCorreta ? '#28a745' : '#6c757d'};color:white;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:bold;">
-                                ${String.fromCharCode(65 + opcaoIndex)}
-                            </span>
-                            <select class="form-control" id="opcao-correta-${index}"
-                                onchange="admin.marcarOpcaoCorreta(${index}, this.value)"
-                                style="width:auto;margin-left:auto;">
-                                ${(questao.opcoes || []).map((_, idx) => `
-                                    <option value="${idx}" ${idx === questao.respostaCorreta ? 'selected' : ''}>
-                                        ${String.fromCharCode(65 + idx)} é a correta
-                                    </option>
-                                `).join('')}
-                            </select>
-                        </div>
-                        <textarea class="form-control" id="opcao-${index}-${opcaoIndex}" rows="2"
-                            style="font-weight:${isCorreta ? 'bold' : 'normal'};">${esc(opcao.replace(/<[^>]*>/g, ''))}</textarea>
-                    </div>
-                `;
-            });
-
-            questoesHTML += `
-                <div class="questao-editavel" id="questao-${index}"
-                     style="margin-bottom:30px;padding:20px;background:#f8f9fa;border-radius:8px;border:1px solid #dee2e6;position:relative;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:15px;padding-bottom:10px;border-bottom:2px solid #dee2e6;">
-                        <div style="display:flex;align-items:center;gap:10px;">
-                            <span style="background:${badgeColor};color:white;padding:5px 12px;border-radius:20px;font-weight:bold;">Questão ${index + 1}</span>
-                            <span style="background:#e9ecef;padding:3px 8px;border-radius:12px;font-size:0.8rem;">${tipo}</span>
-                        </div>
-                        <div style="display:flex;gap:10px;">
-                            <button type="button" class="btn-icon" onclick="admin.inserirImagemNaQuestao(${index})"
-                                    style="background:#0d6efd;color:white;" title="Inserir imagem">
-                                <i class="fas fa-image"></i>
-                            </button>
-                            <button type="button" class="btn-icon danger" onclick="admin.excluirQuestao(${index})"
-                                    style="background:#dc3545;color:white;" title="Excluir questão">
-                                <i class="fas fa-trash"></i>
-                            </button>
-                        </div>
-                    </div>
-
-                    <div style="margin-bottom:15px;">
-                        <label style="font-weight:bold;display:block;margin-bottom:5px;">
-                            <i class="fas fa-question-circle"></i> Pergunta:
-                        </label>
-                        <textarea class="form-control" id="pergunta-${index}" rows="3">${esc((questao.pergunta || '').replace(/<[^>]*>/g, ''))}</textarea>
-                    </div>
-
-                    <div id="imagens-questao-${index}" style="margin-bottom:15px;">
-                        ${questao.imagens && questao.imagens.length > 0 ? `
-                            <div style="margin-bottom:10px;">
-                                <label style="font-weight:bold;">Imagens:</label>
-                                <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;">
-                                    ${questao.imagens.map((img, imgIndex) => `
-                                        <div style="position:relative;width:100px;">
-                                            <img src="${img.url}" style="width:100%;height:80px;object-fit:cover;border-radius:4px;">
-                                            <button onclick="admin.removerImagemQuestao(${index}, ${imgIndex})"
-                                                    style="position:absolute;top:-5px;right:-5px;background:#dc3545;color:white;border:none;border-radius:50%;width:20px;height:20px;cursor:pointer;">×</button>
-                                        </div>
-                                    `).join('')}
-                                </div>
-                            </div>
-                        ` : ''}
-                    </div>
-
-                    <div style="margin-bottom:15px;">
-                        <label style="font-weight:bold;display:block;margin-bottom:5px;">
-                            <i class="fas fa-list-ul"></i> Opções:
-                        </label>
-                        <div id="opcoes-container-${index}">${opcoesHTML}</div>
-                        <button type="button" class="btn-secondary" onclick="admin.adicionarOpcao(${index})"
-                                style="margin-top:10px;width:100%;">
-                            <i class="fas fa-plus"></i> Adicionar Opção
-                        </button>
-                    </div>
-
-                    <div style="margin-bottom:15px;">
-                        <label style="font-weight:bold;display:block;margin-bottom:5px;">
-                            <i class="fas fa-lightbulb"></i> Explicação:
-                        </label>
-                        <textarea class="form-control" id="explicacao-${index}" rows="2">${esc((questao.explicacao || '').replace(/<[^>]*>/g, ''))}</textarea>
-                    </div>
-                </div>
-            `;
-        });
-
-        modalBody.innerHTML = `
-            <div style="max-height:70vh;overflow-y:auto;padding:10px;">
-                ${questoesHTML}
-                <button type="button" class="btn-success" onclick="admin.adicionarNovaQuestao()" style="width:100%;margin:20px 0;">
-                    <i class="fas fa-plus"></i> Adicionar Nova Questão
-                </button>
-            </div>
-        `;
-
-        document.getElementById('modalTitle').innerHTML = '<i class="fas fa-edit"></i> Editor de Questões';
-        this.configurarModal({ saveText: 'Salvar Todas as Alterações', onSave: () => this.salvarEdicoesQuestoes() });
-        this.openModal();
-    },
-
-    // ============ MÉTODOS AUXILIARES PARA EDIÇÃO ============
-
-    // Marcar opção como correta
-    marcarOpcaoCorreta(questaoIndex, opcaoIndex) {
-        if (this.provaGeradaAdmin && this.provaGeradaAdmin.questoes[questaoIndex]) {
-            this.provaGeradaAdmin.questoes[questaoIndex].respostaCorreta = parseInt(opcaoIndex);
-        }
-    },
-
-    // Excluir questão
-    async excluirQuestao(questaoIndex) {
-        if (this.provaGeradaAdmin && this.provaGeradaAdmin.questoes.length > 1) {
-            const confirmar = await confirm('Tem certeza que deseja excluir esta questão?');
-            if (confirmar) {
-                this.provaGeradaAdmin.questoes.splice(questaoIndex, 1);
-                this.abrirEdicaoQuestoesPreview();
-                this.mostrarAlertaAdmin('✅ Questão excluída!', 'success');
-            }
-        } else {
-            this.mostrarAlertaAdmin('❌ A prova deve ter pelo menos uma questão', 'error');
-        }
-    },
-
-    // ============ ADICIONAR NOVA QUESTÃO ============
-    adicionarNovaQuestao() {
-        if (!this.provaGeradaAdmin) return;
-
-        // Perguntar o tipo
-        const tipo = prompt('Tipo de questão a adicionar:\n\n1 = Múltipla escolha\n2 = Discursiva', '1');
-
-        if (tipo === null) return;
-
-        if (tipo === '2') {
-            this.provaGeradaAdmin.questoes.push({
-                tipo: 'discursiva',
-                pergunta: 'Nova pergunta discursiva...',
-                respostaEsperada: '',
-                palavrasChave: [],
-                pontuacaoMaxima: 10,
-                linhasResposta: 8,
-                explicacao: ''
-            });
-        } else {
-            this.provaGeradaAdmin.questoes.push({
-                tipo: 'multipla_escolha',
-                pergunta: 'Nova pergunta...',
-                opcoes: ['Opção A', 'Opção B', 'Opção C', 'Opção D', 'Opção E'],
-                respostaCorreta: 0,
-                explicacao: 'Explicação...',
-                imagens: []
-            });
-        }
-
-        this.abrirEdicaoQuestoesPreview();
-        this.mostrarAlertaAdmin('✅ Nova questão adicionada!', 'success');
-    },
-
-    // Adicionar opção
-    adicionarOpcao(questaoIndex) {
-        if (this.provaGeradaAdmin && this.provaGeradaAdmin.questoes[questaoIndex]) {
-            const numOpcoes = this.provaGeradaAdmin.questoes[questaoIndex].opcoes.length;
-            if (numOpcoes < 5) {
-                const letra = String.fromCharCode(65 + numOpcoes);
-                this.provaGeradaAdmin.questoes[questaoIndex].opcoes.push(`Opção ${letra}`);
-                this.abrirEdicaoQuestoesPreview();
-            } else {
-                this.mostrarAlertaAdmin('❌ Máximo de 5 opções por questão', 'error');
-            }
-        }
-    },
-
-    // Inserir imagem na questão
-    inserirImagemNaQuestao(questaoIndex) {
-        const input = document.createElement('input');
-        input.type = 'file';
-        input.accept = 'image/*';
-        input.onchange = async (e) => {
-            const file = e.target.files[0];
-            if (file) {
-                try {
-                    const token = localStorage.getItem('auth_token');
-                    const formData = new FormData();
-                    formData.append('imagem', file);
-                    
-                    const response = await fetch('/api/upload/imagem', {
-                        method: 'POST',
-                        headers: { 'Authorization': `Bearer ${token}` },
-                        body: formData
-                    });
-                    
-                    const data = await response.json();
-                    
-                    if (data.success) {
-                        if (!this.provaGeradaAdmin.questoes[questaoIndex].imagens) {
-                            this.provaGeradaAdmin.questoes[questaoIndex].imagens = [];
-                        }
-                        this.provaGeradaAdmin.questoes[questaoIndex].imagens.push({
-                            url: data.url,
-                            nome: file.name
-                        });
-                        this.abrirEdicaoQuestoesPreview();
-                        this.mostrarAlertaAdmin('✅ Imagem adicionada!', 'success');
-                    }
-                } catch (error) {
-                    this.mostrarAlertaAdmin('❌ Erro ao fazer upload', 'error');
-                }
-            }
-        };
-        input.click();
-    },
-
-    // Remover imagem da questão
-    removerImagemQuestao(questaoIndex, imgIndex) {
-        if (this.provaGeradaAdmin && this.provaGeradaAdmin.questoes[questaoIndex].imagens) {
-            this.provaGeradaAdmin.questoes[questaoIndex].imagens.splice(imgIndex, 1);
-            this.abrirEdicaoQuestoesPreview();
-            this.mostrarAlertaAdmin('✅ Imagem removida!', 'success');
-        }
-    },
-
-    // ============ SALVAR EDIÇÕES DAS QUESTÕES (MC + DISCURSIVAS) ============
-    async salvarEdicoesQuestoes() {
-        if (!this.provaGeradaAdmin || !this.provaGeradaAdmin.questoes) {
-            this.closeModal();
-            return;
-        }
-
-        try {
-            const questoesOriginais = this.provaGeradaAdmin.questoes;
-            const questoes = [];
-
-            for (let i = 0; i < questoesOriginais.length; i++) {
-                const orig = questoesOriginais[i];
-                const isDisc = orig.tipo === 'discursiva';
-                const pergunta = document.getElementById(`pergunta-${i}`)?.value || orig.pergunta;
-                const explicacao = document.getElementById(`explicacao-${i}`)?.value || orig.explicacao || '';
-
-                if (isDisc) {
-                    const pontuacaoMaxima = parseFloat(document.getElementById(`pontuacao-${i}`)?.value) || 10;
-                    const linhasResposta = parseInt(document.getElementById(`linhas-${i}`)?.value) || 8;
-                    const respostaEsperada = document.getElementById(`resposta-esperada-${i}`)?.value || '';
-                    const palavrasChaveRaw = document.getElementById(`palavras-chave-${i}`)?.value || '';
-                    const palavrasChave = palavrasChaveRaw
-                        .split(',')
-                        .map(p => p.trim())
-                        .filter(Boolean);
-
-                    questoes.push({
-                        ...orig,
-                        tipo: 'discursiva',
-                        pergunta,
-                        explicacao,
-                        pontuacaoMaxima,
-                        linhasResposta,
-                        respostaEsperada,
-                        palavrasChave
-                    });
-                } else {
-                    const respostaCorreta = parseInt(
-                        document.getElementById(`opcao-correta-${i}`)?.value ?? orig.respostaCorreta
-                    );
-
-                    const opcoes = [];
-                    for (let j = 0; j < (orig.opcoes || []).length; j++) {
-                        const opcaoElement = document.getElementById(`opcao-${i}-${j}`);
-                        opcoes.push(opcaoElement ? opcaoElement.value : orig.opcoes[j]);
-                    }
-
-                    questoes.push({
-                        ...orig,
-                        tipo: orig.tipo || 'multipla_escolha',
-                        pergunta,
-                        explicacao,
-                        respostaCorreta,
-                        opcoes
-                    });
-                }
-            }
-
-            this.provaGeradaAdmin.questoes = questoes;
-            this.mostrarPreviewQuestoesAdmin(questoes);
-
-            this.closeModal();
-            this.mostrarAlertaAdmin('✅ Questões atualizadas!', 'success');
-
-        } catch (error) {
-            this.mostrarAlertaAdmin('❌ Erro ao salvar: ' + error.message, 'error');
-        }
+        EditorAdmin.abrir(
+            {
+                titulo: gerada.titulo,
+                questoes: gerada.questoes,
+                provasPorTurma: gerada.provasPorTurma.map(p => ({ ...p }))
+            },
+            (editadas) => {
+                gerada.questoes = editadas;
+                this.mostrarPreviewQuestoesAdmin(editadas);
+            },
+            (mensagem, tipo) => this.mostrarAlertaAdmin(mensagem, tipo)
+        );
     },
 
     // ============ PUBLICAR PROVA (COM NOTIFICAÇÕES PUSH) ============
     async publicarProvaAdmin() {
-        if (!this.provaGeradaAdmin || !this.provaGeradaAdmin.id) {
+        const gerada = this.provaGeradaAdmin;
+        if (!gerada?.provasPorTurma?.length) {
             this.mostrarAlertaAdmin('❌ Nenhuma prova para publicar', 'error');
             return;
         }
-
-        // 🆕 TRAVA DE REENTRÂNCIA — evita clique duplo / chamada em paralelo
-        if (this._publicandoProva === true) {
-            console.warn('⏳ Publicação já em andamento, ignorando clique duplicado...');
-            return;
-        }
+        if (this._publicandoProva) return;
         this._publicandoProva = true;
+
+        const btnPublicar = document.querySelector('#previewQuestoesAdmin .btn-publish');
+        if (btnPublicar) {
+            btnPublicar.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Publicando (${gerada.provasPorTurma.length})...`;
+            btnPublicar.disabled = true;
+        }
 
         try {
             const token = localStorage.getItem('auth_token');
+            const auth = { 'Authorization': `Bearer ${token}` };
+            const json = { ...auth, 'Content-Type': 'application/json' };
 
-            // 🆕 BASE CORRETA: rotas de prova vivem em /api/provas (não /api/admin/provas)
-            const apiBaseProvas = (this.apiBase || '/api').replace(/\/admin\/?$/, '');
+            const foiEditada = JSON.stringify(gerada.questoes) !== gerada.questoesOriginaisJSON;
 
-            // 🆕 Normaliza questões por tipo antes de qualquer envio
-            const questoesNormalizadas = (this.provaGeradaAdmin.questoes || []).map((q) => {
-                const tipo = (q.tipo === 'discursiva') ? 'discursiva' : 'multipla_escolha';
+            const questoes = gerada.questoes.map(q => {
                 const base = {
-                    tipo,
+                    tipo: q.tipo === 'discursiva' ? 'discursiva' : 'multipla_escolha',
                     pergunta: q.pergunta,
                     explicacao: q.explicacao || '',
                     dificuldade: q.dificuldade || 'media'
                 };
-                if (tipo === 'discursiva') {
+                if (q.contexto) base.contexto = q.contexto;
+                if (q.imagens) base.imagens = q.imagens;
+                if (q.tags) base.tags = q.tags;
+                if (q.temLatex) base.temLatex = true;
+
+                if (base.tipo === 'discursiva') {
                     base.respostaEsperada = q.respostaEsperada || '';
                     base.palavrasChave = q.palavrasChave || [];
                     base.pontuacaoMaxima = q.pontuacaoMaxima ?? 10;
@@ -3219,225 +4357,122 @@
                 return base;
             });
 
-            // 🆕 Atualizar questões antes de publicar (tolerante a falhas)
-            try {
-                const respQuestoes = await fetch(`${apiBaseProvas}/provas/${this.provaGeradaAdmin.id}/questoes`, {
-                    method: 'PUT',
-                    headers: {
-                        'Authorization': `Bearer ${token}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ questoes: questoesNormalizadas })
-                });
-
-                const contentType = respQuestoes.headers.get('content-type') || '';
-                if (!respQuestoes.ok || !contentType.includes('application/json')) {
-                    console.warn(`⚠️ PUT /questoes retornou ${respQuestoes.status} (${contentType}). Prosseguindo com a publicação...`);
-                } else {
-                    const dataQ = await respQuestoes.json();
-                    if (!dataQ.success) {
-                        console.warn('⚠️ Não foi possível atualizar questões antes de publicar:', dataQ.error);
-                    } else {
-                        console.log('✅ Questões atualizadas antes de publicar');
-                    }
-                }
-            } catch (e) {
-                console.warn('⚠️ Erro ao atualizar questões antes de publicar (ignorado):', e.message);
-            }
-
-            // Mostrar loading no botão
-            const btnPublicar = document.querySelector('#previewQuestoesAdmin .btn-publish');
-            let originalText = '';
-            if (btnPublicar) {
-                originalText = btnPublicar.innerHTML;
-                btnPublicar.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Publicando...';
-                btnPublicar.disabled = true;
-            }
-
-            // Atualizar step
-            const step3 = document.getElementById('step3');
-            const step4 = document.getElementById('step4');
-            if (step3) step3.classList.remove('active');
-            if (step4) step4.classList.add('active');
-
-            // 🔥 BUSCAR DADOS COMPLETOS DA PROVA (para pegar turma e alunos)
-            let provaCompleta = null;
-            try {
-                const responseProva = await fetch(`${apiBaseProvas}/provas/${this.provaGeradaAdmin.id}`, {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-                if (responseProva.ok) {
-                    const dataProva = await responseProva.json();
-                    provaCompleta = dataProva.success ? dataProva.prova : null;
-                }
-            } catch (e) {
-                console.warn('⚠️ Não foi possível buscar dados completos da prova:', e.message);
-            }
-
-            // 🆕 PUBLICAR A PROVA — tentativa principal e fallback
-            let data = null;
-            let publicou = false;
-
-            // Tentativa 1: /api/professor/provas/:id/publicar
-            try {
-                const response = await fetch(`/api/professor/provas/${this.provaGeradaAdmin.id}/publicar`, {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${token}`,
-                        'Content-Type': 'application/json'
-                    }
-                });
-
-                const contentType = response.headers.get('content-type') || '';
-                if (response.ok && contentType.includes('application/json')) {
-                    data = await response.json();
-                    if (data && data.success) {
-                        publicou = true;
-                    } else {
-                        console.warn('⚠️ Resposta do publicar sem success:', data);
-                    }
-                } else {
-                    console.warn(`⚠️ POST /professor/provas/:id/publicar retornou ${response.status} (${contentType})`);
-                }
-            } catch (e) {
-                console.warn('⚠️ Falha na rota /professor/provas/:id/publicar:', e.message);
-            }
-
-            // Tentativa 2 (fallback): /api/provas/:id/publicar
-            if (!publicou) {
+            // Retorna true só se o servidor responder JSON com success
+            const chamar = async (url, opcoes) => {
                 try {
-                    const response2 = await fetch(`${apiBaseProvas}/provas/${this.provaGeradaAdmin.id}/publicar`, {
-                        method: 'POST',
-                        headers: {
-                            'Authorization': `Bearer ${token}`,
-                            'Content-Type': 'application/json'
-                        }
-                    });
-
-                    const ct2 = response2.headers.get('content-type') || '';
-                    if (response2.ok && ct2.includes('application/json')) {
-                        const data2 = await response2.json();
-                        if (data2 && data2.success) {
-                            data = data2;
-                            publicou = true;
-                            console.log('✅ Publicação via rota alternativa /api/provas/:id/publicar');
-                        } else {
-                            console.warn('⚠️ Fallback também não retornou success:', data2);
-                        }
-                    } else {
-                        console.warn(`⚠️ Fallback POST /api/provas/:id/publicar retornou ${response2.status} (${ct2})`);
-                    }
+                    const r = await fetch(url, opcoes);
+                    const d = await r.json();
+                    return r.ok && d.success === true;
                 } catch (e) {
-                    console.warn('⚠️ Falha no fallback de publicação:', e.message);
+                    console.warn(`⚠️ Falha em ${url}:`, e.message);
+                    return false;
                 }
+            };
+
+            const sucessos = [];
+            const falhas = [];
+
+            for (const p of gerada.provasPorTurma) {
+                const salvou = await chamar(`/api/provas/${p.provaId}/questoes`, {
+                    method: 'PUT', headers: json, body: JSON.stringify({ questoes })
+                });
+
+                // Não publica a versão antiga se houve edição e ela não foi gravada
+                if (!salvou && foiEditada) {
+                    falhas.push(p);
+                    continue;
+                }
+
+                const publicou =
+                    await chamar(`/api/professor/provas/${p.provaId}/publicar`, { method: 'POST', headers: json })
+                    || await chamar(`/api/provas/${p.provaId}/publicar`, { method: 'POST', headers: json });
+
+                (publicou ? sucessos : falhas).push(p);
             }
 
-            if (!publicou) {
-                throw new Error('Não foi possível publicar a prova em nenhuma rota conhecida. Verifique se a rota /publicar existe no backend.');
+            if (sucessos.length === 0) {
+                throw new Error('Não foi possível publicar a prova em nenhuma turma');
             }
 
-            // ============ SUCESSO ============
-            this.mostrarAlertaAdmin('✅ Prova publicada com sucesso! Agora está disponível para os alunos.', 'success');
+            // ===== NOTIFICAR ALUNOS DE CADA TURMA =====
+            let pushAtivado = false;
+            try {
+                const config = await (await fetch('/api/admin/configuracoes', { headers: auth })).json();
+                pushAtivado = config.configuracoes?.notificacoes?.push === true;
+            } catch (e) {
+                console.warn('⚠️ Não foi possível ler as configurações:', e.message);
+            }
 
-            // ===== NOTIFICAR ALUNOS SOBRE A NOVA PROVA =====
-            if (provaCompleta && provaCompleta.turmaId) {
+            for (const p of sucessos) {
                 try {
-                    const turmaRes = await fetch(`/api/admin/turmas/${provaCompleta.turmaId}`, {
-                        headers: { 'Authorization': `Bearer ${token}` }
-                    });
+                    const turmaData = await (await fetch(`/api/admin/turmas/${p.turmaId}`, { headers: auth })).json();
+                    const alunos = turmaData.turma?.alunos || [];
 
-                    const turmaData = await turmaRes.json();
-                    const turma = turmaData.success ? turmaData.turma : null;
+                    for (const aluno of alunos) {
+                        const alunoId = aluno?._id || aluno?.id || aluno;
 
-                    if (turma && turma.alunos && turma.alunos.length > 0) {
-                        const alunos = turma.alunos;
-                        console.log(`📢 Notificando ${alunos.length} alunos sobre nova prova...`);
-
-                        const configRes = await fetch('/api/admin/configuracoes', {
-                            headers: { 'Authorization': `Bearer ${token}` }
+                        await fetch('/api/notificacoes', {
+                            method: 'POST',
+                            headers: json,
+                            body: JSON.stringify({
+                                usuarioId: alunoId,
+                                tipo: 'sistema',
+                                titulo: '📝 Nova Prova Publicada',
+                                mensagem: `A prova "${gerada.titulo}" foi publicada na turma ${p.turmaNome}.`,
+                                icone: '📚',
+                                cor: '#10b981',
+                                link: '/aluno.html',
+                                prioridade: 3,
+                                dados: {
+                                    provaId: p.provaId,
+                                    provaTitulo: gerada.titulo,
+                                    turmaId: p.turmaId,
+                                    turmaNome: p.turmaNome,
+                                    tipo: 'nova_prova'
+                                }
+                            })
                         });
 
-                        const configData = await configRes.json();
-                        const pushAtivado = configData.configuracoes?.notificacoes?.push === true;
-
-                        let notificacoesEnviadas = 0;
-
-                        for (const aluno of alunos) {
-                            try {
-                                const alunoId = aluno._id || aluno.id;
-
-                                await fetch('/api/notificacoes', {
-                                    method: 'POST',
-                                    headers: {
-                                        'Authorization': `Bearer ${token}`,
-                                        'Content-Type': 'application/json'
-                                    },
-                                    body: JSON.stringify({
-                                        usuarioId: alunoId,
-                                        tipo: 'sistema',
-                                        titulo: '📝 Nova Prova Publicada',
-                                        mensagem: `A prova "${this.provaGeradaAdmin.titulo}" foi publicada na turma ${turma.nome}.`,
-                                        icone: '📚',
-                                        cor: '#10b981',
-                                        link: `/aluno.html`,
-                                        prioridade: 3,
-                                        dados: {
-                                            provaId: this.provaGeradaAdmin.id,
-                                            provaTitulo: this.provaGeradaAdmin.titulo,
-                                            turmaId: turma._id,
-                                            turmaNome: turma.nome,
-                                            tipo: 'nova_prova'
-                                        }
-                                    })
-                                });
-
-                                if (pushAtivado && typeof this.enviarPushParaUsuario === 'function') {
-                                    await this.enviarPushParaUsuario(
-                                        alunoId,
-                                        '📝 Nova Prova',
-                                        `Prova "${this.provaGeradaAdmin.titulo}" publicada em ${turma.nome}`,
-                                        {
-                                            tipo: 'nova_prova',
-                                            provaId: this.provaGeradaAdmin.id,
-                                            provaTitulo: this.provaGeradaAdmin.titulo
-                                        }
-                                    );
-                                }
-
-                                notificacoesEnviadas++;
-                            } catch (alunoError) {
-                                console.error(`Erro ao notificar aluno ${aluno._id}:`, alunoError);
-                            }
+                        if (pushAtivado && typeof this.enviarPushParaUsuario === 'function') {
+                            await this.enviarPushParaUsuario(
+                                alunoId,
+                                '📝 Nova Prova',
+                                `Prova "${gerada.titulo}" publicada em ${p.turmaNome}`,
+                                { tipo: 'nova_prova', provaId: p.provaId, provaTitulo: gerada.titulo }
+                            );
                         }
-
-                        console.log(`✅ ${notificacoesEnviadas} alunos notificados sobre nova prova`);
-                        this.mostrarAlertaAdmin(`📢 ${notificacoesEnviadas} alunos notificados!`, 'info');
                     }
-                } catch (notifError) {
-                    console.error('❌ Erro ao notificar alunos:', notifError);
+                } catch (e) {
+                    console.error(`❌ Erro ao notificar a turma ${p.turmaNome}:`, e);
                 }
             }
 
-            // Limpar formulário
-            const form = document.getElementById('formNovaProvaAdmin');
-            if (form) form.reset();
+            if (falhas.length > 0) {
+                // Mantém só as que falharam: clicar em Publicar de novo tenta apenas elas
+                gerada.provasPorTurma = falhas;
+                gerada.id = falhas[0].provaId;
+                this.mostrarAlertaAdmin(
+                    `⚠️ Publicada em ${sucessos.length} turma(s). Falhou em: ${falhas.map(f => f.turmaNome).join(', ')}. Clique em Publicar para tentar de novo.`,
+                    'error'
+                );
+                return;
+            }
+
+            this.mostrarAlertaAdmin(`✅ Prova publicada em ${sucessos.length} turma(s)!`, 'success');
+
+            document.getElementById('formNovaProvaAdmin')?.reset();
+            this.renderizarTurmasDoProfessor();
             const preview = document.getElementById('previewQuestoesAdmin');
             if (preview) preview.style.display = 'none';
 
-            // Resetar steps
-            if (step3) step3.classList.remove('active');
-            if (step4) step4.classList.remove('active');
-            const step1 = document.getElementById('step1');
-            const step2 = document.getElementById('step2');
-            if (step1) step1.classList.add('active');
-            if (step2) step2.classList.remove('active');
-
             this.anexosAdmin = [];
             this.arquivosParaUploadAdmin = [];
-            if (typeof this.atualizarListaAnexosAdmin === 'function') this.atualizarListaAnexosAdmin();
+            this.atualizarListaAnexosAdmin();
             this.provaGeradaAdmin = null;
 
-            // Voltar para lista de provas após 2 segundos
+            ['step1', 'step2', 'step3', 'step4'].forEach(id =>
+                document.getElementById(id)?.classList.toggle('active', id === 'step1'));
+
             setTimeout(() => {
                 this.switchSection('provas');
                 this.loadProvas();
@@ -3447,15 +4482,8 @@
             console.error('❌ Erro ao publicar prova:', error);
             this.mostrarAlertaAdmin('❌ ' + error.message, 'error');
 
-            // Resetar step
-            const step3 = document.getElementById('step3');
-            const step4 = document.getElementById('step4');
-            if (step3) step3.classList.add('active');
-            if (step4) step4.classList.remove('active');
         } finally {
             this._publicandoProva = false;
-
-            const btnPublicar = document.querySelector('#previewQuestoesAdmin .btn-publish');
             if (btnPublicar) {
                 btnPublicar.innerHTML = '<i class="fas fa-paper-plane"></i> Publicar Prova';
                 btnPublicar.disabled = false;
@@ -3469,29 +4497,40 @@
             this.mostrarAlertaAdmin('❌ Nenhuma prova para regenerar', 'error');
             return;
         }
-        
-        // Mostrar loading no preview
-        const questoesPreview = document.getElementById('questoesPreviewAdmin');
-        const previewContainer = document.getElementById('previewQuestoesAdmin');
-        
-        if (questoesPreview) {
-            questoesPreview.innerHTML = `
-                <div style="text-align: center; padding: 40px;">
-                    <i class="fas fa-spinner fa-spin" style="font-size: 3rem; color: #0d6efd; margin-bottom: 15px;"></i>
-                    <h3 style="color: #495057;">Regenerando prova...</h3>
-                    <p style="color: #6c757d;">A IA está criando novas questões. Por favor, aguarde.</p>
-                </div>
-            `;
+
+        const antigas = [...(this.provaGeradaAdmin.provasPorTurma || [])];
+        const preview = document.getElementById('previewQuestoesAdmin');
+        const lista = document.getElementById('questoesPreviewAdmin');
+        const botoes = preview.querySelectorAll('button');
+
+        botoes.forEach(b => b.disabled = true);
+        lista.innerHTML = `
+            <div style="text-align:center;padding:40px;">
+                <i class="fas fa-spinner fa-spin" style="font-size:3rem;color:#0d6efd;"></i>
+                <h3 style="color:#495057;">Regenerando prova...</h3>
+            </div>
+        `;
+
+        const ok = await this.gerarProvaAdmin();
+
+        if (ok) {
+            // Apaga os rascunhos anteriores só depois que a nova prova existe
+            const token = localStorage.getItem('auth_token');
+            for (const p of antigas) {
+                try {
+                    await fetch(`/api/professor/provas/${p.provaId}`, {
+                        method: 'DELETE',
+                        headers: { 'Authorization': `Bearer ${token}` }
+                    });
+                } catch (e) {
+                    console.warn(`⚠️ Falha ao apagar a prova antiga ${p.provaId}:`, e);
+                }
+            }
+        } else {
+            this.mostrarPreviewQuestoesAdmin(this.provaGeradaAdmin.questoes);
         }
-        
-        // Desabilitar botões
-        const botoes = previewContainer.querySelectorAll('button');
-        botoes.forEach(btn => btn.disabled = true);
-        
-        await this.gerarProvaAdmin();
-        
-        // Reabilitar botões após a geração
-        botoes.forEach(btn => btn.disabled = false);
+
+        botoes.forEach(b => b.disabled = false);
     },
 
     // ============ CANCELAR PROVA ============
@@ -5827,109 +6866,6 @@
         }
     },
 
-    // ============ SALVAR EDIÇÃO (COM SUPORTE A STATUS) ============
-    async salvarEdicaoProva(provaId, totalQuestoes) {
-        try {
-            this.showToast('💾 Salvando alterações...', 'info');
-            
-            const token = localStorage.getItem('auth_token');
-            const apiBaseProvas = (this.apiBase || '/api').replace(/\/admin\/?$/, '');
-
-            // 🔥 NOVO: Captura o status do select
-            const statusSelecionado = document.getElementById('edit_status_prova')?.value || 'rascunho';
-
-            const dadosAtualizados = {
-                titulo: document.getElementById('edit_titulo')?.value,
-                conteudo: document.getElementById('edit_conteudo')?.value,
-                dataLimite: document.getElementById('edit_dataLimite')?.value,
-                duracaoMinutos: parseInt(document.getElementById('edit_duracao')?.value) || 60,
-                horarioInicio: document.getElementById('edit_horario_inicio')?.value,
-                horarioTermino: document.getElementById('edit_horario_termino')?.value,
-                
-                // 🔥 NOVO: Envia as flags booleanas para o backend
-                publicada: (statusSelecionado === 'publicada'),
-                cancelada: (statusSelecionado === 'cancelada'),
-
-                questoes: []
-            };
-
-            // Processa cada questão (MC e Discursiva)
-            for (let i = 0; i < totalQuestoes; i++) {
-                const cardMC = document.querySelector(`.questao-edit-mc[data-index="${i}"]`);
-                const cardDisc = document.querySelector(`.questao-edit-disc[data-index="${i}"]`);
-
-                if (cardDisc) {
-                    // É discursiva
-                    const pergunta = document.getElementById(`edit_disc_pergunta_${i}`)?.value;
-                    const pontuacaoMaxima = parseFloat(document.getElementById(`edit_disc_pontuacao_${i}`)?.value) || 10;
-                    const linhasResposta = parseInt(document.getElementById(`edit_disc_linhas_${i}`)?.value) || 8;
-                    const respostaEsperada = document.getElementById(`edit_disc_resposta_${i}`)?.value;
-                    const chavesRaw = document.getElementById(`edit_disc_chaves_${i}`)?.value || '';
-                    const explicacao = document.getElementById(`edit_disc_explicacao_${i}`)?.value;
-
-                    dadosAtualizados.questoes.push({
-                        tipo: 'discursiva',
-                        pergunta,
-                        pontuacaoMaxima,
-                        linhasResposta,
-                        respostaEsperada,
-                        palavrasChave: chavesRaw.split(',').map(p => p.trim()).filter(Boolean),
-                        explicacao
-                    });
-                } else if (cardMC) {
-                    // É múltipla escolha
-                    const pergunta = document.getElementById(`edit_pergunta_${i}`)?.value;
-                    const explicacao = document.getElementById(`edit_explicacao_${i}`)?.value;
-                    const opcoes = [];
-                    let respostaCorreta = 0;
-
-                    for (let j = 0; j < 5; j++) {
-                        const opcao = document.getElementById(`edit_opcao_${i}_${j}`)?.value;
-                        if (opcao && opcao.trim()) opcoes.push(opcao);
-                    }
-
-                    const radios = document.getElementsByName(`resposta_correta_${i}`);
-                    for (let r of radios) {
-                        if (r.checked) { respostaCorreta = parseInt(r.value); break; }
-                    }
-
-                    dadosAtualizados.questoes.push({
-                        tipo: 'multipla_escolha',
-                        pergunta,
-                        opcoes,
-                        respostaCorreta,
-                        explicacao
-                    });
-                }
-            }
-
-            console.log('📤 Enviando dados para:', `${apiBaseProvas}/professor/provas/${provaId}`);
-            console.log('📦 Dados:', dadosAtualizados);
-
-            const response = await fetch(`${apiBaseProvas}/professor/provas/${provaId}`, {
-                method: 'PUT',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify(dadosAtualizados)
-            });
-
-            const data = await response.json();
-
-            if (data.success) {
-                this.showToast('✅ Prova atualizada com sucesso!', 'success');
-                this.closeModal();
-                setTimeout(() => this.carregarProvas(), 1000);
-            } else {
-                throw new Error(data.error || 'Erro ao salvar');
-            }
-
-        } catch (error) {
-            console.error('❌ Erro ao salvar:', error);
-            this.showToast('❌ ' + error.message, 'error');
-        }
-    },
 
     // ============ CALCULAR DURAÇÃO TEXTO ============
     calcularDuracaoTexto(inicio, termino) {

@@ -886,6 +886,7 @@ router.get('/:id/provas', authenticateTokenLocal, async (req, res) => {
 
 // ============================================================================
 // POST /api/turmas/:id/prova-v2 - Criar prova com IA (Groq) - COM DISCURSIVAS
+// + DUPLICAÇÃO POR TURMA (Caminho 1: gera 1x, clona para turmasIds)
 // ============================================================================
 router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req, res) => {
   try {
@@ -938,19 +939,84 @@ router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req,
       anexosData = '[]',
       recursosAcessibilidade,
       professorId,
-      composicao = 'mc',           // 🆕 'mc' | 'mista' | 'discursiva'
-      permiteDiscursivas,           // 🆕 boolean (opcional)
-      mixQuestoes                   // 🆕 { discursiva, multiplaEscolha } (opcional)
+      composicao = 'mc',
+      permiteDiscursivas,
+      mixQuestoes
     } = req.body;
 
-    // 🆕 Normaliza composição
+    // ============================================================
+    // 🆕 CAMINHO 1: normaliza lista de turmas destino
+    // ============================================================
+    // Prioridade: body.turmasIds (array) > body.turmasIds (JSON string) > [req.params.id]
+    let turmasIds = req.body.turmasIds;
+
+    if (typeof turmasIds === 'string') {
+      try {
+        const parsed = JSON.parse(turmasIds);
+        if (Array.isArray(parsed)) turmasIds = parsed;
+      } catch (_) {
+        turmasIds = null;
+      }
+    }
+
+    if (!Array.isArray(turmasIds) || turmasIds.length === 0) {
+      turmasIds = [req.params.id];
+    }
+
+    // Deduplica e remove inválidos
+    turmasIds = [...new Set(turmasIds.map(String).filter(Boolean))];
+
+    // Garante que a turma da URL está incluída
+    if (!turmasIds.includes(String(req.params.id))) {
+      turmasIds.unshift(String(req.params.id));
+    }
+
+    logger.info(`🏫 Turmas destino para duplicação: ${turmasIds.join(', ')}`);
+
+    // Carrega todas as turmas destino de uma vez
+    const turmasDestino = await Turma.find({ _id: { $in: turmasIds } })
+      .populate('professorId', '_id nome email')
+      .lean();
+
+    if (turmasDestino.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: 'Nenhuma turma válida encontrada para gerar a prova'
+      });
+    }
+
+    // Verifica permissão em TODAS as turmas destino (professor precisa ser dono de todas)
+    if (!isAdmin) {
+      for (const t of turmasDestino) {
+        const profId = t.professorId?._id ? t.professorId._id.toString() : String(t.professorId || '');
+        if (profId !== req.userId) {
+          return res.status(403).json({
+            success: false,
+            error: `Você não tem permissão para criar prova na turma "${t.nome}"`
+          });
+        }
+      }
+    }
+
+    // Se algumas turmasIds não existiam, loga
+    const idsEncontrados = new Set(turmasDestino.map(t => String(t._id)));
+    const idsInvalidos = turmasIds.filter(id => !idsEncontrados.has(id));
+    if (idsInvalidos.length > 0) {
+      logger.warn(`⚠️ Turmas não encontradas (ignoradas): ${idsInvalidos.join(', ')}`);
+    }
+
+    // Reordena turmasDestino para preservar a ordem de turmasIds
+    const turmasOrdenadas = turmasIds
+      .map(id => turmasDestino.find(t => String(t._id) === id))
+      .filter(Boolean);
+
+    // ============ NORMALIZA COMPOSIÇÃO ============
     const composicaoNormalizada = ['mc', 'mista', 'discursiva'].includes(composicao)
       ? composicao
       : 'mc';
 
     const temDiscursivas = composicaoNormalizada === 'discursiva' || composicaoNormalizada === 'mista';
 
-    // 🆕 Define quantas discursivas e quantas MC
     let qtdDiscursivas = 0;
     let qtdMC = quantidadeQuestoes;
 
@@ -958,7 +1024,6 @@ router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req,
       qtdDiscursivas = quantidadeQuestoes;
       qtdMC = 0;
     } else if (composicaoNormalizada === 'mista') {
-      // Lê do mixQuestoes ou do body direto, com fallback 30%
       let mix = mixQuestoes;
       if (typeof mix === 'string') {
         try { mix = JSON.parse(mix); } catch (_) { mix = null; }
@@ -1045,7 +1110,6 @@ router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req,
       return res.status(400).json({ success: false, error: 'Horário de término deve ser depois do horário de início' });
     }
 
-    // Validações das configurações
     const [configTempoMax, configTempoMin, configQuestoesMin, configQuestoesMax] = await Promise.all([
       Config.findOne({ chave: 'provas.tempoMaximo' }),
       Config.findOne({ chave: 'provas.tempoMinimo' }),
@@ -1071,10 +1135,9 @@ router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req,
       return res.status(400).json({ success: false, error: `A prova não pode ter mais que ${questoesMaximas} questões` });
     }
 
-    logger.info(`🤖 Professor ${req.userId} solicitando prova tipo ${tipoProva} (${composicaoNormalizada}) sobre: "${conteudo}"`);
-    logger.info(`📎 Anexos recebidos: ${anexos.length}`);
+    logger.info(`🤖 Professor ${req.userId} solicitando prova tipo ${tipoProva} (${composicaoNormalizada}) sobre: "${conteudo}" para ${turmasOrdenadas.length} turma(s)`);
 
-    // Alunos destino
+    // Alunos destino (para o primeiro passo, só da turma principal — notificação)
     let alunosDestino = [];
 
     if (tipoProva === 'adaptada' || adaptada === true) {
@@ -1096,8 +1159,6 @@ router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req,
         role: 'aluno',
         _id: { $in: turma.alunos || [] }
       }).select('_id nome email matricula onesignalPlayerId');
-
-      logger.info(`📚 Prova normal - Será enviada para ${alunosDestino.length} aluno(s)`);
     }
 
     let questoesValidadas = [];
@@ -1175,20 +1236,6 @@ router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req,
           respostaCorreta: 1,
           explicacao: "24 balas ÷ 3 amigos = 8 balas para cada amigo.",
           conceitos: ["Divisão", "Problemas matemáticos simples"]
-        },
-        exemplo2: {
-          pergunta: "Qual destas palavras é um substantivo?",
-          opcoes: ["A) Correr", "B) Casa", "C) Bonito"],
-          respostaCorreta: 1,
-          explicacao: "Substantivo é a palavra que dá nome aos seres, objetos, lugares. 'Casa' é um substantivo.",
-          conceitos: ["Classes gramaticais", "Substantivo"]
-        },
-        exemplo3: {
-          pergunta: "Qual é a capital do Brasil?",
-          opcoes: ["A) São Paulo", "B) Rio de Janeiro", "C) Brasília"],
-          respostaCorreta: 2,
-          explicacao: "Brasília é a capital federal do Brasil desde 1960.",
-          conceitos: ["Geografia", "Capitais brasileiras"]
         }
       }
     };
@@ -1208,7 +1255,6 @@ router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req,
       ];
 
       const contextoAnexos = await processarAnexosParaIA(anexos);
-      logger.info(`📋 Contexto de anexos gerado: ${contextoAnexos.length} caracteres`);
 
       const detectarArea = (conteudo) => {
         if (!conteudo || typeof conteudo !== 'string') return 'geral';
@@ -1232,13 +1278,11 @@ router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req,
           const matches = palavras.filter(p => conteudoLower.includes(p)).length;
           if (matches > maxMatches) { maxMatches = matches; areaEncontrada = area; }
         }
-        logger.info(`🔍 Área detectada: ${areaEncontrada} (${maxMatches} correspondências)`);
         return areaEncontrada;
       };
 
       areaDetectada = detectarArea(conteudo);
 
-      // ============ 🆕 MONTAGEM DO PROMPT COM SUPORTE A DISCURSIVAS ============
       let completion;
       let modeloUsado = '';
 
@@ -1249,7 +1293,6 @@ router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req,
           let systemPrompt = '';
           let userPrompt = '';
 
-          // ---- PROMPT ADAPTADA (só MC, 3 alternativas) ----
           if (tipoProva === 'adaptada' || adaptada === true) {
             systemPrompt = `Você é um especialista em criar questões ACESSÍVEIS e ADAPTADAS para alunos com necessidades especiais.
 
@@ -1298,7 +1341,6 @@ EXPLICAÇÃO: ${exemplos.exemplo1.explicacao}
 
 Agora crie ${quantidadeQuestoes} questões ADAPTADAS sobre "${conteudo}":`;
 
-          // ---- PROMPT ENEM / SIMPLES COM SUPORTE A DISCURSIVAS ----
           } else {
             const temAvisoMista = composicaoNormalizada === 'mista';
             const soDiscursiva = composicaoNormalizada === 'discursiva';
@@ -1361,7 +1403,6 @@ ${temAvisoMista ? `- Esta é uma prova MISTA: gere ${qtdMC} questões de múltip
 ${soDiscursiva ? `- Esta prova é SOMENTE DISCURSIVA: gere ${qtdDiscursivas} questões discursivas` : ''}
 `;
 
-            // Instruções específicas de quantidade por tipo
             let instrucaoQuantidade = '';
             if (composicaoNormalizada === 'discursiva') {
               instrucaoQuantidade = `GERE EXATAMENTE ${qtdDiscursivas} QUESTÕES DISCURSIVAS (tipo: "discursiva"). NENHUMA de múltipla escolha.`;
@@ -1419,7 +1460,6 @@ Agora crie a prova sobre "${conteudo}":`;
       if (!completion) throw new Error('Todos os modelos falharam');
 
       const resposta = completion.choices[0].message.content;
-      logger.info(`📄 Resposta da IA (Groq - ${modeloUsado}):`, resposta.substring(0, 300));
 
       let jsonString = resposta;
       const codeMatch = resposta.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
@@ -1443,7 +1483,6 @@ Agora crie a prova sobre "${conteudo}":`;
           if (startIndex !== -1 && endIndex !== -1 && endIndex > startIndex) {
             const finalJson = cleanedJson.substring(startIndex, endIndex + 1);
             dados = JSON.parse(finalJson);
-            logger.info('✅ JSON corrigido com sucesso');
           } else {
             throw new Error('JSON incompleto ou mal formado');
           }
@@ -1459,20 +1498,13 @@ Agora crie a prova sobre "${conteudo}":`;
       if (!Array.isArray(questoesArray)) questoesArray = [questoesArray];
       if (questoesArray.length === 0) throw new Error('Nenhuma questão encontrada na resposta da IA');
 
-      logger.info(`📊 ${questoesArray.length} questões recebidas da IA`);
-
       const questoesProcessadas = [];
 
       for (let i = 0; i < questoesArray.length; i++) {
         const questao = questoesArray[i];
-        if (!questao || typeof questao !== 'object') {
-          logger.warn(`⚠️ Questão ${i + 1} inválida, pulando...`);
-          continue;
-        }
+        if (!questao || typeof questao !== 'object') continue;
 
-        // ============ 🆕 DETECTA TIPO ============
         let tipoQuestao = questao.tipo || '';
-        // Fallbacks: se a IA não mandou "tipo", detecta pelas chaves
         if (!tipoQuestao) {
           if (Array.isArray(questao.opcoes) && questao.opcoes.length > 0) {
             tipoQuestao = 'multipla_escolha';
@@ -1483,7 +1515,6 @@ Agora crie a prova sobre "${conteudo}":`;
           }
         }
 
-        // ============ 🆕 DISCURSIVA ============
         if (tipoQuestao === 'discursiva') {
           const pergunta = questao.pergunta || questao.question || questao.enunciado ||
             `Questão discursiva ${i + 1} sobre ${conteudo}`;
@@ -1515,7 +1546,6 @@ Agora crie a prova sobre "${conteudo}":`;
           continue;
         }
 
-        // ============ MÚLTIPLA ESCOLHA (ADAPTADA / ENEM / SIMPLES) ============
         const pergunta = questao.pergunta || questao.question || questao.text ||
           `Questão ${i + 1} sobre ${conteudo}`;
 
@@ -1595,7 +1625,6 @@ Agora crie a prova sobre "${conteudo}":`;
         }
       }
 
-      // 🆕 Ajusta ao número solicitado, respeitando tipos
       if (composicaoNormalizada === 'discursiva') {
         questoesValidadas = questoesProcessadas.filter(q => q.tipo === 'discursiva').slice(0, quantidadeQuestoes);
       } else if (composicaoNormalizada === 'mista') {
@@ -1617,9 +1646,7 @@ Agora crie a prova sobre "${conteudo}":`;
 
       const areaFallback = areaDetectada && areaDetectada in exemplosPorArea ? areaDetectada : 'geral';
 
-      // 🆕 Fallback respeitando a composição
       if (composicaoNormalizada === 'discursiva') {
-        // Só discursivas genéricas
         for (let i = 0; i < quantidadeQuestoes; i++) {
           questoesValidadas.push({
             tipo: 'discursiva',
@@ -1634,7 +1661,6 @@ Agora crie a prova sobre "${conteudo}":`;
           });
         }
       } else if (composicaoNormalizada === 'mista') {
-        // MC + discursivas
         for (let i = 0; i < qtdMC; i++) {
           if (tipoProva === 'adaptada' || adaptada === true) {
             const exemploBase = exemplosPorArea.adaptada.exemplo1;
@@ -1677,7 +1703,6 @@ Agora crie a prova sobre "${conteudo}":`;
           });
         }
       } else {
-        // Só MC (comportamento original)
         for (let i = 0; i < quantidadeQuestoes; i++) {
           if (tipoProva === 'adaptada' || adaptada === true) {
             const exemploBase = exemplosPorArea.adaptada.exemplo1;
@@ -1726,8 +1751,6 @@ Agora crie a prova sobre "${conteudo}":`;
           }
         }
       }
-
-      logger.info(`✅ ${questoesValidadas.length} questões criadas via fallback (composição: ${composicaoNormalizada})`);
     }
 
     // Professor da prova
@@ -1745,72 +1768,112 @@ Agora crie a prova sobre "${conteudo}":`;
       professorDaProva = req.userId;
     }
 
-    // 🆕 Conta quantas discursivas ficaram
     const totalDiscursivasNaProva = questoesValidadas.filter(q => q.tipo === 'discursiva').length;
     const temDiscursivasNaProva = totalDiscursivasNaProva > 0;
 
-    // ========== CRIAR PROVA ==========
-    const prova = new Prova({
-      userId: professorDaProva,
-      turmaId: turma._id,
-      eixo: turma.eixo,
-      disciplina: turma.disciplina,
-      titulo: titulo || `Prova: ${conteudo.substring(0, 50)}`,
-      conteudo: conteudo,
-      tipoProva: tipoProva,
-      periodo: periodo,
-      adaptada: tipoProva === 'adaptada' || adaptada === true,
-      alternativas: tipoProva === 'adaptada' || adaptada === true ? 3 : 5,
-      anexos: anexos,
-      questoes: questoesValidadas,
-      quantidadeQuestoes: questoesValidadas.length,
-      dificuldade: dificuldade,
-      dataLimite: dataLimite ? new Date(dataLimite) : null,
-      horarioInicio: horarioInicio,
-      horarioTermino: horarioTermino,
-      duracaoMinutos: duracaoMinutos,
-      status: 'rascunho',
-      alunosAtribuidos: alunosDestino.map(a => a._id),
-      totalAlunosAlvo: alunosDestino.length,
-      alunosComAcessibilidade: tipoProva === 'adaptada' ? alunosDestino.length : 0,
-      recursosAcessibilidade: recursosAcessibilidade || ['fonte_ampliada', 'alto_contraste', 'leitor_tela', 'tempo_adicional'],
-      fonteGeracao: `Groq AI - Área: ${areaDetectada} - Composição: ${composicaoNormalizada}`,
-      publicada: false,
-      criadoPor: req.userId,
-      // 🆕 Flags de discursivas
-      temDiscursivas: temDiscursivasNaProva,
-      permiteDiscursivas: temDiscursivas,
-      mixQuestoes: composicaoNormalizada === 'mista'
-        ? { discursiva: totalDiscursivasNaProva, multiplaEscolha: questoesValidadas.length - totalDiscursivasNaProva }
-        : null
-    });
+    // ============================================================
+    // 🆕 DUPLICAÇÃO: cria uma Prova por turma com as MESMAS questões
+    // ============================================================
+    const provasCriadas = [];
+    const falhasPorTurma = [];
 
-    await prova.save();
+    for (const t of turmasOrdenadas) {
+      try {
+        // Alunos desta turma específica (para totalAlunosAlvo e alunosAtribuidos)
+        const alunosDaTurma = await User.find({
+          role: 'aluno',
+          _id: { $in: t.alunos || [] }
+        }).select('_id nome email matricula onesignalPlayerId precisaAcessibilidade');
 
-    turma.provas.push(prova._id);
-    await turma.save();
+        const alunosFiltrados = (tipoProva === 'adaptada' || adaptada === true)
+          ? alunosDaTurma.filter(a => a.precisaAcessibilidade === true)
+          : alunosDaTurma;
 
-    logger.info(`✅ Prova ${prova._id} criada - tipo ${tipoProva}, composição ${composicaoNormalizada}`);
-    logger.info(`👨‍🏫 Professor atribuído: ${professorDaProva}`);
-    logger.info(`🎯 Alunos alvo: ${alunosDestino.length} alunos`);
-    logger.info(`✍️ Discursivas: ${totalDiscursivasNaProva}/${questoesValidadas.length}`);
+        const prova = new Prova({
+          userId: professorDaProva,
+          turmaId: t._id,
+          eixo: t.eixo,
+          disciplina: t.disciplina,
+          titulo: titulo || `Prova: ${conteudo.substring(0, 50)}`,
+          conteudo: conteudo,
+          tipoProva: tipoProva,
+          periodo: periodo,
+          adaptada: tipoProva === 'adaptada' || adaptada === true,
+          alternativas: tipoProva === 'adaptada' || adaptada === true ? 3 : 5,
+          anexos: anexos,
+          questoes: questoesValidadas,        // 🔥 MESMAS QUESTÕES
+          quantidadeQuestoes: questoesValidadas.length,
+          dificuldade: dificuldade,
+          dataLimite: dataLimite ? new Date(dataLimite) : null,
+          horarioInicio: horarioInicio,
+          horarioTermino: horarioTermino,
+          duracaoMinutos: duracaoMinutos,
+          status: 'rascunho',
+          alunosAtribuidos: alunosFiltrados.map(a => a._id),
+          totalAlunosAlvo: alunosFiltrados.length,
+          alunosComAcessibilidade: tipoProva === 'adaptada' ? alunosFiltrados.length : 0,
+          recursosAcessibilidade: recursosAcessibilidade || ['fonte_ampliada', 'alto_contraste', 'leitor_tela', 'tempo_adicional'],
+          fonteGeracao: `Groq AI - Área: ${areaDetectada} - Composição: ${composicaoNormalizada}${turmasOrdenadas.length > 1 ? ' - Compartilhada' : ''}`,
+          publicada: false,
+          criadoPor: req.userId,
+          temDiscursivas: temDiscursivasNaProva,
+          permiteDiscursivas: temDiscursivas,
+          mixQuestoes: composicaoNormalizada === 'mista'
+            ? { discursiva: totalDiscursivasNaProva, multiplaEscolha: questoesValidadas.length - totalDiscursivasNaProva }
+            : null
+        });
 
-    // Notificações
-    if (alunosDestino.length > 0) {
-      const configDoc = await Config.findOne({ chave: 'notificacoes' });
-      const pushAtivado = configDoc?.valor?.push === true;
-      const OneSignalService = require('../services/onesignal-service');
-      const oneSignal = pushAtivado ? new OneSignalService() : null;
+        await prova.save();
 
-      const criador = await User.findById(req.userId).select('nome');
+        // Associa à turma
+        await Turma.updateOne({ _id: t._id }, { $push: { provas: prova._id } });
 
-      for (const aluno of alunosDestino) {
+        provasCriadas.push({
+          prova,
+          turma: t,
+          alunosNotificados: alunosFiltrados
+        });
+
+        logger.info(`✅ Prova ${prova._id} criada para turma "${t.nome}" (${alunosFiltrados.length} alunos)`);
+
+      } catch (err) {
+        logger.error(`❌ Falha ao criar prova para turma ${t._id} (${t.nome}):`, err.message);
+        falhasPorTurma.push({
+          turmaId: t._id,
+          turmaNome: t.nome,
+          erro: err.message
+        });
+      }
+    }
+
+    if (provasCriadas.length === 0) {
+      return res.status(500).json({
+        success: false,
+        error: 'Nenhuma prova pôde ser criada nas turmas selecionadas',
+        falhas: falhasPorTurma
+      });
+    }
+
+    // ============================================================
+    // NOTIFICAÇÕES (por turma, cada aluno daquela turma)
+    // ============================================================
+    const configDoc = await Config.findOne({ chave: 'notificacoes' });
+    const pushAtivado = configDoc?.valor?.push === true;
+    const OneSignalService = require('../services/onesignal-service');
+    const oneSignal = pushAtivado ? new OneSignalService() : null;
+
+    const criador = await User.findById(req.userId).select('nome');
+
+    let totalNotificados = 0;
+
+    for (const { prova, turma: t, alunosNotificados } of provasCriadas) {
+      for (const aluno of alunosNotificados) {
         try {
           const notificacao = new Notificacao({
             usuarioId: aluno._id,
             tipo: 'sistema',
             titulo: '📝 Nova Prova Criada',
-            mensagem: `Uma nova prova "${prova.titulo}" foi criada na turma ${turma.nome}.`,
+            mensagem: `Uma nova prova "${prova.titulo}" foi criada na turma ${t.nome}.`,
             icone: '📚',
             cor: '#3b82f6',
             link: `/aluno.html`,
@@ -1818,8 +1881,8 @@ Agora crie a prova sobre "${conteudo}":`;
             dados: {
               provaId: prova._id,
               provaTitulo: prova.titulo,
-              turmaId: turma._id,
-              turmaNome: turma.nome,
+              turmaId: t._id,
+              turmaNome: t.nome,
               criadoPor: criador?.nome || 'Professor',
               dataCriacao: new Date().toISOString(),
               tipo: 'nova_prova_criada',
@@ -1832,55 +1895,86 @@ Agora crie a prova sobre "${conteudo}":`;
             await oneSignal.enviarPush(
               aluno._id,
               '📝 Nova Prova',
-              `Prova "${prova.titulo}" criada em ${turma.nome}`,
+              `Prova "${prova.titulo}" criada em ${t.nome}`,
               { tipo: 'nova_prova_criada', provaId: prova._id, provaTitulo: prova.titulo }
             );
           }
+
+          totalNotificados++;
         } catch (notifError) {
           logger.error(`⚠️ Erro ao notificar aluno ${aluno._id}:`, notifError.message);
         }
       }
     }
 
+    // ============================================================
+    // RESPOSTA — mantém compatibilidade com o formato antigo
+    // ============================================================
+    const provaPrincipal = provasCriadas[0].prova;
+
     let mensagemSucesso = '';
     if (tipoProva === 'adaptada' || adaptada === true) {
-      mensagemSucesso = `✅ Prova ADAPTADA criada! ${alunosDestino.length} aluno(s) com acessibilidade.`;
+      mensagemSucesso = `✅ Prova ADAPTADA criada para ${provasCriadas.length} turma(s)! ${totalNotificados} aluno(s) com acessibilidade.`;
     } else {
-      mensagemSucesso = `✅ Prova criada! Tipo: ${tipoProva}, Composição: ${composicaoNormalizada}, ${alunosDestino.length} aluno(s).`;
+      mensagemSucesso = `✅ Prova criada para ${provasCriadas.length} turma(s)! Tipo: ${tipoProva}, Composição: ${composicaoNormalizada}, ${totalNotificados} aluno(s).`;
     }
     if (temDiscursivasNaProva) {
       mensagemSucesso += ` ✍️ ${totalDiscursivasNaProva} questão(ões) discursiva(s) incluída(s).`;
     }
+    if (provasCriadas.length > 1) {
+      mensagemSucesso += ` 🔗 Mesmas questões compartilhadas entre ${provasCriadas.length} turmas.`;
+    }
+    if (falhasPorTurma.length > 0) {
+      mensagemSucesso += ` ⚠️ ${falhasPorTurma.length} turma(s) falharam.`;
+    }
 
     res.json({
       success: true,
-      provaId: prova._id,
-      codigo: prova.codigo,
+
+      // 🔥 Campos de compatibilidade (o frontend antigo continua funcionando)
+      provaId: provaPrincipal._id,
+      codigo: provaPrincipal.codigo,
       mensagem: mensagemSucesso,
       prova: {
-        id: prova._id,
-        titulo: prova.titulo,
-        codigo: prova.codigo,
-        tipoProva: prova.tipoProva,
+        id: provaPrincipal._id,
+        titulo: provaPrincipal.titulo,
+        codigo: provaPrincipal.codigo,
+        tipoProva: provaPrincipal.tipoProva,
         composicao: composicaoNormalizada,
         temDiscursivas: temDiscursivasNaProva,
         totalDiscursivas: totalDiscursivasNaProva,
-        adaptada: prova.adaptada,
-        alternativas: prova.alternativas,
+        adaptada: provaPrincipal.adaptada,
+        alternativas: provaPrincipal.alternativas,
         areaDetectada: areaDetectada,
-        quantidadeQuestoes: prova.quantidadeQuestoes,
-        dataLimite: prova.dataLimite,
-        dificuldade: prova.dificuldade,
-        fonteGeracao: prova.fonteGeracao,
-        totalAlunosAlvo: alunosDestino.length,
-        alunosComAcessibilidade: prova.alunosComAcessibilidade,
+        quantidadeQuestoes: provaPrincipal.quantidadeQuestoes,
+        dataLimite: provaPrincipal.dataLimite,
+        dificuldade: provaPrincipal.dificuldade,
+        fonteGeracao: provaPrincipal.fonteGeracao,
+        totalAlunosAlvo: provaPrincipal.totalAlunosAlvo,
+        alunosComAcessibilidade: provaPrincipal.alunosComAcessibilidade,
         professorId: professorDaProva
       },
-      questoes: prova.questoes,
+      questoes: provaPrincipal.questoes,
+
+      // 🆕 Lista completa de provas criadas (uma por turma)
+      provas: provasCriadas.map(({ prova, turma: t }) => ({
+        id: prova._id,
+        turmaId: t._id,
+        turmaNome: t.nome,
+        titulo: prova.titulo,
+        codigo: prova.codigo,
+        quantidadeQuestoes: prova.quantidadeQuestoes,
+        temDiscursivas: prova.temDiscursivas,
+        totalDiscursivas: totalDiscursivasNaProva
+      })),
+
       notificacoes: {
-        enviadas: alunosDestino.length,
-        alunosNotificados: alunosDestino.length
-      }
+        enviadas: totalNotificados,
+        alunosNotificados: totalNotificados
+      },
+
+      // 🆕 Falhas (turmas que não puderam receber a prova)
+      falhas: falhasPorTurma
     });
 
   } catch (error) {

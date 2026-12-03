@@ -2282,72 +2282,60 @@ app.post('/api/upload/temp', authenticateToken, uploadMiddleware.single('arquivo
   }
 });
 
-app.post('/api/upload/imagem', authenticateToken, async (req, res) => {
-  try {
-    const isAdmin = req.userRole === 'admin' || req.userRole === 'super_admin';
-    if (!isAdmin && req.userRole !== 'professor') {
-      return res.status(403).json({
-        success: false,
-        error: 'Apenas professores e administradores podem enviar imagens'
+app.post(
+  '/api/upload/imagem',
+  authenticateToken,
+  uploadMiddleware.single('imagem'),   // 👈 ADICIONAR ISSO
+  async (req, res) => {
+    try {
+      const isAdmin = req.userRole === 'admin' || req.userRole === 'super_admin';
+      if (!isAdmin && req.userRole !== 'professor') {
+        return res.status(403).json({ success: false, error: 'Apenas professores e administradores podem enviar imagens' });
+      }
+
+      if (!req.file) {   // 👈 multer popula req.file, não req.files
+        return res.status(400).json({ success: false, error: 'Nenhuma imagem enviada' });
+      }
+
+      const imagem = req.file;  // 👈 req.file
+
+      const tiposPermitidos = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+      if (!tiposPermitidos.includes(imagem.mimetype)) {
+        return res.status(400).json({ success: false, error: 'Tipo de imagem não suportado. Use JPEG, PNG, GIF ou WebP.' });
+      }
+
+      if (imagem.size > 5 * 1024 * 1024) {
+        return res.status(400).json({ success: false, error: 'Imagem muito grande. Máximo 5MB.' });
+      }
+
+      const uploadDir = path.join(__dirname, 'uploads/imagens-questoes');
+      if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+
+      // multer já salvou o arquivo com nome único em uploads/ — mover para a subpasta
+      const safeName = imagem.originalname.replace(/[^a-zA-Z0-9.]/g, '_');
+      const fileName = `questao_img_${Date.now()}_${safeName}`;
+      const filePath = path.join(uploadDir, fileName);
+
+      fs.renameSync(imagem.path, filePath);   // 👈 .path do multer, sem .mv()
+
+      const imageUrl = `/uploads/imagens-questoes/${fileName}`;
+      logger.info(`✅ Imagem salva: ${imageUrl}`);
+
+      res.json({
+        success: true,
+        url: imageUrl,
+        nome: imagem.originalname,
+        nomeArquivo: fileName,
+        tipo: imagem.mimetype,
+        tamanho: imagem.size,
+        dataUpload: new Date().toISOString()
       });
+    } catch (error) {
+      logger.error('❌ Erro no upload de imagem:', error);
+      res.status(500).json({ success: false, error: 'Erro ao processar imagem' });
     }
-
-    if (!req.files || !req.files.imagem) {
-      return res.status(400).json({
-        success: false,
-        error: 'Nenhuma imagem enviada'
-      });
-    }
-
-    const imagem = req.files.imagem;
-
-    const tiposPermitidos = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-    if (!tiposPermitidos.includes(imagem.mimetype)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Tipo de imagem não suportado. Use JPEG, PNG, GIF ou WebP.'
-      });
-    }
-
-    if (imagem.size > 5 * 1024 * 1024) {
-      return res.status(400).json({
-        success: false,
-        error: 'Imagem muito grande. Máximo 5MB.'
-      });
-    }
-
-    const uploadDir = path.join(__dirname, 'uploads/imagens-questoes');
-    if (!fs.existsSync(uploadDir)) {
-      fs.mkdirSync(uploadDir, { recursive: true });
-    }
-
-    const safeName = imagem.name.replace(/[^a-zA-Z0-9.]/g, '_');
-    const fileName = `questao_img_${Date.now()}_${safeName}`;
-    const filePath = path.join(uploadDir, fileName);
-
-    await imagem.mv(filePath);
-
-    const imageUrl = `/uploads/imagens-questoes/${fileName}`;
-
-    logger.info(`✅ Imagem salva: ${imageUrl}`);
-
-    res.json({
-      success: true,
-      url: imageUrl,
-      nome: imagem.name,
-      nomeArquivo: fileName,
-      tipo: imagem.mimetype,
-      tamanho: imagem.size,
-      dataUpload: new Date().toISOString()
-    });
-  } catch (error) {
-    logger.error('❌ Erro no upload de imagem:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Erro ao processar imagem'
-    });
   }
-});
+);
 
 app.delete('/api/upload/limpar-imagens', authenticateToken, async (req, res) => {
   try {
