@@ -1,12 +1,14 @@
 // ============================================================================
 // MÓDULO BIOMETRIA
 // Arquivo: frontend/js/admin/biometria-admin.js
-// ============================================================================  
+// Mostra credenciais de dois tipos:
+//   🌐 Navegador (passkey WebAuthn)   📱 App (biometria nativa Kodular)
+// ============================================================================
 
 (function () {
     'use strict';
 
-    const BIOMETRIAadminModule = {  
+    const BIOMETRIAadminModule = {
 
     async loadBiometria() {
         const contentArea = document.getElementById('contentArea');
@@ -18,6 +20,7 @@
             busca: '',
             role: 'todos',
             ativo: 'todos',
+            tipo: 'todos',
             lista: [],
             estatisticas: { total: 0, ativas: 0, revogadas: 0, usuariosComPasskey: 0 },
             opcoes: { roles: [] },
@@ -60,6 +63,7 @@
         if (s.busca) params.append('busca', s.busca);
         if (s.role && s.role !== 'todos') params.append('role', s.role);
         if (s.ativo && s.ativo !== 'todos') params.append('ativo', s.ativo);
+        if (s.tipo && s.tipo !== 'todos') params.append('tipo', s.tipo);
 
         const response = await fetch(`/api/biometria/admin?${params.toString()}`, {
             headers: { 'Authorization': `Bearer ${token}` }
@@ -74,6 +78,13 @@
         s.estatisticas = data.estatisticas || s.estatisticas;
         s.opcoes = data.opcoes || s.opcoes;
         s.paginacao = data.paginacao || s.paginacao;
+    },
+
+    // Texto do tipo de credencial (usado na tabela e no modal)
+    _rotuloTipoBio(tipo) {
+        return tipo === 'app'
+            ? '📱 App (biometria nativa)'
+            : '🌐 Navegador (passkey)';
     },
 
     _renderBiometriaUI() {
@@ -98,7 +109,7 @@
                         </div>
                         <div class="bio-header-text">
                             <h1>Biometrias do Sistema</h1>
-                            <p>Passkeys cadastradas para login via 2FA (WebAuthn)</p>
+                            <p>Passkeys do navegador (WebAuthn) e biometria nativa do aplicativo</p>
                         </div>
                     </div>
                     <div class="bio-header-actions">
@@ -116,7 +127,7 @@
                         </div>
                         <div class="bio-stat-content">
                             <span class="bio-stat-value">${stats.total}</span>
-                            <span class="bio-stat-label">Total de passkeys</span>
+                            <span class="bio-stat-label">Total de credenciais</span>
                         </div>
                     </div>
 
@@ -180,6 +191,15 @@
                         </div>
 
                         <div class="bio-filter-group">
+                            <label><i class="fas fa-layer-group"></i> Tipo</label>
+                            <select id="bioFilterTipo" class="bio-filter-select">
+                                <option value="todos"    ${s.tipo === 'todos'    ? 'selected' : ''}>Todos</option>
+                                <option value="webauthn" ${s.tipo === 'webauthn' ? 'selected' : ''}>🌐 Navegador (passkey)</option>
+                                <option value="app"      ${s.tipo === 'app'      ? 'selected' : ''}>📱 App (nativa)</option>
+                            </select>
+                        </div>
+
+                        <div class="bio-filter-group">
                             <label><i class="fas fa-toggle-on"></i> Status</label>
                             <select id="bioFilterStatus" class="bio-filter-select">
                                 <option value="todos" ${s.ativo === 'todos' ? 'selected' : ''}>Todos</option>
@@ -204,7 +224,7 @@
                     <div class="bio-table-header">
                         <div class="bio-table-title">
                             <i class="fas fa-list"></i>
-                            <h3>Passkeys cadastradas</h3>
+                            <h3>Credenciais cadastradas</h3>
                         </div>
                         <div class="bio-table-info">
                             <span class="bio-items-per-page">
@@ -228,7 +248,7 @@
                                 <tr>
                                     <th>Usuário</th>
                                     <th>Perfil</th>
-                                    <th>Dispositivo</th>
+                                    <th>Dispositivo / Tipo</th>
                                     <th>Credential ID</th>
                                     <th>Criado em</th>
                                     <th>Último uso</th>
@@ -269,9 +289,9 @@
                         <i class="fas fa-fingerprint bio-empty-icon"></i>
                         <h3 class="bio-empty-title">Nenhuma biometria encontrada</h3>
                         <p class="bio-empty-text">
-                            ${s.busca || s.role !== 'todos' || s.ativo !== 'todos'
+                            ${s.busca || s.role !== 'todos' || s.ativo !== 'todos' || s.tipo !== 'todos'
                                 ? 'Nenhum resultado para os filtros aplicados.'
-                                : 'Ainda não há passkeys cadastradas no sistema.'}
+                                : 'Ainda não há biometrias cadastradas no sistema.'}
                         </p>
                     </td>
                 </tr>
@@ -286,7 +306,9 @@
             });
         };
 
-        const iconeDispositivo = (label) => {
+        const iconeDispositivo = (b) => {
+            if (b.tipo === 'app') return 'fa-mobile-alt';
+            const label = b.deviceLabel;
             if (!label) return 'fa-mobile-alt';
             if (/iphone|ipad/i.test(label)) return 'fa-mobile-alt';
             if (/mac/i.test(label)) return 'fa-laptop';
@@ -316,11 +338,12 @@
                     <td data-label="Perfil">
                         <span class="bio-role-badge">${this.escapeHtmlAdmin(this.getRoleLabelVincular(b.userRole))}</span>
                     </td>
-                    <td data-label="Dispositivo">
+                    <td data-label="Dispositivo / Tipo">
                         <div class="bio-device-label">
-                            <i class="fas ${iconeDispositivo(b.deviceLabel)}"></i>
+                            <i class="fas ${iconeDispositivo(b)}"></i>
                             ${this.escapeHtmlAdmin(b.deviceLabel || '—')}
                         </div>
+                        <span class="bio-role-badge">${this._rotuloTipoBio(b.tipo)}</span>
                     </td>
                     <td data-label="Credential ID">
                         <span class="bio-cred-id" title="${this.escapeHtmlAdmin(b.credentialId)}">
@@ -412,6 +435,7 @@
         const s = this.bioEstado;
         s.busca = document.getElementById('bioSearch')?.value?.trim() || '';
         s.role = document.getElementById('bioFilterRole')?.value || 'todos';
+        s.tipo = document.getElementById('bioFilterTipo')?.value || 'todos';
         s.ativo = document.getElementById('bioFilterStatus')?.value || 'todos';
         s.pagina = 1;
         this._atualizarTabelaBiometria();
@@ -421,11 +445,14 @@
         const s = this.bioEstado;
         s.busca = '';
         s.role = 'todos';
+        s.tipo = 'todos';
         s.ativo = 'todos';
         s.pagina = 1;
-        document.getElementById('bioSearch').value = '';
-        document.getElementById('bioFilterRole').value = 'todos';
-        document.getElementById('bioFilterStatus').value = 'todos';
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+        set('bioSearch', '');
+        set('bioFilterRole', 'todos');
+        set('bioFilterTipo', 'todos');
+        set('bioFilterStatus', 'todos');
         this._atualizarTabelaBiometria();
     },
 
@@ -476,6 +503,9 @@
                 controls.innerHTML = btnPrev + this._renderBotoesPaginaBio() + btnNext;
             }
 
+            const counter = document.querySelector('.bio-items-counter');
+            if (counter) counter.textContent = `${s.paginacao.total} registro(s)`;
+
             const statEls = document.querySelectorAll('.bio-stat-value');
             if (statEls.length >= 4) {
                 statEls[0].textContent = s.estatisticas.total;
@@ -497,6 +527,7 @@
         if (!modalBody) return;
 
         const fmt = (dt) => dt ? new Date(dt).toLocaleString('pt-BR') : '—';
+        const ehApp = item.tipo === 'app';
 
         modalBody.innerHTML = `
             <div class="bio-detail-wrap">
@@ -533,6 +564,10 @@
                         <h3 class="bio-detail-card-title"><i class="fas fa-mobile-alt"></i> Dispositivo</h3>
                         <div class="bio-detail-grid">
                             <div class="bio-detail-field">
+                                <div class="bio-detail-label">Tipo</div>
+                                <div class="bio-detail-value">${this.escapeHtmlAdmin(this._rotuloTipoBio(item.tipo))}</div>
+                            </div>
+                            <div class="bio-detail-field">
                                 <div class="bio-detail-label">Label</div>
                                 <div class="bio-detail-value">${this.escapeHtmlAdmin(item.deviceLabel || '—')}</div>
                             </div>
@@ -542,7 +577,7 @@
                             </div>
                             <div class="bio-detail-field">
                                 <div class="bio-detail-label">Counter</div>
-                                <div class="bio-detail-value">${item.counter || 0}</div>
+                                <div class="bio-detail-value">${ehApp ? '—' : (item.counter || 0)}</div>
                             </div>
                             <div class="bio-detail-field">
                                 <div class="bio-detail-label">AAGUID</div>
@@ -555,6 +590,7 @@
                         <h3 class="bio-detail-card-title"><i class="fas fa-key"></i> Credencial</h3>
                         <div class="bio-detail-label">Credential ID</div>
                         <div class="bio-detail-code">${this.escapeHtmlAdmin(item.credentialId)}</div>
+                        ${ehApp ? '<p style="margin-top:8px;font-size:12px;opacity:.75;">Biometria nativa do app: não possui chave pública (atalho de conveniência).</p>' : ''}
                     </div>
 
                     <div class="bio-detail-card">
@@ -604,7 +640,7 @@
         const ok = await this.confirmar(
             '🔒 Revogar Biometria',
             `Deseja revogar a biometria de <strong>${this.escapeHtmlAdmin(nomeUsuario)}</strong>?<br><br>
-            O usuário voltará a usar apenas SMS/QR/backup no próximo login.`
+            O usuário voltará a usar apenas SMS/QR/backup nesse ambiente no próximo login.`
         );
         if (!ok) return;
 
@@ -675,7 +711,7 @@
         function tentarAnexar() {
             if (typeof window.admin !== 'undefined' && window.admin !== null) {
                 Object.assign(window.admin, BIOMETRIAadminModule);
-                console.log('✅ BackupAdmin anexado ao admin. loadBackups:', typeof window.admin.loadBackups);
+                console.log('✅ Módulo Biometria anexado ao admin. loadBiometria:', typeof window.admin.loadBiometria);
                 return true;
             }
             return false;

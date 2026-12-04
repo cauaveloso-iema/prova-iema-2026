@@ -1,8 +1,10 @@
 // ============================================================================
 // frontend/js/validar-2fa.js
-// 2FA com suporte a passkey (WebAuthn) via /api/biometria
-// + Suporte a Biometria Nativa no Kodular (Biometric_Prompt)
-// + Verificação unificada: botão só aparece se houver credencial ativa
+// 2FA com biometria separada por ambiente:
+//   - NAVEGADOR → passkey WebAuthn (/api/biometria, tipo 'webauthn')
+//   - APP KODULAR → biometria nativa (Biometric_Prompt, tipo 'app')
+// O botão só aparece se houver credencial ativa DO AMBIENTE ATUAL.
+// Nenhuma mudança é necessária nos blocos do Kodular.
 // ============================================================================
 'use strict';
 
@@ -43,7 +45,7 @@
         return typeof id === 'string' && /^[a-fA-F0-9]{24}$/.test(id);
     }
 
-    // Base64url helpers (usados apenas no fluxo WebAuthn do navegador)
+    // Base64url helpers (fluxo WebAuthn do navegador)
     function b64urlParaBuf(b64url) {
         const s = String(b64url).replace(/-/g, '+').replace(/_/g, '/');
         const pad = s.length % 4 === 0 ? '' : '='.repeat(4 - (s.length % 4));
@@ -61,12 +63,39 @@
     }
 
     // ---------------------------------------------------------------------
-    // Função global que o Kodular chama via EvaluateJavascript
+    // Função global que o Kodular chama via EvaluateJavascript.
+    // Serve para DOIS usos:
+    //   1) Login (padrão)
+    //   2) Cadastro da biometria do app (quando instancia._modoBio está definido)
     // ---------------------------------------------------------------------
     window.receberResultadoBiometria = function (sucesso, mensagem) {
         const instancia = window.twoFactorInstance;
         if (!instancia) return;
 
+        // ---- Modo CADASTRO da biometria do app ----
+        const modo = instancia._modoBio;
+        instancia._modoBio = null;
+        if (modo && modo.tipo === 'registrar') {
+            if (!sucesso) {
+                modo.reject(new Error(mensagem || 'Biometria cancelada.'));
+                return;
+            }
+            fetch('/api/biometria/app/registrar', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${modo.authToken}`,
+                    'Content-Type': 'application/json'
+                }
+            })
+            .then(r => r.json())
+            .then(d => d.success
+                ? modo.resolve(d)
+                : modo.reject(new Error(d.error || 'Falha ao ativar biometria.')))
+            .catch(() => modo.reject(new Error('Erro de rede ao ativar biometria.')));
+            return;
+        }
+
+        // ---- Modo LOGIN ----
         if (!sucesso) {
             instancia.showAlert(mensagem || 'Biometria cancelada.', 'error');
             return;
@@ -78,7 +107,6 @@
             return;
         }
 
-        // Biometria nativa passou. Agora valida no backend.
         fetch('/api/biometria/autenticar/nativo', {
             method: 'POST',
             headers: {
@@ -121,6 +149,9 @@
             this._bioOptions = null;
             this._bioLoading = false;
 
+            // Estado do cadastro da biometria do app (ponte com o Kodular)
+            this._modoBio = null;
+
             if (!this.token || !this.userId) {
                 this.showAlert('Sessão expirada. Faça login novamente.', 'error');
                 setTimeout(() => window.location.href = '/login.html', 2000);
@@ -160,10 +191,10 @@
         // =================================================================
         async verificarBiometriaDisponivel() {
             // =============================================================
-            // 1. AMBIENTE KODULAR (Custom WebView + Biometric_Prompt nativo)
+            // 1. AMBIENTE KODULAR — biometria nativa (tipo 'app')
             // =============================================================
             if (isKodularWebView) {
-                console.log('ℹ️ Kodular detectado — verificando se há biometria cadastrada.');
+                console.log('ℹ️ Kodular detectado — verificando biometria do app.');
 
                 try {
                     const resp = await fetch('/api/biometria/autenticar/iniciar', {
@@ -171,18 +202,18 @@
                         headers: {
                             'Authorization': `Bearer ${this.token}`,
                             'Content-Type': 'application/json'
-                        }
+                        },
+                        body: JSON.stringify({ ambiente: 'app' })
                     });
                     const data = await resp.json();
 
                     if (!data.success) {
                         if (data.codigo === 'NO_CREDENTIALS') {
-                            console.log('ℹ️ Nenhuma passkey cadastrada — botão oculto no Kodular');
+                            console.log('ℹ️ Biometria do app não cadastrada — botão oculto');
                         }
                         return;
                     }
 
-                    // Tem credencial! Mostra o botão.
                     this.biometriaDisponivel = true;
 
                     const secao = document.getElementById('biometricSection');
@@ -195,7 +226,7 @@
 
                     const btn = document.getElementById('biometricBtn');
                     if (btn) {
-                        // Clona o botão para remover ouvintes antigos e evitar duplicação
+                        // Clona para remover ouvintes antigos e evitar duplicação
                         const novoBtn = btn.cloneNode(true);
                         btn.parentNode.replaceChild(novoBtn, btn);
                         novoBtn.addEventListener('click', () => this.loginComBiometriaNativa());
@@ -208,7 +239,7 @@
             }
 
             // =============================================================
-            // 2. AMBIENTE NAVEGADOR NORMAL (WebAuthn puro)
+            // 2. AMBIENTE NAVEGADOR — WebAuthn (tipo 'webauthn')
             // =============================================================
             if (!window.PublicKeyCredential) {
                 console.log('ℹ️ WebAuthn não suportado');
@@ -230,13 +261,14 @@
                     headers: {
                         'Authorization': `Bearer ${this.token}`,
                         'Content-Type': 'application/json'
-                    }
+                    },
+                    body: JSON.stringify({ ambiente: 'navegador' })
                 });
                 const data = await resp.json();
 
                 if (!data.success) {
                     if (data.codigo === 'NO_CREDENTIALS') {
-                        console.log('ℹ️ Nenhuma passkey cadastrada — botão oculto');
+                        console.log('ℹ️ Nenhuma passkey do navegador cadastrada — botão oculto');
                     }
                     return;
                 }
@@ -250,14 +282,14 @@
                 const btnText = document.getElementById('biometricBtnText');
 
                 if (/iPhone|iPad|Mac/i.test(navigator.userAgent)) {
-                    icon.className = 'fas fa-face-smile';
-                    btnText.textContent = 'Entrar com Face ID / Touch ID';
+                    if (icon) icon.className = 'fas fa-face-smile';
+                    if (btnText) btnText.textContent = 'Entrar com Face ID / Touch ID';
                 } else if (/Android/i.test(navigator.userAgent)) {
-                    icon.className = 'fas fa-fingerprint';
-                    btnText.textContent = 'Entrar com digital';
+                    if (icon) icon.className = 'fas fa-fingerprint';
+                    if (btnText) btnText.textContent = 'Entrar com digital';
                 } else {
-                    icon.className = 'fas fa-fingerprint';
-                    btnText.textContent = 'Entrar com Windows Hello';
+                    if (icon) icon.className = 'fas fa-fingerprint';
+                    if (btnText) btnText.textContent = 'Entrar com Windows Hello';
                 }
 
                 if (secao) secao.classList.remove('hidden');
@@ -273,11 +305,11 @@
         }
 
         // =================================================================
-        // BIOMETRIA NATIVA (KODULAR)
+        // BIOMETRIA NATIVA (KODULAR) — LOGIN
         // =================================================================
         loginComBiometriaNativa() {
             if (window.AppInventor && typeof window.AppInventor.setWebViewString === 'function') {
-                // Envia o comando para o app nativo abrir a biometria
+                this._modoBio = null; // garante modo LOGIN
                 window.AppInventor.setWebViewString('SOLICITAR_BIOMETRIA');
             } else {
                 this.showAlert('Biometria indisponível neste aplicativo.', 'error');
@@ -285,7 +317,21 @@
         }
 
         // =================================================================
-        // BIOMETRIA WEBAUTHN (NAVEGADOR)
+        // BIOMETRIA NATIVA (KODULAR) — CADASTRO
+        // Reaproveita o mesmo comando 'SOLICITAR_BIOMETRIA' que o Kodular já trata.
+        // =================================================================
+        _registrarBiometriaApp(authToken) {
+            return new Promise((resolve, reject) => {
+                if (!(window.AppInventor && typeof window.AppInventor.setWebViewString === 'function')) {
+                    return reject(new Error('Biometria indisponível neste aplicativo.'));
+                }
+                this._modoBio = { tipo: 'registrar', authToken, resolve, reject };
+                window.AppInventor.setWebViewString('SOLICITAR_BIOMETRIA');
+            });
+        }
+
+        // =================================================================
+        // BIOMETRIA WEBAUTHN (NAVEGADOR) — LOGIN
         // =================================================================
         async loginComBiometria() {
             if (this._bioLoading) return;
@@ -322,11 +368,12 @@
                 try {
                     cred = await navigator.credentials.get({ publicKey });
                 } catch (err) {
+                    console.error('WebAuthn erro:', err.name, err.message);
                     if (err.name === 'NotAllowedError' || err.name === 'AbortError') {
                         throw new Error('Biometria cancelada. Use um código abaixo.');
                     }
                     if (err.name === 'SecurityError') {
-                        throw new Error('Biometria bloqueada pelo navegador. Use um código abaixo.');
+                        throw new Error(`Biometria bloqueada pelo navegador (${err.message}). Use um código abaixo.`);
                     }
                     throw new Error(err.message || 'Falha na biometria.');
                 }
@@ -335,7 +382,6 @@
 
                 if (btnText) btnText.textContent = 'Validando...';
 
-                // Envia ao servidor
                 const resp = await fetch('/api/biometria/autenticar/concluir', {
                     method: 'POST',
                     headers: {
@@ -383,27 +429,31 @@
 
         // =================================================================
         // OFERECER CADASTRO DE BIOMETRIA (pós-2FA bem-sucedido)
+        // Navegador → passkey WebAuthn | App → biometria nativa
         // =================================================================
         async oferecerCadastroBiometria(authToken, role) {
             this.userRoleDestino = role;
+            const tipo = isKodularWebView ? 'app' : 'webauthn';
 
-            if (isKodularWebView) {
+            if (tipo === 'webauthn' && !window.PublicKeyCredential) {
                 this.redirecionarFinal();
                 return;
             }
-            if (!window.PublicKeyCredential) {
+            if (tipo === 'app' && !(window.AppInventor && typeof window.AppInventor.setWebViewString === 'function')) {
                 this.redirecionarFinal();
                 return;
             }
 
-            // Verifica se já tem passkey (se sim, não oferece de novo)
+            // Só considera credenciais do MESMO ambiente
             try {
                 const resp = await fetch('/api/biometria/minhas', {
                     headers: { 'Authorization': `Bearer ${authToken}` }
                 });
                 const data = await resp.json();
                 if (data.success && Array.isArray(data.biometrias)) {
-                    const ativas = data.biometrias.filter(b => b.ativo !== false);
+                    const ativas = data.biometrias.filter(b =>
+                        b.ativo !== false && (tipo === 'app' ? b.tipo === 'app' : b.tipo !== 'app')
+                    );
                     if (ativas.length > 0) {
                         this.redirecionarFinal();
                         return;
@@ -439,7 +489,9 @@
             box.innerHTML = `
                 <strong><i class="fas fa-fingerprint"></i> Ativar acesso rápido?</strong>
                 <p style="margin-bottom: 20px; color: #166534;">
-                    Da próxima vez, entre com biometria em vez de digitar o código SMS.
+                    ${tipo === 'app'
+                        ? 'Da próxima vez, entre neste aplicativo com a biometria do aparelho em vez de digitar o código SMS.'
+                        : 'Da próxima vez, entre com biometria em vez de digitar o código SMS.'}
                 </p>
                 <button type="button" class="btn-ativar" id="btnAtivarBio">
                     <i class="fas fa-fingerprint"></i> Ativar biometria
@@ -459,7 +511,9 @@
                 if (pularBtn) pularBtn.disabled = true;
 
                 try {
-                    await this._registrarPasskey(authToken);
+                    if (tipo === 'app') await this._registrarBiometriaApp(authToken);
+                    else await this._registrarPasskey(authToken);
+
                     this.showAlert('✅ Biometria ativada!', 'success');
                     box.innerHTML = '<strong style="color:#166534;text-align:center;display:block;padding:10px;"><i class="fas fa-check-circle"></i> Biometria ativada com sucesso!</strong>';
                     setTimeout(() => this.redirecionarFinal(), 1500);
@@ -473,6 +527,7 @@
             });
 
             document.getElementById('btnPularBio').addEventListener('click', () => {
+                this._modoBio = null;
                 this.redirecionarFinal();
             });
         }
@@ -512,18 +567,21 @@
             try {
                 cred = await navigator.credentials.create({ publicKey });
             } catch (err) {
+                console.error('WebAuthn create erro:', err.name, err.message);
                 if (err.name === 'NotAllowedError') throw new Error('Cadastro cancelado.');
                 if (err.name === 'InvalidStateError') throw new Error('Este dispositivo já tem passkey cadastrada.');
+                if (err.name === 'SecurityError') throw new Error(`Cadastro bloqueado pelo navegador (${err.message}).`);
                 throw new Error(err.message || 'Falha ao criar passkey.');
             }
             if (!cred) throw new Error('Cadastro cancelado.');
 
-            // 2. Device label
+            // 2. Rótulo do dispositivo (deixa claro que é do navegador)
             let deviceLabel = 'Dispositivo';
             if (/iPhone|iPad/i.test(navigator.userAgent)) deviceLabel = 'iPhone/iPad';
             else if (/Android/i.test(navigator.userAgent)) deviceLabel = 'Android';
             else if (/Mac/i.test(navigator.userAgent)) deviceLabel = 'Mac';
             else if (/Windows/i.test(navigator.userAgent)) deviceLabel = 'Windows';
+            deviceLabel = 'Navegador · ' + deviceLabel;
 
             // 3. Conclui
             const respFim = await fetch('/api/biometria/registrar/concluir', {
@@ -553,7 +611,7 @@
         }
 
         // =================================================================
-        // LOGIN GENÉRICO (usado pelo verifyCode, biometria WebAuthn e Nativa)
+        // LOGIN GENÉRICO (verifyCode, biometria WebAuthn e Nativa)
         // =================================================================
         _finalizarLogin(token, user, redirectTo) {
             localStorage.setItem('auth_token', token);

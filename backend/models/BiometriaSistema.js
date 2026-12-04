@@ -1,17 +1,24 @@
 // ============================================================================
 // MODELS/BIOMETRIASISTEMA.JS
 // ============================================================================
-// Descrição: Modelo centralizado das passkeys de LOGIN (WebAuthn/2FA).
+// Descrição: Modelo centralizado das credenciais de LOGIN rápido (2FA).
 // Usado por routes/biometria.js e pelo painel administrativo.
+//
+// Tipos de credencial (campo `tipo`):
+//   - 'webauthn' → passkey real criada no NAVEGADOR (chave pública verificada
+//                  pelo servidor a cada login)
+//   - 'app'      → marcador de que o usuário ativou a biometria NATIVA do
+//                  aplicativo (Kodular). Não possui chave pública.
+//
+// Registros antigos (sem o campo `tipo`) são tratados como 'webauthn'.
 //
 // Diferença para PasskeyCredencial (módulo de inscrições):
 //   - PasskeyCredencial → vincula CPF de responsável + inscrição/matrícula
 //   - BiometriaSistema  → vincula userId do JWT (usuário do sistema)
 //
 // Regras de unicidade:
-//   - credentialId é único global (mesma passkey não pode existir 2x)
-//   - 1 usuário pode ter N dispositivos (N passkeys ativas)
-//   - o mesmo userId não pode duplicar o mesmo credentialId
+//   - credentialId é único global
+//   - 1 usuário pode ter N dispositivos (N credenciais ativas)
 //
 // ⚠️ IMPORTANTE:
 //   - SEM enum no userRole (aceita qualquer role do sistema sem quebrar)
@@ -21,7 +28,7 @@
 const mongoose = require('mongoose');
 
 const BiometriaSistemaSchema = new mongoose.Schema({
-    // 🔥 Vínculo com o usuário do sistema (id do JWT)
+    // Vínculo com o usuário do sistema (id do JWT)
     userId: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'User',
@@ -32,19 +39,29 @@ const BiometriaSistemaSchema = new mongoose.Schema({
     // Cache de identidade (evita JOIN no admin e nos logs)
     userNome: { type: String, default: '', maxlength: 200 },
 
-    // 🔥 SEM ENUM — aceita qualquer role do sistema sem quebrar
+    // SEM ENUM — aceita qualquer role do sistema sem quebrar
     userRole: { type: String, default: '', maxlength: 60 },
 
-    // 🔑 Credencial WebAuthn
+    // 🆕 Tipo da credencial: passkey do navegador ou biometria nativa do app
+    tipo: {
+        type: String,
+        enum: ['webauthn', 'app'],
+        default: 'webauthn',
+        index: true
+    },
+
+    // Credencial
     credentialId: {
         type: String,
         required: true,
         unique: true,
         index: true
     },
+
+    // Chave pública (obrigatória só para passkeys WebAuthn)
     publicKeyJwk: {
         type: mongoose.Schema.Types.Mixed,
-        required: true
+        required: function () { return this.tipo !== 'app'; }
     },
     alg: { type: Number, default: -7 },
     counter: { type: Number, default: 0 },
@@ -55,7 +72,7 @@ const BiometriaSistemaSchema = new mongoose.Schema({
     attestationType: { type: String, default: 'none' },
     userVerification: { type: String, default: 'required' },
 
-    // Rótulo amigável: "iPhone do João", "Windows Hello — Notebook"
+    // Rótulo amigável: "Navegador · Android", "App Android (biometria nativa)"
     deviceLabel: { type: String, default: 'Dispositivo', maxlength: 120 },
 
     // Challenge persistido (opcional — o fluxo atual usa eco via frontend)
@@ -73,11 +90,10 @@ const BiometriaSistemaSchema = new mongoose.Schema({
     collection: 'biometrias_sistema'
 });
 
-// Índice composto para consultas do admin (userId + ativo).
-// ⚠️ NÃO criamos índice { userId, credentialId } porque
-// `credentialId` já é `unique: true` globalmente — criar os dois
-// gera conflito em algumas versões do MongoDB.
-BiometriaSistemaSchema.index({ userId: 1, ativo: 1 });
+// Índice composto para consultas (userId + ativo + tipo).
+// ⚠️ NÃO criamos índice { userId, credentialId } porque `credentialId`
+// já é `unique: true` globalmente.
+BiometriaSistemaSchema.index({ userId: 1, ativo: 1, tipo: 1 });
 
 module.exports = mongoose.models.BiometriaSistema
     || mongoose.model('BiometriaSistema', BiometriaSistemaSchema);

@@ -1,35 +1,42 @@
 // ============================================================================
 // ROUTES/BIOMETRIA.JS
 // ============================================================================
-// Descrição: Rotas do sistema de biometria por passkey (WebAuthn) usado no 2FA
+// Descrição: Rotas de biometria usadas no 2FA.
 //
-// Fluxo:
+// Dois tipos de credencial (campo `tipo` no model):
+//   - 'webauthn' → passkey real do NAVEGADOR (assinatura verificada no servidor)
+//   - 'app'      → biometria NATIVA do aplicativo Kodular (atalho de conveniência)
+//
+// Fluxo navegador:
 //   1) Login por senha → backend emite "2fa_token" (JWT temporário)
-//   2) Frontend /validar-2fa chama /autenticar/iniciar  → recebe challenge
-//   3) Usuário confirma com digital/rosto/PIN no dispositivo
-//   4) Frontend chama /autenticar/concluir  → servidor valida assinatura
-//      e devolve JWT final (mesmo formato do login normal)
+//   2) /autenticar/iniciar (ambiente: 'navegador') → challenge
+//   3) Usuário confirma com digital/rosto/PIN
+//   4) /autenticar/concluir → valida assinatura e devolve JWT final
 //
-// ⚠️ IMPORTANTE:
-//   - Este módulo NÃO substitui o 2FA por código (SMS/QR/backup).
-//   - Ele é um ATALHO opcional para o usuário que já cadastrou a passkey.
-//   - As rotas /admin/* são restritas a admin e super_admin.
+// Fluxo app (Kodular):
+//   1) /autenticar/iniciar (ambiente: 'app') → só confirma que há registro 'app'
+//   2) App abre Biometric_Prompt nativo
+//   3) /autenticar/nativo → emite JWT final
+//
+// ⚠️ LIMITE DO FLUXO 'app': o servidor NÃO consegue provar que a digital foi
+// lida no aparelho. Por isso:
+//   - há rate limit em /autenticar/nativo
+//   - é possível bloquear admin/super_admin com BIOMETRIA_APP_BLOQUEAR_ADMIN=1
 //
 // Model:  models/BiometriaSistema.js
 // Utils:  utils/passkeyCrypto.js
-// Autor:  Equipe de Desenvolvimento
 // ============================================================================
 'use strict';
 
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 
 // ============================================================================
 // IMPORTS COM FALLBACK SEGURO
 // ============================================================================
 
-// Model de biometria (obrigatório — sem ele o router não funciona)
 let BiometriaSistema;
 try {
     BiometriaSistema = require('../models/BiometriaSistema');
@@ -39,7 +46,6 @@ try {
     throw err;
 }
 
-// Model de usuário (opcional — fallback silencioso)
 let User = null;
 try {
     User = require('../models/User');
@@ -52,7 +58,6 @@ try {
     }
 }
 
-// Utilitário de crypto WebAuthn (com fallback para inscricoes/utils)
 let passkeyCrypto;
 try {
     passkeyCrypto = require('../utils/passkeyCrypto');
@@ -67,7 +72,6 @@ try {
     }
 }
 
-// Logger com fallback para console
 let logger;
 try {
     logger = require('../utils/logger');
@@ -85,117 +89,107 @@ try {
 const JWT_SECRET = process.env.JWT_SECRET || 'troque-este-secret';
 const TOKEN_FINAL_TTL = '7d';
 
-/**
- * Retorna o RP ID (domínio) usado na validação WebAuthn.
- */
+// Se '1', admin e super_admin NÃO podem usar a biometria nativa do app
+// (recomendado em produção; desligado por padrão para facilitar testes).
+const BLOQUEAR_ADMIN_NO_APP = process.env.BIOMETRIA_APP_BLOQUEAR_ADMIN === '1';
+
+function ehRoleAdmin(role) {
+    return role === 'admin' || role === 'super_admin';
+}
+
 function obterRpId(req) {
     return process.env.WEBAUTHN_RP_ID
         || req.headers.host?.split(':')[0]
         || 'localhost';
 }
 
-/**
- * Retorna a origin exata (protocolo + host) para validação do clientDataJSON.
- */
 function obterOrigin(req) {
     return process.env.WEBAUTHN_ORIGIN
         || `${req.protocol}://${req.headers.host}`;
 }
 
-/**
- * Retorna o nome amigável do RP exibido no dispositivo do usuário.
- */
 function obterRpName() {
     return process.env.WEBAUTHN_RP_NAME || 'IEMA EducaPleno';
 }
 
 // ============================================================================
+// RATE LIMIT SIMPLES (em memória) — usado em /autenticar/nativo
+// ============================================================================
+const _tentativasNativo = new Map(); // chave -> { count, resetEm }
+const NATIVO_MAX_TENTATIVAS = 5;
+const NATIVO_JANELA_MS = 5 * 60 * 1000;
+
+function nativoExcedeuLimite(chave) {
+    const agora = Date.now();
+    const reg = _tentativasNativo.get(chave);
+    if (!reg || reg.resetEm < agora) {
+        _tentativasNativo.set(chave, { count: 1, resetEm: agora + NATIVO_JANELA_MS });
+        return false;
+    }
+    reg.count += 1;
+    return reg.count > NATIVO_MAX_TENTATIVAS;
+}
+
+// Limpeza periódica para não crescer indefinidamente
+setInterval(() => {
+    const agora = Date.now();
+    for (const [k, v] of _tentativasNativo) {
+        if (v.resetEm < agora) _tentativasNativo.delete(k);
+    }
+}, 10 * 60 * 1000).unref();
+
+// ============================================================================
 // MIDDLEWARES
 // ============================================================================
 
-/**
- * Autentica um JWT "normal" (login completo).
- * Coloca o payload em req.user.
- */
 function autenticarJWT(req, res, next) {
     try {
         const auth = req.headers.authorization || '';
         const token = auth.startsWith('Bearer ') ? auth.slice(7) : null;
 
         if (!token) {
-            return res.status(401).json({
-                success: false,
-                error: 'Token ausente.'
-            });
+            return res.status(401).json({ success: false, error: 'Token ausente.' });
         }
 
-        const payload = jwt.verify(token, JWT_SECRET);
-        req.user = payload;
+        req.user = jwt.verify(token, JWT_SECRET);
         next();
     } catch (_) {
-        return res.status(401).json({
-            success: false,
-            error: 'Token inválido ou expirado.'
-        });
+        return res.status(401).json({ success: false, error: 'Token inválido ou expirado.' });
     }
 }
 
-/**
- * Restringe o acesso a admin e super_admin.
- * Deve ser usado DEPOIS de autenticarJWT.
- */
 function exigirAdmin(req, res, next) {
-    const role = req.user?.role;
-    if (role !== 'admin' && role !== 'super_admin') {
-        return res.status(403).json({
-            success: false,
-            error: 'Acesso restrito a administradores.'
-        });
+    if (!ehRoleAdmin(req.user?.role)) {
+        return res.status(403).json({ success: false, error: 'Acesso restrito a administradores.' });
     }
     next();
 }
 
-/**
- * Verifica se um JWT é um "2fa_token" (temporário) válido.
- * Coloca o payload em req.twoFA.
- */
 function autenticar2FA(req, res, next) {
     try {
         const auth = req.headers.authorization || '';
         const token = auth.startsWith('Bearer ') ? auth.slice(7) : null;
 
         if (!token) {
-            return res.status(401).json({
-                success: false,
-                error: 'Token 2FA ausente.'
-            });
+            return res.status(401).json({ success: false, error: 'Token 2FA ausente.' });
         }
 
         let payload;
         try {
             payload = jwt.verify(token, JWT_SECRET);
         } catch (_) {
-            return res.status(401).json({
-                success: false,
-                error: 'Token 2FA inválido/expirado.'
-            });
+            return res.status(401).json({ success: false, error: 'Token 2FA inválido/expirado.' });
         }
 
         if (!payload.id) {
-            return res.status(400).json({
-                success: false,
-                error: 'userId ausente no token.'
-            });
+            return res.status(400).json({ success: false, error: 'userId ausente no token.' });
         }
 
         req.twoFA = payload;
         next();
     } catch (err) {
         logger.error('❌ [BIOMETRIA] autenticar2FA:', err);
-        return res.status(500).json({
-            success: false,
-            error: 'Falha ao validar token 2FA.'
-        });
+        return res.status(500).json({ success: false, error: 'Falha ao validar token 2FA.' });
     }
 }
 
@@ -203,10 +197,6 @@ function autenticar2FA(req, res, next) {
 // HELPERS
 // ============================================================================
 
-/**
- * Extrai o origin do clientDataJSON e valida contra o esperado.
- * @returns {{ ok: boolean, clientData?: object, error?: string }}
- */
 function validarClientData(req, credentialResponse, tipoEsperado, challengeEsperado) {
     let clientData;
     try {
@@ -229,9 +219,6 @@ function validarClientData(req, credentialResponse, tipoEsperado, challengeEsper
     return { ok: true, clientData };
 }
 
-/**
- * Monta o redirect final baseado no role do usuário.
- */
 function calcularRedirect(role) {
     if (role === 'super_admin') return '/admin.html';
     if (role === 'admin') return '/admin-simples.html';
@@ -241,37 +228,26 @@ function calcularRedirect(role) {
 }
 
 // ============================================================================
-// ROTA: CADASTRAR BIOMETRIA — INICIAR
+// ROTA: CADASTRAR PASSKEY (NAVEGADOR) — INICIAR
 // ============================================================================
-/**
- * POST /api/biometria/registrar/iniciar
- * Requer: JWT completo (Authorization: Bearer <token>)
- *
- * Retorna as opções WebAuthn (challenge, rp, user, pubKeyCredParams).
- * O frontend chama navigator.credentials.create() e depois /concluir.
- */
 router.post('/registrar/iniciar', autenticarJWT, async (req, res) => {
     try {
         const userId = req.user.id;
         if (!userId) {
-            return res.status(400).json({
-                success: false,
-                error: 'userId ausente no token.'
-            });
+            return res.status(400).json({ success: false, error: 'userId ausente no token.' });
         }
 
         const challenge = passkeyCrypto.gerarChallenge();
 
-        // user.id deve ser um Buffer de 32 bytes. ObjectId tem 12 bytes (24 hex),
-        // então completamos com zero à direita para ficar determinístico.
+        // ObjectId tem 12 bytes (24 hex). user.id do WebAuthn aceita até 64 bytes.
         const userIdBuf = Buffer.from(String(userId).padEnd(24, '0').slice(0, 24), 'hex');
 
         const userNome = req.user.nome || 'Usuário';
         const userEmail = req.user.email || '';
 
-        // Exclui credenciais já cadastradas para este usuário (evita duplicar)
+        // Exclui apenas passkeys WebAuthn já cadastradas (ignora registros 'app')
         const credenciaisExistentes = await BiometriaSistema
-            .find({ userId, ativo: true })
+            .find({ userId, ativo: true, tipo: { $ne: 'app' } })
             .select('credentialId')
             .lean();
 
@@ -310,79 +286,52 @@ router.post('/registrar/iniciar', autenticarJWT, async (req, res) => {
         });
     } catch (err) {
         logger.error('❌ [BIOMETRIA] registrar/iniciar:', err);
-        res.status(500).json({
-            success: false,
-            error: 'Falha ao iniciar cadastro de biometria.'
-        });
+        res.status(500).json({ success: false, error: 'Falha ao iniciar cadastro de biometria.' });
     }
 });
 
 // ============================================================================
-// ROTA: CADASTRAR BIOMETRIA — CONCLUIR
+// ROTA: CADASTRAR PASSKEY (NAVEGADOR) — CONCLUIR
 // ============================================================================
-/**
- * POST /api/biometria/registrar/concluir
- * Requer: JWT completo
- *
- * Body: { credential, challenge, deviceLabel? }
- * Salva a chave pública no banco e marca como ativa.
- */
 router.post('/registrar/concluir', autenticarJWT, async (req, res) => {
     try {
         const userId = req.user.id;
         const { credential, challenge, deviceLabel } = req.body || {};
 
         if (!credential || !credential.response) {
-            return res.status(400).json({
-                success: false,
-                error: 'Credencial ausente.'
-            });
+            return res.status(400).json({ success: false, error: 'Credencial ausente.' });
         }
         if (!challenge) {
-            return res.status(400).json({
-                success: false,
-                error: 'Challenge ausente.'
-            });
+            return res.status(400).json({ success: false, error: 'Challenge ausente.' });
         }
 
-        // Valida clientDataJSON (type, challenge, origin)
         const check = validarClientData(req, credential.response, 'webauthn.create', challenge);
         if (!check.ok) {
-            return res.status(400).json({
-                success: false,
-                error: check.error
-            });
+            return res.status(400).json({ success: false, error: check.error });
         }
 
-        // Extrai a chave pública da attestationObject
         let extraido;
         try {
             extraido = passkeyCrypto.extrairChavePublicaDaAttestation(
                 credential.response.attestationObject
             );
         } catch (e) {
-            return res.status(400).json({
-                success: false,
-                error: 'Attestation inválida: ' + e.message
-            });
+            return res.status(400).json({ success: false, error: 'Attestation inválida: ' + e.message });
         }
 
-        // Unicidade global do credentialId
         const existente = await BiometriaSistema
             .findOne({ credentialId: extraido.credentialId })
             .lean();
 
         if (existente) {
-            return res.status(409).json({
-                success: false,
-                error: 'Esta passkey já está registrada.'
-            });
+            return res.status(409).json({ success: false, error: 'Esta passkey já está registrada.' });
         }
 
         const doc = new BiometriaSistema({
             userId,
             userNome: req.user.nome || '',
             userRole: req.user.role || '',
+            tipo: 'webauthn',
             credentialId: extraido.credentialId,
             publicKeyJwk: extraido.publicKeyJwk,
             alg: extraido.publicKeyJwk.alg || -7,
@@ -391,7 +340,7 @@ router.post('/registrar/concluir', autenticarJWT, async (req, res) => {
             aaguid: extraido.aaguid || '',
             attestationType: 'none',
             userVerification: 'required',
-            deviceLabel: (deviceLabel || 'Dispositivo').slice(0, 120),
+            deviceLabel: (deviceLabel || 'Navegador').slice(0, 120),
             ip: req.ip || '',
             userAgent: req.headers['user-agent'] || ''
         });
@@ -407,16 +356,55 @@ router.post('/registrar/concluir', autenticarJWT, async (req, res) => {
         });
     } catch (err) {
         if (err && (err.code === 11000 || /duplicate key/i.test(err.message || ''))) {
-            return res.status(409).json({
-                success: false,
-                error: 'Credencial já registrada.'
-            });
+            return res.status(409).json({ success: false, error: 'Credencial já registrada.' });
         }
         logger.error('❌ [BIOMETRIA] registrar/concluir:', err);
-        res.status(500).json({
-            success: false,
-            error: 'Falha ao concluir cadastro de biometria.'
+        res.status(500).json({ success: false, error: 'Falha ao concluir cadastro de biometria.' });
+    }
+});
+
+// ============================================================================
+// ROTA: CADASTRAR BIOMETRIA DO APP (NATIVA)
+// ============================================================================
+/**
+ * POST /api/biometria/app/registrar
+ * Requer: JWT completo (2FA já concluído).
+ * Cria um marcador 'app' para o usuário (sem chave pública).
+ */
+router.post('/app/registrar', autenticarJWT, async (req, res) => {
+    try {
+        const userId = req.user.id;
+
+        if (BLOQUEAR_ADMIN_NO_APP && ehRoleAdmin(req.user.role)) {
+            return res.status(403).json({
+                success: false,
+                error: 'Contas de administrador não podem usar biometria do app. Use SMS/QR/backup ou o navegador.'
+            });
+        }
+
+        const existente = await BiometriaSistema
+            .findOne({ userId, tipo: 'app', ativo: true })
+            .lean();
+        if (existente) {
+            return res.json({ success: true, jaExistia: true });
+        }
+
+        await BiometriaSistema.create({
+            userId,
+            userNome: req.user.nome || '',
+            userRole: req.user.role || '',
+            tipo: 'app',
+            credentialId: 'app-' + crypto.randomBytes(24).toString('base64url'),
+            deviceLabel: 'App Android (biometria nativa)',
+            ip: req.ip || '',
+            userAgent: req.headers['user-agent'] || ''
         });
+
+        logger.info(`✅ [BIOMETRIA] Biometria do app ativada — ${req.user.nome}`);
+        res.status(201).json({ success: true });
+    } catch (err) {
+        logger.error('❌ [BIOMETRIA] app/registrar:', err);
+        res.status(500).json({ success: false, error: 'Falha ao ativar biometria do app.' });
     }
 });
 
@@ -425,17 +413,20 @@ router.post('/registrar/concluir', autenticarJWT, async (req, res) => {
 // ============================================================================
 /**
  * POST /api/biometria/autenticar/iniciar
- * Requer: 2fa_token (Authorization: Bearer <2fa_token>)
+ * Requer: 2fa_token
+ * Body: { ambiente: 'app' | 'navegador' }
  *
- * Retorna o challenge + allowCredentials. Se o usuário não tiver
- * passkey ativa, devolve 404 com codigo: 'NO_CREDENTIALS'.
+ * - 'navegador' → retorna challenge + allowCredentials (só passkeys webauthn)
+ * - 'app'       → retorna { tipo: 'app' } se houver registro do app
+ * - sem credencial do ambiente → 404 NO_CREDENTIALS
  */
 router.post('/autenticar/iniciar', autenticar2FA, async (req, res) => {
     try {
         const userId = req.twoFA.id;
+        const tipoApp = req.body?.ambiente === 'app';
 
         const creds = await BiometriaSistema
-            .find({ userId, ativo: true })
+            .find({ userId, ativo: true, tipo: tipoApp ? 'app' : { $ne: 'app' } })
             .select('credentialId transports')
             .lean();
 
@@ -443,8 +434,19 @@ router.post('/autenticar/iniciar', autenticar2FA, async (req, res) => {
             return res.status(404).json({
                 success: false,
                 codigo: 'NO_CREDENTIALS',
-                error: 'Nenhuma biometria cadastrada para esta conta.'
+                error: 'Nenhuma biometria cadastrada para este ambiente.'
             });
+        }
+
+        if (tipoApp) {
+            if (BLOQUEAR_ADMIN_NO_APP && ehRoleAdmin(req.twoFA.role)) {
+                return res.status(404).json({
+                    success: false,
+                    codigo: 'NO_CREDENTIALS',
+                    error: 'Biometria do app indisponível para este perfil.'
+                });
+            }
+            return res.json({ success: true, tipo: 'app' });
         }
 
         const challenge = passkeyCrypto.gerarChallenge();
@@ -466,54 +468,36 @@ router.post('/autenticar/iniciar', autenticar2FA, async (req, res) => {
         });
     } catch (err) {
         logger.error('❌ [BIOMETRIA] autenticar/iniciar:', err);
-        res.status(500).json({
-            success: false,
-            error: 'Falha ao iniciar autenticação por biometria.'
-        });
+        res.status(500).json({ success: false, error: 'Falha ao iniciar autenticação por biometria.' });
     }
 });
 
 // ============================================================================
-// ROTA: AUTENTICAR COM BIOMETRIA — CONCLUIR
+// ROTA: AUTENTICAR COM PASSKEY (NAVEGADOR) — CONCLUIR
 // ============================================================================
-/**
- * POST /api/biometria/autenticar/concluir
- * Requer: 2fa_token
- *
- * Body: { credential, challenge }
- * Verifica a assinatura e emite o JWT final (mesmo formato do login normal).
- */
 router.post('/autenticar/concluir', autenticar2FA, async (req, res) => {
     try {
         const userId = req.twoFA.id;
         const { credential, challenge } = req.body || {};
 
         if (!credential || !credential.response) {
-            return res.status(400).json({
-                success: false,
-                error: 'Credencial ausente.'
-            });
+            return res.status(400).json({ success: false, error: 'Credencial ausente.' });
         }
         if (!challenge) {
-            return res.status(400).json({
-                success: false,
-                error: 'Challenge ausente.'
-            });
+            return res.status(400).json({ success: false, error: 'Challenge ausente.' });
         }
 
         const credIdRaw = credential.rawId || credential.id;
         if (!credIdRaw) {
-            return res.status(400).json({
-                success: false,
-                error: 'rawId ausente.'
-            });
+            return res.status(400).json({ success: false, error: 'rawId ausente.' });
         }
 
-        // Busca credencial ativa do usuário
+        // Só credenciais WebAuthn (nunca as do tipo 'app')
         const doc = await BiometriaSistema.findOne({
             userId,
             credentialId: credIdRaw,
-            ativo: true
+            ativo: true,
+            tipo: { $ne: 'app' }
         });
 
         if (!doc) {
@@ -524,16 +508,11 @@ router.post('/autenticar/concluir', autenticar2FA, async (req, res) => {
             });
         }
 
-        // Valida clientDataJSON
         const check = validarClientData(req, credential.response, 'webauthn.get', challenge);
         if (!check.ok) {
-            return res.status(400).json({
-                success: false,
-                error: check.error
-            });
+            return res.status(400).json({ success: false, error: check.error });
         }
 
-        // Verifica assinatura
         const assinaturaOk = passkeyCrypto.verificarAssertion({
             publicKeyJwk: doc.publicKeyJwk,
             clientDataJSON: credential.response.clientDataJSON,
@@ -542,36 +521,27 @@ router.post('/autenticar/concluir', autenticar2FA, async (req, res) => {
         });
 
         if (!assinaturaOk) {
-            return res.status(401).json({
-                success: false,
-                error: 'Assinatura inválida.'
-            });
+            return res.status(401).json({ success: false, error: 'Assinatura inválida.' });
         }
 
-        // Atualiza counter (anti-replay básico)
+        // Counter (anti-replay básico)
         try {
             const authDataBuf = passkeyCrypto.b64urlDecode(credential.response.authenticatorData);
             const novoCounter = authDataBuf.readUInt32BE(33);
             if (novoCounter > 0 && novoCounter <= doc.counter) {
-                return res.status(401).json({
-                    success: false,
-                    error: 'Counter inválido (possível replay).'
-                });
+                return res.status(401).json({ success: false, error: 'Counter inválido (possível replay).' });
             }
             doc.counter = novoCounter;
         } catch (_) {
-            // Alguns autenticadores (ex.: iCloud Keychain) não incrementam counter
+            // Alguns autenticadores não incrementam counter
         }
 
         doc.ultimoUsoEm = new Date();
         await doc.save();
 
-        // Busca dados frescos do usuário (fallback para o que está no token)
         let userDoc = null;
         if (User) {
-            try {
-                userDoc = await User.findById(userId).lean();
-            } catch (_) { /* silencioso */ }
+            try { userDoc = await User.findById(userId).lean(); } catch (_) { /* silencioso */ }
         }
 
         const userRole = userDoc?.role || req.twoFA.role || 'aluno';
@@ -579,45 +549,97 @@ router.post('/autenticar/concluir', autenticar2FA, async (req, res) => {
         const userEmail = userDoc?.email || req.twoFA.email || '';
 
         const novoToken = jwt.sign(
-            {
-                id: String(userId),
-                nome: userNome,
-                email: userEmail,
-                role: userRole
-            },
+            { id: String(userId), nome: userNome, email: userEmail, role: userRole },
             JWT_SECRET,
             { expiresIn: TOKEN_FINAL_TTL }
         );
 
-        logger.info(`✅ [BIOMETRIA] Login por biometria — ${userNome} (${userRole})`);
+        logger.info(`✅ [BIOMETRIA] Login por passkey — ${userNome} (${userRole})`);
 
         res.json({
             success: true,
             token: novoToken,
-            user: {
-                id: String(userId),
-                nome: userNome,
-                email: userEmail,
-                role: userRole
-            },
+            user: { id: String(userId), nome: userNome, email: userEmail, role: userRole },
             redirectTo: calcularRedirect(userRole)
         });
     } catch (err) {
         logger.error('❌ [BIOMETRIA] autenticar/concluir:', err);
-        res.status(500).json({
-            success: false,
-            error: 'Falha na autenticação por biometria.'
+        res.status(500).json({ success: false, error: 'Falha na autenticação por biometria.' });
+    }
+});
+
+// ============================================================================
+// ROTA: AUTENTICAR COM BIOMETRIA NATIVA DO APP (KODULAR)
+// ============================================================================
+/**
+ * POST /api/biometria/autenticar/nativo
+ * Requer: 2fa_token + usuário com registro tipo 'app' ativo.
+ *
+ * ⚠️ O servidor não consegue provar que a digital foi lida no aparelho.
+ * Mitigações: rate limit, bloqueio opcional de admin, registro só após 2FA completo.
+ */
+router.post('/autenticar/nativo', autenticar2FA, async (req, res) => {
+    try {
+        const userId = String(req.twoFA.id);
+
+        if (nativoExcedeuLimite(`${userId}|${req.ip}`)) {
+            return res.status(429).json({
+                success: false,
+                error: 'Muitas tentativas. Aguarde alguns minutos ou use um código.'
+            });
+        }
+
+        const cred = await BiometriaSistema.findOne({ userId, ativo: true, tipo: 'app' });
+        if (!cred) {
+            return res.status(404).json({
+                success: false,
+                codigo: 'NO_CREDENTIALS',
+                error: 'Nenhuma biometria do app cadastrada.'
+            });
+        }
+
+        let userDoc = null;
+        if (User) {
+            try { userDoc = await User.findById(userId).lean(); } catch (_) { /* silencioso */ }
+        }
+
+        const role = userDoc?.role || req.twoFA.role || 'aluno';
+        const nome = userDoc?.nome || req.twoFA.nome || 'Usuário';
+        const email = userDoc?.email || req.twoFA.email || '';
+
+        if (BLOQUEAR_ADMIN_NO_APP && ehRoleAdmin(role)) {
+            return res.status(403).json({
+                success: false,
+                error: 'Contas de administrador devem usar um código (SMS/QR/backup).'
+            });
+        }
+
+        cred.ultimoUsoEm = new Date();
+        await cred.save();
+
+        const novoToken = jwt.sign(
+            { id: userId, nome, email, role },
+            JWT_SECRET,
+            { expiresIn: TOKEN_FINAL_TTL }
+        );
+
+        logger.info(`✅ [BIOMETRIA] Login por biometria do app — ${nome} (${role})`);
+
+        res.json({
+            success: true,
+            token: novoToken,
+            user: { id: userId, nome, email, role },
+            redirectTo: calcularRedirect(role)
         });
+    } catch (err) {
+        logger.error('❌ [BIOMETRIA] autenticar/nativo:', err);
+        res.status(500).json({ success: false, error: 'Falha na autenticação nativa.' });
     }
 });
 
 // ============================================================================
 // ROTA: LISTAR MINHAS BIOMETRIAS
 // ============================================================================
-/**
- * GET /api/biometria/minhas
- * Requer: JWT completo
- */
 router.get('/minhas', autenticarJWT, async (req, res) => {
     try {
         const lista = await BiometriaSistema
@@ -636,10 +658,6 @@ router.get('/minhas', autenticarJWT, async (req, res) => {
 // ============================================================================
 // ROTA: REVOGAR MINHA BIOMETRIA
 // ============================================================================
-/**
- * DELETE /api/biometria/:id
- * Requer: JWT completo — só pode revogar as próprias
- */
 router.delete('/:id', autenticarJWT, async (req, res) => {
     try {
         const doc = await BiometriaSistema.findOneAndUpdate(
@@ -649,10 +667,7 @@ router.delete('/:id', autenticarJWT, async (req, res) => {
         );
 
         if (!doc) {
-            return res.status(404).json({
-                success: false,
-                error: 'Biometria não encontrada.'
-            });
+            return res.status(404).json({ success: false, error: 'Biometria não encontrada.' });
         }
 
         logger.info(`🔒 [BIOMETRIA] Revogada pelo próprio usuário — ${doc.userNome} (${doc.deviceLabel})`);
@@ -669,13 +684,7 @@ router.delete('/:id', autenticarJWT, async (req, res) => {
 // ============================================================================
 /**
  * GET /api/biometria/admin
- * Requer: JWT de admin ou super_admin
- *
- * Query params:
- *   pagina (default 1), limite (default 20, max 100)
- *   busca  — nome, deviceLabel ou credentialId
- *   role   — filtrar por perfil
- *   ativo  — 'sim' | 'nao' (omitir = todos)
+ * Query: pagina, limite, busca, role, ativo ('sim'|'nao'), tipo ('webauthn'|'app')
  */
 router.get('/admin', autenticarJWT, exigirAdmin, async (req, res) => {
     try {
@@ -700,7 +709,9 @@ router.get('/admin', autenticarJWT, exigirAdmin, async (req, res) => {
         if (req.query.ativo === 'sim') filtro.ativo = true;
         if (req.query.ativo === 'nao') filtro.ativo = false;
 
-        // Executa em paralelo: contagem, listagem paginada e estatísticas
+        if (req.query.tipo === 'app') filtro.tipo = 'app';
+        if (req.query.tipo === 'webauthn') filtro.tipo = { $ne: 'app' };
+
         const [total, docs, stats] = await Promise.all([
             BiometriaSistema.countDocuments(filtro),
             BiometriaSistema.find(filtro)
@@ -734,6 +745,7 @@ router.get('/admin', autenticarJWT, exigirAdmin, async (req, res) => {
                 userId: d.userId,
                 userNome: d.userNome || '—',
                 userRole: d.userRole || '—',
+                tipo: d.tipo || 'webauthn',
                 deviceLabel: d.deviceLabel || 'Dispositivo',
                 credentialId: d.credentialId,
                 transports: d.transports || [],
@@ -761,12 +773,8 @@ router.get('/admin', autenticarJWT, exigirAdmin, async (req, res) => {
 });
 
 // ============================================================================
-// ADMIN — REVOGAR BIOMETRIA
+// ADMIN — REVOGAR / REATIVAR / EXCLUIR
 // ============================================================================
-/**
- * PUT /api/biometria/admin/:id/revogar
- * Requer: JWT de admin ou super_admin
- */
 router.put('/admin/:id/revogar', autenticarJWT, exigirAdmin, async (req, res) => {
     try {
         const doc = await BiometriaSistema.findByIdAndUpdate(
@@ -788,13 +796,6 @@ router.put('/admin/:id/revogar', autenticarJWT, exigirAdmin, async (req, res) =>
     }
 });
 
-// ============================================================================
-// ADMIN — REATIVAR BIOMETRIA
-// ============================================================================
-/**
- * PUT /api/biometria/admin/:id/reativar
- * Requer: JWT de admin ou super_admin
- */
 router.put('/admin/:id/reativar', autenticarJWT, exigirAdmin, async (req, res) => {
     try {
         const doc = await BiometriaSistema.findByIdAndUpdate(
@@ -816,13 +817,6 @@ router.put('/admin/:id/reativar', autenticarJWT, exigirAdmin, async (req, res) =
     }
 });
 
-// ============================================================================
-// ADMIN — EXCLUIR BIOMETRIA (PERMANENTE)
-// ============================================================================
-/**
- * DELETE /api/biometria/admin/:id
- * Requer: JWT de admin ou super_admin
- */
 router.delete('/admin/:id', autenticarJWT, exigirAdmin, async (req, res) => {
     try {
         const doc = await BiometriaSistema.findByIdAndDelete(req.params.id);
@@ -837,56 +831,6 @@ router.delete('/admin/:id', autenticarJWT, exigirAdmin, async (req, res) => {
     } catch (error) {
         logger.error('❌ [BIOMETRIA-ADMIN] excluir:', error);
         res.status(500).json({ success: false, error: error.message });
-    }
-});
-
-router.post('/autenticar/nativo', autenticar2FA, async (req, res) => {
-    try {
-        const userId = req.twoFA.id;
-
-        // Verifica se o usuário tem alguma biometria ativa no banco
-        const creds = await BiometriaSistema.find({ userId, ativo: true });
-        if (creds.length === 0) {
-            return res.status(404).json({
-                success: false,
-                codigo: 'NO_CREDENTIALS',
-                error: 'Nenhuma biometria cadastrada.'
-            });
-        }
-
-        // (Opcional) Verificar se a requisição veio do app Kodular
-        // Ex: checar um header secreto que só o app envia
-        const appSecret = req.headers['x-app-secret'];
-        if (appSecret !== process.env.KODULAR_APP_SECRET) {
-            return res.status(403).json({ success: false, error: 'Origem não autorizada.' });
-        }
-
-        // Emite o token final
-        const userDoc = await User.findById(userId).lean();
-        const novoToken = jwt.sign(
-            {
-                id: String(userId),
-                nome: userDoc?.nome || req.twoFA.nome,
-                email: userDoc?.email || req.twoFA.email,
-                role: userDoc?.role || req.twoFA.role
-            },
-            JWT_SECRET,
-            { expiresIn: TOKEN_FINAL_TTL }
-        );
-
-        res.json({
-            success: true,
-            token: novoToken,
-            user: {
-                id: String(userId),
-                nome: userDoc?.nome,
-                email: userDoc?.email,
-                role: userDoc?.role
-            },
-            redirectTo: calcularRedirect(userDoc?.role)
-        });
-    } catch (err) {
-        res.status(500).json({ success: false, error: 'Falha na autenticação nativa.' });
     }
 });
 
