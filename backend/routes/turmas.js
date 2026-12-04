@@ -1303,6 +1303,7 @@ REGRAS OBRIGATÓRIAS PARA PROVA ADAPTADA:
 4. Evitar palavras difíceis, termos técnicos complexos
 5. Alternativas curtas e de fácil compreensão
 6. Explicações DETALHADAS e PASSO A PASSO
+7. Questões DISCURSIVAS (quando solicitadas) NÃO têm alternativas: pergunta curta, simples e direta, com resposta esperada em poucas frases
 
 FORMATO JSON EXIGIDO:
 {
@@ -1315,12 +1316,33 @@ FORMATO JSON EXIGIDO:
       "explicacao": "Explicação PASSO A PASSO",
       "dificuldade": "facil|media|dificil",
       "area": "área do conhecimento"
+    },
+    {
+      "tipo": "discursiva",
+      "pergunta": "Pergunta aberta, curta e clara",
+      "respostaEsperada": "Resposta modelo em linguagem simples",
+      "palavrasChave": ["conceito1", "conceito2"],
+      "pontuacaoMaxima": 10,
+      "linhasResposta": 5,
+      "explicacao": "O que a resposta deve conter",
+      "dificuldade": "facil|media|dificil",
+      "area": "área do conhecimento"
     }
   ]
-}`;
+}
+(Use o tipo "discursiva" SOMENTE se a instrução de quantidade pedir.)`;
+
+            let instrucaoQuantidadeAdaptada = `GERE EXATAMENTE ${quantidadeQuestoes} questões de múltipla escolha (tipo: "multipla_escolha") com 3 alternativas.`;
+            if (composicaoNormalizada === 'discursiva') {
+              instrucaoQuantidadeAdaptada = `GERE EXATAMENTE ${qtdDiscursivas} QUESTÕES DISCURSIVAS (tipo: "discursiva"). NENHUMA de múltipla escolha.`;
+            } else if (composicaoNormalizada === 'mista') {
+              instrucaoQuantidadeAdaptada = `GERE EXATAMENTE ${qtdMC} questões de múltipla escolha (tipo: "multipla_escolha", 3 alternativas) e ${qtdDiscursivas} questões discursivas (tipo: "discursiva", sem alternativas). Total: ${quantidadeQuestoes}. Primeiro as de múltipla escolha, depois as discursivas.`;
+            }
 
             const exemplos = exemplosPorArea.adaptada;
-            userPrompt = `CRIE ${quantidadeQuestoes} QUESTÕES ADAPTADAS SOBRE: "${conteudo}"
+            userPrompt = `CRIE UMA PROVA ADAPTADA SOBRE: "${conteudo}"
+
+INSTRUÇÃO DE QUANTIDADE: ${instrucaoQuantidadeAdaptada}
 
 ÁREA: ${areaDetectada.toUpperCase()}
 
@@ -1339,7 +1361,7 @@ EXPLICAÇÃO: ${exemplos.exemplo1.explicacao}
 4. Nível de dificuldade: ${dificuldade}
 5. Contexto: ${contextoAnexos}
 
-Agora crie ${quantidadeQuestoes} questões ADAPTADAS sobre "${conteudo}":`;
+Agora crie a prova ADAPTADA sobre "${conteudo}" seguindo a INSTRUÇÃO DE QUANTIDADE (total: ${quantidadeQuestoes}):`;
 
           } else {
             const temAvisoMista = composicaoNormalizada === 'mista';
@@ -1633,6 +1655,26 @@ Agora crie a prova sobre "${conteudo}":`;
         questoesValidadas = [...mc, ...disc];
       } else {
         questoesValidadas = questoesProcessadas.slice(0, quantidadeQuestoes);
+      }
+
+      // Completa questões faltantes caso a IA tenha gerado menos do que o pedido
+      if (composicaoNormalizada === 'mista') {
+        const faltamDisc = qtdDiscursivas - questoesValidadas.filter(q => q.tipo === 'discursiva').length;
+        for (let i = 0; i < faltamDisc; i++) {
+          questoesValidadas.push({
+            tipo: 'discursiva',
+            pergunta: `Questão discursiva ${i + 1}: Explique o conceito de "${conteudo}" e apresente um exemplo prático.`,
+            respostaEsperada: `Resposta sobre ${conteudo}: definição, explicação e exemplo.`,
+            palavrasChave: [conteudo, 'exemplo'],
+            pontuacaoMaxima: 10,
+            linhasResposta: 8,
+            explicacao: `A resposta deve conter a definição de ${conteudo} e um exemplo.`,
+            dificuldade,
+            area: areaDetectada,
+            ...((tipoProva === 'adaptada' || adaptada === true) ? { adaptada: true } : {})
+          });
+        }
+        if (faltamDisc > 0) logger.warn(`⚠️ IA gerou ${qtdDiscursivas - faltamDisc}/${qtdDiscursivas} discursivas; completado com fallback`);
       }
 
       if (questoesValidadas.length === 0) {

@@ -149,6 +149,18 @@ window.__adminSimplesMixins['provas-acoes'] = {
         }
     },
 
+// ============================================================================
+    // verProva / editarProva / salvarEdicaoProva  (ADMIN)
+    // Agora com suporte a VALOR/PESO por questão, igual ao editor-questoes.js do professor.
+    //
+    // Como funciona:
+    //  - O GET /api/provas/:id devolve "valor" em cada questão (e "id", não "_id").
+    //  - O PUT /api/provas/:id (provas.js) já grava "valor", tags, imagens e temLatex,
+    //    e preserva o _id da questão quando ele é enviado de volta.
+    //  - Discursiva: pontuacaoMaxima = valor (mesma regra do professor).
+    //  - A nota final é proporcional à soma dos valores (calculado no backend).
+    // ============================================================================
+
     async verProva(provaId) {
         this.amCriarModal();
         try {
@@ -177,6 +189,7 @@ window.__adminSimplesMixins['provas-acoes'] = {
 
             console.log('📦 Dados da prova recebidos:', prova);
             console.log('   Total de questões:', questoes.length);
+            console.log('   Valores:', questoes.map(q => q.valor).join(', '));
 
             const duracaoMinutos = prova.duracaoMinutos || 0;
             const duracaoFormatada = this.formatarDuracao(duracaoMinutos);
@@ -197,9 +210,17 @@ window.__adminSimplesMixins['provas-acoes'] = {
 
             const nomeProfessor = prova.professor?.nome || prova.professor || 'Desconhecido';
 
-            // 🆕 Contadores por tipo
+            // Contadores por tipo
             const totalDiscursivas = questoes.filter(q => q.tipo === 'discursiva').length;
             const totalMC = questoes.length - totalDiscursivas;
+
+            // 🆕 Valor/peso de cada questão (mesma regra do backend)
+            const getValor = (q) => {
+                if (q.valor != null && !isNaN(Number(q.valor))) return Number(q.valor);
+                return q.tipo === 'discursiva' ? (Number(q.pontuacaoMaxima) || 10) : 1;
+            };
+            const fmtValor = (n) => Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, '');
+            const valorTotal = questoes.reduce((soma, q) => soma + getValor(q), 0);
 
             const esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 
@@ -250,9 +271,9 @@ window.__adminSimplesMixins['provas-acoes'] = {
                         </p>
                         <p><strong><i class="fas fa-hashtag"></i> Código:</strong> ${esc(prova.codigo || 'N/A')}</p>
 
-                        <!-- 🆕 COMPOSIÇÃO DA PROVA -->
+                        <!-- COMPOSIÇÃO DA PROVA -->
                         <p><strong><i class="fas fa-layer-group"></i> Composição:</strong>
-                            <span style="display: inline-flex; gap: 8px; margin-left: 6px;">
+                            <span style="display: inline-flex; gap: 8px; margin-left: 6px; flex-wrap: wrap;">
                                 <span style="background:#e0e7ff;color:#1e3a8a;padding:2px 10px;border-radius:12px;font-size:0.8rem;font-weight:600;">
                                     <i class="fas fa-list-ul"></i> ${totalMC} MC
                                 </span>
@@ -261,6 +282,9 @@ window.__adminSimplesMixins['provas-acoes'] = {
                                         <i class="fas fa-pen-fancy"></i> ${totalDiscursivas} Discursiva${totalDiscursivas > 1 ? 's' : ''}
                                     </span>
                                 ` : ''}
+                                <span style="background:#dcfce7;color:#166534;padding:2px 10px;border-radius:12px;font-size:0.8rem;font-weight:600;">
+                                    <i class="fas fa-star"></i> Valor total: ${fmtValor(valorTotal)}
+                                </span>
                             </span>
                         </p>
                     </div>
@@ -287,9 +311,17 @@ window.__adminSimplesMixins['provas-acoes'] = {
                     <div style="max-height: 400px; overflow-y: auto; border: 1px solid #dee2e6; border-radius: 8px; padding: 10px;">
                         ${questoes.map((q, idx) => {
                             const isDisc = q.tipo === 'discursiva';
+                            const valorQ = getValor(q);
+                            const pesoNota = valorTotal > 0 ? (valorQ / valorTotal) * 10 : 0;
+
+                            // 🆕 Badge de valor/peso (vale para MC e discursiva)
+                            const valorBadge = `<span title="Equivale a ${pesoNota.toFixed(2)} pontos na nota final (0 a 10)" style="background:#dcfce7;color:#166534;padding:2px 8px;border-radius:10px;font-size:0.7rem;font-weight:600;"><i class="fas fa-star"></i> Valor: ${fmtValor(valorQ)}</span>`;
+
                             const tipoLabel = isDisc
-                                ? `<span style="background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:10px;font-size:0.7rem;font-weight:600;"><i class="fas fa-pen-fancy"></i> Discursiva • ${q.pontuacaoMaxima || 10} pts</span>`
+                                ? `<span style="background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:10px;font-size:0.7rem;font-weight:600;"><i class="fas fa-pen-fancy"></i> Discursiva</span>`
                                 : `<span style="background:#e0e7ff;color:#1e3a8a;padding:2px 8px;border-radius:10px;font-size:0.7rem;font-weight:600;"><i class="fas fa-list-ul"></i> Múltipla escolha</span>`;
+
+                            const badges = `<span style="display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">${tipoLabel}${valorBadge}</span>`;
 
                             if (isDisc) {
                                 const chaves = (q.palavrasChave || []).map(p =>
@@ -298,9 +330,9 @@ window.__adminSimplesMixins['provas-acoes'] = {
 
                                 return `
                                     <div style="margin-bottom: 15px; padding: 12px; background: #fffbeb; border-radius: 6px; border-left: 3px solid #f59e0b;">
-                                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px;">
                                             <strong>${idx + 1}. ${esc(q.pergunta)}</strong>
-                                            ${tipoLabel}
+                                            ${badges}
                                         </div>
                                         ${q.respostaEsperada ? `
                                             <details style="margin-top: 8px; font-size: 0.85rem;">
@@ -319,9 +351,9 @@ window.__adminSimplesMixins['provas-acoes'] = {
                             // Múltipla escolha
                             return `
                                 <div style="margin-bottom: 15px; padding: 10px; background: #f8f9fa; border-radius: 6px;">
-                                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px;">
                                         <strong>${idx + 1}. ${esc(q.pergunta)}</strong>
-                                        ${tipoLabel}
+                                        ${badges}
                                     </div>
                                     <div style="margin-top: 8px; font-size: 0.9rem;">
                                         ${(q.opcoes || []).map((opcao, optIdx) => `
@@ -383,12 +415,35 @@ window.__adminSimplesMixins['provas-acoes'] = {
             const provaCompleta = data.prova || prova;
             const questoes = data.questoes || [];
 
+            // 🆕 Guarda as questões originais em memória (preserva id, tags, imagens, temLatex, valor...)
+            // Substitui o <input hidden> com JSON, que quebrava com aspas/&/< no texto.
+            this._questoesEdicaoOriginais = JSON.parse(JSON.stringify(questoes));
+
             const dataLimite = prova.dataLimite ? new Date(prova.dataLimite).toISOString().split('T')[0] : '';
             const horarioInicio = prova.horarioInicio || prova.horaInicio || '08:00';
             const horarioTermino = prova.horarioTermino || prova.horaTermino || '09:30';
 
             const esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
             const escAttr = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+
+            // 🆕 Valor/peso de cada questão (mesma regra do backend)
+            const getValor = (q) => {
+                if (q.valor != null && !isNaN(Number(q.valor))) return Number(q.valor);
+                return q.tipo === 'discursiva' ? (Number(q.pontuacaoMaxima) || 10) : 1;
+            };
+            const valorTotalInicial = questoes.reduce((soma, q) => soma + getValor(q), 0);
+
+            // 🆕 Atualiza o "Valor total" ao digitar em qualquer campo de valor (sem precisar de outro método)
+            const onInputValor = `(function(){var t=0;document.querySelectorAll('[data-valor-questao]').forEach(function(i){t+=parseFloat(i.value)||0;});var el=document.getElementById('edit_valor_total');if(el)el.textContent=(Math.round(t*100)/100).toString();})()`;
+
+            const selectDificuldade = (idx, atual) => `
+                <select id="edit_dificuldade_${idx}"
+                    style="width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; box-sizing: border-box; background: white;">
+                    <option value="facil" ${atual === 'facil' ? 'selected' : ''}>Fácil</option>
+                    <option value="media" ${(!atual || atual === 'media') ? 'selected' : ''}>Média</option>
+                    <option value="dificil" ${atual === 'dificil' ? 'selected' : ''}>Difícil</option>
+                </select>
+            `;
 
             const modalHtml = `
                 <div style="font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; max-height: 80vh; overflow-y: auto; padding: 5px;">
@@ -410,8 +465,7 @@ window.__adminSimplesMixins['provas-acoes'] = {
 
                     <!-- STATUS DA PROVA E INFORMAÇÕES RÁPIDAS -->
                     <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px; margin-bottom: 25px; background: #f8fafc; padding: 15px; border-radius: 12px; border: 1px solid #e2e8f0;">
-                        
-                        <!-- 🔥 NOVO: CAMPO PARA ALTERAR O STATUS -->
+
                         <div style="display: flex; flex-direction: column; justify-content: center;">
                             <label style="display: block; font-size: 0.8rem; color: #64748b; margin-bottom: 5px;">
                                 <i class="fas fa-toggle-on" style="margin-right: 5px;"></i>Status da Prova
@@ -537,21 +591,27 @@ window.__adminSimplesMixins['provas-acoes'] = {
 
                     <!-- SEÇÃO 2: QUESTÕES (MC + DISCURSIVAS) -->
                     <div style="margin-bottom: 20px;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; gap: 10px; flex-wrap: wrap;">
                             <h3 style="display: flex; align-items: center; gap: 8px; font-size: 1rem; color: #334155; margin: 0;">
                                 <i class="fas fa-list" style="color: #667eea;"></i>
                                 Questões (${questoes.length})
                             </h3>
-                            <span style="background: #e2e8f0; padding: 4px 12px; border-radius: 30px; font-size: 0.75rem; color: #475569;">
-                                <i class="fas fa-pencil-alt"></i> Edite as questões abaixo
-                            </span>
+                            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                                <span style="background: #dcfce7; color: #166534; padding: 4px 12px; border-radius: 30px; font-size: 0.75rem; font-weight: 600;">
+                                    <i class="fas fa-star"></i> Valor total: <span id="edit_valor_total">${Math.round(valorTotalInicial * 100) / 100}</span>
+                                </span>
+                                <span style="background: #e2e8f0; padding: 4px 12px; border-radius: 30px; font-size: 0.75rem; color: #475569;">
+                                    <i class="fas fa-pencil-alt"></i> Edite as questões abaixo
+                                </span>
+                            </div>
                         </div>
 
                         <div style="display: flex; flex-direction: column; gap: 15px;">
                             ${questoes.map((q, idx) => {
                                 const isDisc = q.tipo === 'discursiva';
+                                const valorQ = getValor(q);
 
-                                // ============ 🆕 DISCURSIVA ============
+                                // ============ DISCURSIVA ============
                                 if (isDisc) {
                                     return `
                                         <div class="questao-edit-disc" data-index="${idx}" style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.02);">
@@ -561,7 +621,7 @@ window.__adminSimplesMixins['provas-acoes'] = {
                                                         ${idx + 1}
                                                     </span>
                                                     <span style="font-weight: 600; color: #92400e;">
-                                                        <i class="fas fa-pen-fancy"></i> Discursiva • ${q.pontuacaoMaxima || 10} pts
+                                                        <i class="fas fa-pen-fancy"></i> Discursiva
                                                     </span>
                                                 </div>
                                             </div>
@@ -575,22 +635,30 @@ window.__adminSimplesMixins['provas-acoes'] = {
                                                         style="width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; resize: vertical; box-sizing: border-box;">${esc(q.pergunta || '')}</textarea>
                                                 </div>
 
-                                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px;">
+                                                <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px; margin-bottom: 15px;">
                                                     <div>
                                                         <label style="display: block; font-size: 0.8rem; color: #64748b; margin-bottom: 5px;">
-                                                            <i class="fas fa-star"></i> Pontuação máxima
+                                                            <i class="fas fa-star"></i> Valor/Peso da questão
                                                         </label>
-                                                        <input type="number" id="edit_disc_pontuacao_${idx}"
-                                                            min="1" max="100" step="0.5" value="${q.pontuacaoMaxima || 10}"
-                                                            style="width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; box-sizing: border-box;">
+                                                        <input type="number" id="edit_valor_${idx}" data-valor-questao="1"
+                                                            min="0.1" max="100" step="0.1" value="${valorQ}"
+                                                            oninput="${onInputValor}"
+                                                            style="width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; font-weight: 600; box-sizing: border-box;">
+                                                        <small style="color: #6b7280; font-size: 0.72rem;">Também é a pontuação máxima da correção.</small>
                                                     </div>
                                                     <div>
                                                         <label style="display: block; font-size: 0.8rem; color: #64748b; margin-bottom: 5px;">
                                                             <i class="fas fa-align-left"></i> Linhas p/ resposta
                                                         </label>
                                                         <input type="number" id="edit_disc_linhas_${idx}"
-                                                            min="1" max="30" value="${q.linhasResposta || 8}"
+                                                            min="3" max="30" value="${q.linhasResposta || 8}"
                                                             style="width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; box-sizing: border-box;">
+                                                    </div>
+                                                    <div>
+                                                        <label style="display: block; font-size: 0.8rem; color: #64748b; margin-bottom: 5px;">
+                                                            <i class="fas fa-chart-line"></i> Dificuldade
+                                                        </label>
+                                                        ${selectDificuldade(idx, q.dificuldade)}
                                                     </div>
                                                 </div>
 
@@ -637,9 +705,6 @@ window.__adminSimplesMixins['provas-acoes'] = {
                                                     <i class="fas fa-list-ul"></i> Múltipla escolha
                                                 </span>
                                             </div>
-                                            <span style="background: #e2e8f0; padding: 3px 10px; border-radius: 30px; font-size: 0.7rem; color: #475569;">
-                                                ${q.dificuldade || 'Média'}
-                                            </span>
                                         </div>
 
                                         <div style="padding: 15px;">
@@ -649,6 +714,25 @@ window.__adminSimplesMixins['provas-acoes'] = {
                                                 </label>
                                                 <textarea id="edit_pergunta_${idx}" rows="2"
                                                     style="width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; resize: vertical; box-sizing: border-box;">${esc(q.pergunta || '')}</textarea>
+                                            </div>
+
+                                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px;">
+                                                <div>
+                                                    <label style="display: block; font-size: 0.8rem; color: #64748b; margin-bottom: 5px;">
+                                                        <i class="fas fa-star"></i> Valor/Peso da questão
+                                                    </label>
+                                                    <input type="number" id="edit_valor_${idx}" data-valor-questao="1"
+                                                        min="0.1" max="100" step="0.1" value="${valorQ}"
+                                                        oninput="${onInputValor}"
+                                                        style="width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; font-weight: 600; box-sizing: border-box;">
+                                                    <small style="color: #6b7280; font-size: 0.72rem;">A nota final é proporcional à soma dos valores.</small>
+                                                </div>
+                                                <div>
+                                                    <label style="display: block; font-size: 0.8rem; color: #64748b; margin-bottom: 5px;">
+                                                        <i class="fas fa-chart-line"></i> Dificuldade
+                                                    </label>
+                                                    ${selectDificuldade(idx, q.dificuldade)}
+                                                </div>
                                             </div>
 
                                             <div style="margin-bottom: 15px;">
@@ -694,15 +778,12 @@ window.__adminSimplesMixins['provas-acoes'] = {
                             <strong>Importante:</strong> As alterações serão salvas apenas quando você clicar em "Salvar Alterações".
                         </div>
                     </div>
-
-                    <input type="hidden" id="questoes_original" value='${JSON.stringify(questoes).replace(/'/g, "&apos;")}'>
                 </div>
             `;
 
             document.getElementById('amModalBody').innerHTML = modalHtml;
             document.getElementById('amModalTitle').innerHTML = '<i class="fas fa-edit"></i> Editor de Prova';
-            
-            // Agora passamos o evento para salvar
+
             this.amConfigurarModal({ saveText: '💾 Salvar Alterações', onSave: () => this.salvarEdicaoProva(provaId, questoes.length) });
 
             setTimeout(() => {
@@ -734,7 +815,7 @@ window.__adminSimplesMixins['provas-acoes'] = {
             const horarioTermino = document.getElementById('edit_horario_termino')?.value;
             const duracaoMinutos = parseInt(document.getElementById('edit_duracao')?.value) || 60;
 
-            // 🔥 NOVO: Capturar o status selecionado
+            // Status selecionado
             const selectStatus = document.getElementById('edit_status_prova') || document.getElementById('edit-status');
             const statusSelecionado = selectStatus ? selectStatus.value : 'rascunho';
 
@@ -747,16 +828,11 @@ window.__adminSimplesMixins['provas-acoes'] = {
                 dataLimiteComHorario = `${dataLimiteStr}T23:59:59`;
             }
 
-            // Busca questões originais do hidden para saber o tipo de cada uma
-            let questoesOriginais = [];
-            try {
-                const hidden = document.getElementById('questoes_original');
-                if (hidden && hidden.value) {
-                    questoesOriginais = JSON.parse(hidden.value.replace(/&apos;/g, "'"));
-                }
-            } catch (e) {
-                console.warn('⚠️ Não foi possível ler questoes_original:', e.message);
-            }
+            // 🆕 Questões originais guardadas em memória pelo editarProva()
+            // (têm id, tags, imagens, temLatex... que não aparecem no formulário)
+            const questoesOriginais = Array.isArray(this._questoesEdicaoOriginais)
+                ? this._questoesEdicaoOriginais
+                : [];
 
             const dados = {
                 titulo,
@@ -768,8 +844,6 @@ window.__adminSimplesMixins['provas-acoes'] = {
                 questoes: [],
                 timezone: 'America/Sao_Paulo',
                 usarHorarioLocal: true,
-                
-                // 🔥 NOVO: Envia as flags de status
                 publicada: (statusSelecionado === 'publicada'),
                 cancelada: (statusSelecionado === 'cancelada')
             };
@@ -780,15 +854,38 @@ window.__adminSimplesMixins['provas-acoes'] = {
                 const isDisc = original.tipo === 'discursiva'
                     || !!document.getElementById(`edit_disc_pergunta_${i}`);
 
+                // 🆕 VALOR/PESO — igual ao editor-questoes.js (> 0 e <= 100)
+                const valor = parseFloat(document.getElementById(`edit_valor_${i}`)?.value);
+                if (isNaN(valor) || valor <= 0 || valor > 100) {
+                    this.showToast(`❌ Questão ${i + 1}: valor/peso inválido (use entre 0,1 e 100).`, 'error');
+                    return;
+                }
+
+                // 🆕 Campos que não aparecem no formulário, mas precisam ser preservados
+                // (o GET devolve "id"; o PUT usa "_id" para manter o vínculo com as correções)
+                const idOriginal = original._id || original.id;
+                const preservados = {
+                    tags: Array.isArray(original.tags) ? original.tags : [],
+                    imagens: Array.isArray(original.imagens) ? original.imagens : [],
+                    temLatex: !!original.temLatex
+                };
+                if (idOriginal && !String(idOriginal).startsWith('temp-')) {
+                    preservados._id = idOriginal;
+                }
+
+                const dificuldade = document.getElementById(`edit_dificuldade_${i}`)?.value
+                    || original.dificuldade
+                    || 'media';
+
                 // ---------- DISCURSIVA ----------
                 if (isDisc) {
                     const pergunta = document.getElementById(`edit_disc_pergunta_${i}`)?.value || '';
-                    const pontuacaoMaxima = parseFloat(
-                        document.getElementById(`edit_disc_pontuacao_${i}`)?.value
-                    ) || 10;
-                    const linhasResposta = parseInt(
+                    let linhasResposta = parseInt(
                         document.getElementById(`edit_disc_linhas_${i}`)?.value
-                    ) || 8;
+                    );
+                    if (isNaN(linhasResposta)) linhasResposta = 8;
+                    linhasResposta = Math.max(3, Math.min(30, linhasResposta));
+
                     const respostaEsperada = document.getElementById(`edit_disc_resposta_${i}`)?.value || '';
                     const chavesRaw = document.getElementById(`edit_disc_chaves_${i}`)?.value || '';
                     const palavrasChave = chavesRaw
@@ -798,14 +895,16 @@ window.__adminSimplesMixins['provas-acoes'] = {
                     const explicacao = document.getElementById(`edit_disc_explicacao_${i}`)?.value || '';
 
                     dados.questoes.push({
+                        ...preservados,
                         tipo: 'discursiva',
                         pergunta,
                         respostaEsperada,
                         palavrasChave,
-                        pontuacaoMaxima,
+                        valor,
+                        pontuacaoMaxima: valor, // mesma regra do professor: pontuação máxima = valor
                         linhasResposta,
                         explicacao,
-                        dificuldade: original.dificuldade || 'media'
+                        dificuldade
                     });
                     continue;
                 }
@@ -814,44 +913,62 @@ window.__adminSimplesMixins['provas-acoes'] = {
                 const pergunta = document.getElementById(`edit_pergunta_${i}`)?.value || '';
                 const explicacao = document.getElementById(`edit_explicacao_${i}`)?.value || '';
 
-                let respostaCorreta = 0;
+                let respostaCorretaOriginal = 0;
                 const radios = document.getElementsByName(`resposta_correta_${i}`);
                 for (const r of radios) {
                     if (r.checked) {
-                        respostaCorreta = parseInt(r.value);
+                        respostaCorretaOriginal = parseInt(r.value);
                         break;
                     }
                 }
 
+                // 🆕 Ao descartar alternativas vazias, o índice da correta precisa acompanhar
                 const opcoes = [];
+                let respostaCorreta = -1;
                 for (let j = 0; j < 5; j++) {
-                    const opcao = document.getElementById(`edit_opcao_${i}_${j}`)?.value;
-                    if (opcao && opcao.trim()) opcoes.push(opcao.trim());
+                    const el = document.getElementById(`edit_opcao_${i}_${j}`);
+                    if (!el) continue;
+                    const texto = (el.value || '').trim();
+                    if (!texto) continue;
+                    if (j === respostaCorretaOriginal) respostaCorreta = opcoes.length;
+                    opcoes.push(texto);
+                }
+
+                if (opcoes.length < 2) {
+                    this.showToast(`❌ Questão ${i + 1}: precisa de pelo menos 2 alternativas preenchidas.`, 'error');
+                    return;
+                }
+                if (respostaCorreta === -1) {
+                    this.showToast(`❌ Questão ${i + 1}: a alternativa marcada como correta está vazia.`, 'error');
+                    return;
                 }
 
                 dados.questoes.push({
+                    ...preservados,
                     tipo: 'multipla_escolha',
                     pergunta,
                     opcoes,
                     respostaCorreta,
+                    valor,
                     explicacao,
-                    dificuldade: original.dificuldade || 'media'
+                    dificuldade
                 });
             }
 
-            // 🆕 Recalcula flags de discursiva
+            // Recalcula flags de discursiva
             const totalDiscursivas = dados.questoes.filter(q => q.tipo === 'discursiva').length;
             dados.temDiscursivas = totalDiscursivas > 0;
             dados.quantidadeQuestoes = dados.questoes.length;
 
-            console.log('📤 Enviando dados (com status):', {
+            console.log('📤 Enviando dados (com status e valores):', {
                 titulo: dados.titulo,
                 status: statusSelecionado,
                 publicada: dados.publicada,
                 cancelada: dados.cancelada,
                 dataLimite: dados.dataLimite,
                 totalQuestoes: dados.questoes.length,
-                totalDiscursivas
+                totalDiscursivas,
+                valores: dados.questoes.map(q => q.valor).join(', ')
             });
 
             // URL CORRETA: /api/provas/:id
@@ -880,10 +997,12 @@ window.__adminSimplesMixins['provas-acoes'] = {
                 throw new Error(data.error || `Erro HTTP ${response.status}`);
             }
 
+            this._questoesEdicaoOriginais = null;
+
             this.showToast('✅ Prova atualizada com sucesso!', 'success');
             this.amCloseModal();
 
-            // Recarrega lista e, se ainda estiver na tela de detalhes, atualiza
+            // Recarrega a lista
             await this.loadProvas(true);
 
         } catch (error) {

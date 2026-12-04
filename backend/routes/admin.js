@@ -67,6 +67,20 @@ function escapeRegex(str) {
 }
 
 // ============================================================================
+// HELPER — valor (peso) da questão. Mesmo padrão do professor.js:
+// MC = 1, discursiva = pontuacaoMaxima (ou 10) quando "valor" não existe.
+// ============================================================================
+function valorDaQuestao(q) {
+  const v = Number(q && q.valor);
+  if (v > 0) return v;
+  if (q && q.tipo === 'discursiva') {
+    const pm = Number(q.pontuacaoMaxima);
+    return pm > 0 ? pm : 10;
+  }
+  return 1;
+}
+
+// ============================================================================
 // IMPORTAÇÃO DE MODELOS
 // ============================================================================
 
@@ -2621,7 +2635,11 @@ router.put('/provas/:id', authenticateTokenLocal, async (req, res) => {
           tipo,
           pergunta: String(q.pergunta || '').trim(),
           explicacao: q.explicacao || '',
-          dificuldade: q.dificuldade || 'media'
+          dificuldade: q.dificuldade || 'media',
+          valor: valorDaQuestao(q),
+          tags: Array.isArray(q.tags) ? q.tags : [],
+          imagens: Array.isArray(q.imagens) ? q.imagens : [],
+          temLatex: !!q.temLatex
         };
 
         // Preserva _id se a questão já existia
@@ -2637,8 +2655,7 @@ router.put('/provas/:id', authenticateTokenLocal, async (req, res) => {
             : (typeof q.palavrasChave === 'string'
                 ? q.palavrasChave.split(',').map(s => s.trim()).filter(Boolean)
                 : []);
-          normalizada.pontuacaoMaxima = Number(q.pontuacaoMaxima) > 0
-            ? Number(q.pontuacaoMaxima) : 10;
+          normalizada.pontuacaoMaxima = normalizada.valor;
           normalizada.linhasResposta = Number(q.linhasResposta) > 0
             ? Number(q.linhasResposta) : 8;
           // Garante que discursiva NÃO tenha opcoes/respostaCorreta
@@ -2865,7 +2882,7 @@ router.get(
             pergunta: q.pergunta || '',
             respostaEsperada: q.respostaEsperada || '',
             palavrasChave: q.palavrasChave || [],
-            pontuacaoMaxima: Number(q.pontuacaoMaxima) || 10,
+            pontuacaoMaxima: valorDaQuestao(q),
             respostaTexto,
             temResposta,
             corrigida: !!corrigida,
@@ -3248,7 +3265,7 @@ router.put(
           continue;
         }
 
-        const max = Number(q.pontuacaoMaxima) || 10;
+        const max = valorDaQuestao(q);
         const notaAjustada = Math.min(Math.max(Number(c.nota) || 0, 0), max);
 
         // Remove correção antiga do mesmo índice e adiciona a nova
@@ -3302,7 +3319,7 @@ router.put(
         ? doc.respostas
         : Object.values(doc.respostas || {});
 
-      const pesoPorQuestao = totalQ > 0 ? 10 / totalQ : 0;
+      const pesoTotal = questoes.reduce((soma, q) => soma + valorDaQuestao(q), 0) || 1;
 
       let somaPontos = 0;
       let acertosMC = 0;
@@ -3318,15 +3335,15 @@ router.put(
             c => Number(c.questaoIndex) === idx
           );
           if (corr) {
-            const max = Number(q.pontuacaoMaxima) || 10;
+            const max = valorDaQuestao(q);
             const nota = Math.min(Math.max(Number(corr.nota) || 0, 0), max);
-            somaPontos += (nota / max) * pesoPorQuestao;
+            somaPontos += nota; // max == valor da questão
             debugMC.push({
               idx,
               tipo: 'discursiva',
               nota,
               max,
-              soma: (nota / max) * pesoPorQuestao
+              soma: nota
             });
           }
           return;
@@ -3343,7 +3360,7 @@ router.put(
           respostaAluno === respostaCorreta;
 
         if (acertou) {
-          somaPontos += pesoPorQuestao;
+          somaPontos += valorDaQuestao(q);
           acertosMC++;
         }
 
@@ -3355,14 +3372,14 @@ router.put(
           respostaAlunoNorm: respostaAluno,
           respostaCorretaNorm: respostaCorreta,
           acertou,
-          soma: acertou ? pesoPorQuestao : 0
+          soma: acertou ? valorDaQuestao(q) : 0
         });
       });
 
-      logger.info(`📊 [Recálculo] MC: ${acertosMC}/${totalMC} acertos | Peso/Q: ${pesoPorQuestao.toFixed(4)} | Soma total: ${somaPontos.toFixed(4)}`);
+      logger.info(`📊 [Recálculo] MC: ${acertosMC}/${totalMC} acertos | Peso total: ${pesoTotal} | Soma: ${somaPontos.toFixed(4)}`);
       logger.info(`📊 [Recálculo] Detalhes por questão:`, JSON.stringify(debugMC, null, 2));
 
-      doc.nota = Math.min(10, Math.max(0, Number(somaPontos.toFixed(2))));
+      doc.nota = Math.min(10, Math.max(0, Number(((somaPontos / pesoTotal) * 10).toFixed(2))));
       doc.acertos = acertosMC;
       doc.total = totalQ;
 
@@ -3548,7 +3565,7 @@ router.put(
         correcoesIgnoradas: ignoradas,
         // 🔥 Debug: retorna o detalhamento para o front conferir
         _debug: {
-          pesoPorQuestao: Number(pesoPorQuestao.toFixed(4)),
+          pesoTotal,
           somaPontos: Number(somaPontos.toFixed(4)),
           detalhesMC: debugMC
         }

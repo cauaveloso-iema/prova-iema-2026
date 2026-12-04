@@ -1,15 +1,13 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-
-        <!-- PWA Meta Tags -->
+    <!-- PWA Meta Tags -->
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#0d6efd">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="EducaPleno">
 
-    <!-- 🔥 FAVICON LOCAL (NÃO DEPENDE DE INTERNET) -->
     <link rel="icon" type="image/x-icon" href="/icons/favicon.ico">
     <link rel="shortcut icon" href="/icons/favicon.ico">
     <link rel="apple-touch-icon" href="/icons/favicon.ico">
@@ -23,10 +21,8 @@
     <script src="https://unpkg.com/@zxing/library@0.19.1/umd/index.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/quagga@0.12.1/dist/quagga.min.js"></script>
 
-    <!-- CSS GLOBAL -->
     <link rel="stylesheet" href="css/corrigir-prova.css">
-    <script src="js/dialog-helper.js"></script> 
-
+    <script src="js/dialog-helper.js"></script>
 </head>
 <body>
     <div class="container">
@@ -35,7 +31,7 @@
                 <h1><i class="fas fa-robot"></i> Correção</h1>
                 <p><strong style="color:#ff4444;">🔴 Alinhe os 4 quadrados vermelhos</strong></p>
             </div>
-            
+
             <div class="modo-selector">
                 <button class="modo-btn active" id="modoQRCodeBtn">
                     <i class="fas fa-qrcode"></i> QR
@@ -44,20 +40,20 @@
                     <i class="fas fa-hand-pointer"></i> Manual
                 </button>
             </div>
-            
+
             <div class="dica" id="dicaModo">
                 <i class="fas fa-qrcode"></i> Escaneie o QR Code
             </div>
-            
+
             <div id="loading" class="loading">
                 <div class="spinner"></div>
                 <p>Carregando...</p>
             </div>
-            
+
             <div id="conteudo" style="display: none;">
                 <div id="provaInfo" class="prova-info"></div>
                 <div id="gabaritoInfo" class="gabarito-display"></div>
-                
+
                 <div id="qrScannerArea" style="display: block;">
                     <div class="qr-scanner-container" id="qrContainer">
                         <div id="qr-reader" style="width: 100%;"></div>
@@ -74,7 +70,7 @@
                         </div>
                     </div>
                 </div>
-                
+
                 <div id="manualSelectArea" style="display: none;">
                     <div class="aluno-selector">
                         <label><i class="fas fa-user-graduate"></i> Aluno:</label>
@@ -83,7 +79,7 @@
                         </select>
                     </div>
                 </div>
-                
+
                 <div id="qrSelecionado" style="display: none;" class="qr-selecionado">
                     <div>
                         <i class="fas fa-check-circle"></i>
@@ -94,7 +90,7 @@
                         <i class="fas fa-times"></i> Trocar
                     </button>
                 </div>
-                
+
                 <div class="camera-container" id="cameraContainer">
                     <video id="video" autoplay playsinline muted></video>
                     <canvas id="canvas" style="display: none;"></canvas>
@@ -108,17 +104,17 @@
                         <div id="autoStatus" class="auto-status" style="display: none;"></div>
                     </div>
                 </div>
-                
+
                 <div class="button-group">
                     <button class="btn btn-primary" id="btnIniciarCamera" disabled><i class="fas fa-camera"></i> Iniciar</button>
                     <button class="btn btn-success" id="btnCapturar" disabled><i class="fas fa-camera-retro"></i> Corrigir</button>
                 </div>
-                
+
                 <div id="processando" style="display: none; text-align: center; padding: 15px;">
                     <div class="spinner"></div>
                     <p style="font-size:12px; color:#1e3c72; margin-top:8px;">Processando...</p>
                 </div>
-                
+
                 <div id="resultado" style="display: none;">
                     <h3 style="font-size:16px; margin:10px 0 8px; color:#1e3c72; text-align:center;">
                         <i class="fas fa-check-circle" style="color:#10b981;"></i> Resultado
@@ -133,20 +129,20 @@
             </div>
         </div>
     </div>
-    
+
     <div class="info-bar" id="infoBar">
         <i class="fas fa-circle" style="color:#10b981; font-size:8px;"></i> Aguardando
     </div>
-    
+
     <div id="modoIndicador" class="modo-indicador">🔍 CARREGANDO...</div>
-    
+
     <script>
         const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
         const modoIndicador = document.getElementById('modoIndicador');
-        
+
         let modoFullscreen = false;
         let dicaScroll = null;
-        
+
         if (isMobile) {
             modoIndicador.className = 'modo-indicador mobile';
             modoIndicador.innerHTML = '📱 MOBILE';
@@ -154,8 +150,7 @@
             modoIndicador.className = 'modo-indicador desktop';
             modoIndicador.innerHTML = '💻 DESKTOP';
         }
-        
-        // Mostrar dica de rolagem
+
         function mostrarDicaScroll() {
             if (dicaScroll) dicaScroll.remove();
             dicaScroll = document.createElement('div');
@@ -167,68 +162,148 @@
                 setTimeout(() => { if (dicaScroll) dicaScroll.remove(); }, 500);
             }, 4000);
         }
-        
-        // Funções de tela cheia
-        function entrarTelaCheia() {
-            if (!isMobile) return;
-            const elem = document.documentElement;
-            
-            // 🔥 TENTAR TRAVAR ORIENTAÇÃO
-            try {
-                if (screen.orientation && screen.orientation.lock) {
-                    screen.orientation.lock('landscape').catch(e => console.log('Não foi possível travar:', e));
-                }
-            } catch(e) {}
-            
-            if (elem.requestFullscreen) {
-                elem.requestFullscreen();
-            } else if (elem.webkitRequestFullscreen) {
-                elem.webkitRequestFullscreen();
-            } else if (elem.msRequestFullscreen) {
-                elem.msRequestFullscreen();
-            }
-            document.body.classList.add('fullscreen-mode');
-            modoFullscreen = true;
-            
-            setTimeout(() => mostrarDicaScroll(), 1000);
-        }
-        
-        function sairTelaCheia() {
-            if (!isMobile) return;
-            if (document.exitFullscreen) {
-                document.exitFullscreen();
-            } else if (document.webkitExitFullscreen) {
-                document.webkitExitFullscreen();
-            } else if (document.msExitFullscreen) {
-                document.msExitFullscreen();
-            }
-            document.body.classList.remove('fullscreen-mode');
-            modoFullscreen = false;
+
+        function estaEmTelaCheia() {
+            return !!(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement);
         }
 
-        // Função para aplicar configuração completa da câmera (igual ao "Tentar Novamente")
-        async function aplicarConfiguracaoCompleta() {
-            if (!isMobile) return;
-            
-            console.log('🔧 Aplicando configuração completa da câmera...');
-            
-            // 1. Garantir tela cheia
-            if (!document.fullscreenElement) {
-                await entrarTelaCheia();
-                await new Promise(r => setTimeout(r, 500));
+        async function entrarTelaCheia() {
+            if (!isMobile) return false;
+            const elem = document.documentElement;
+
+            if (!estaEmTelaCheia()) {
+                try {
+                    if (elem.requestFullscreen) {
+                        await elem.requestFullscreen();
+                    } else if (elem.webkitRequestFullscreen) {
+                        await elem.webkitRequestFullscreen();
+                    } else if (elem.msRequestFullscreen) {
+                        await elem.msRequestFullscreen();
+                    } else {
+                        return false;
+                    }
+                } catch (e) {
+                    console.log('⚠️ Tela cheia bloqueada (sem gesto do usuário):', e && e.message);
+                    return false;
+                }
             }
-            
-            // 2. Travar orientação em paisagem
+
+            if (!estaEmTelaCheia()) return false;
+
+            document.body.classList.add('fullscreen-mode');
+            modoFullscreen = true;
+
             try {
                 if (screen.orientation && screen.orientation.lock) {
                     await screen.orientation.lock('landscape');
                     console.log('🔒 Orientação travada em PAISAGEM');
                 }
-            } catch(e) {
-                console.log('⚠️ Não foi possível travar orientação:', e.message);
+            } catch (e) {
+                console.log('⚠️ Não foi possível travar orientação:', e && e.message);
             }
-            
-            // 3. Reconfigurar stream da câmera se existir
+
+            setTimeout(() => mostrarDicaScroll(), 1000);
+            return true;
+        }
+
+        function sairTelaCheia() {
+            if (!isMobile) return;
+            try {
+                if (document.exitFullscreen) {
+                    document.exitFullscreen();
+                } else if (document.webkitExitFullscreen) {
+                    document.webkitExitFullscreen();
+                } else if (document.msExitFullscreen) {
+                    document.msExitFullscreen();
+                }
+            } catch (e) {}
+            try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
+            document.body.classList.remove('fullscreen-mode');
+            modoFullscreen = false;
+        }
+
+        let overlayTelaCheia = null;
+        let iniciandoCamera = false;
+
+        function removerOverlayTelaCheia() {
+            if (overlayTelaCheia) {
+                overlayTelaCheia.remove();
+                overlayTelaCheia = null;
+            }
+        }
+
+        function mostrarOverlayTelaCheia() {
+            removerOverlayTelaCheia();
+
+            overlayTelaCheia = document.createElement('div');
+            overlayTelaCheia.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:10001;background:rgba(15,23,42,0.96);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;color:#fff;';
+
+            const nome = document.createElement('div');
+            nome.style.cssText = 'font-size:15px;font-weight:600;';
+            nome.textContent = alunoSelecionado ? ('👤 ' + alunoSelecionado.nome) : '';
+
+            const btnAbrir = document.createElement('button');
+            btnAbrir.style.cssText = 'background:#10b981;color:#fff;border:none;border-radius:16px;padding:18px 28px;font-size:16px;font-weight:700;width:100%;max-width:340px;';
+            btnAbrir.innerHTML = '<i class="fas fa-expand"></i> Abrir câmera em tela cheia';
+
+            const btnCancelar = document.createElement('button');
+            btnCancelar.style.cssText = 'background:transparent;color:#cbd5e1;border:1px solid #64748b;border-radius:16px;padding:10px 20px;font-size:13px;';
+            btnCancelar.textContent = 'Cancelar';
+
+            overlayTelaCheia.appendChild(nome);
+            overlayTelaCheia.appendChild(btnAbrir);
+            overlayTelaCheia.appendChild(btnCancelar);
+            document.body.appendChild(overlayTelaCheia);
+
+            btnAbrir.addEventListener('click', async () => {
+                removerOverlayTelaCheia();
+                await entrarTelaCheia();
+                await new Promise(r => setTimeout(r, 400));
+                iniciandoCamera = false;
+                await iniciarCamera();
+            });
+
+            btnCancelar.addEventListener('click', () => {
+                removerOverlayTelaCheia();
+                iniciandoCamera = false;
+                voltarParaScannerQR();
+            });
+        }
+
+        async function iniciarCameraEmTelaCheia() {
+            if (!alunoSelecionado) { mostrarAlerta('Selecione um aluno primeiro!', 'error'); return; }
+            if (stream || iniciandoCamera) return;
+
+            if (!isMobile) {
+                await iniciarCamera();
+                return;
+            }
+
+            iniciandoCamera = true;
+            const ok = await entrarTelaCheia();
+
+            if (ok) {
+                await new Promise(r => setTimeout(r, 500));
+                iniciandoCamera = false;
+                await iniciarCamera();
+            } else {
+                mostrarOverlayTelaCheia();
+            }
+        }
+
+        function agendarInicioCamera() {
+            setTimeout(() => {
+                if (alunoSelecionado && !stream) {
+                    iniciarCameraEmTelaCheia();
+                }
+            }, 400);
+        }
+
+        async function aplicarConfiguracaoCompleta() {
+            if (!isMobile) return;
+
+            console.log('🔧 Aplicando configuração completa da câmera...');
+
             if (stream) {
                 const track = stream.getVideoTracks()[0];
                 if (track) {
@@ -243,102 +318,40 @@
                     }
                 }
             }
-            
-            // 4. Ajustar CSS do vídeo
+
             if (video) {
                 video.style.width = '100%';
                 video.style.height = '100%';
                 video.style.objectFit = 'cover';
                 video.style.transform = 'rotate(0deg)';
             }
-            
-            // 5. Resetar variáveis de detecção (igual ao tentarNovamente)
+
             capturaRealizada = false;
             estabilidade = 0;
             quadradosEncaixados = [false, false, false, false];
             retanguloAtual = null;
             ultimoRetangulo = null;
-            
-            // 6. Resetar guias
+
             const guias = ['guiaTL', 'guiaTR', 'guiaBL', 'guiaBR'];
-            guias.forEach(id => { 
-                const el = document.getElementById(id); 
-                if (el) el.classList.remove('encaixado'); 
+            guias.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.classList.remove('encaixado');
             });
             document.getElementById('statusEncaixe').innerHTML = '⬜ ⬜ ⬜ ⬜';
             document.getElementById('feedback').innerHTML = '🎯 Alinhe';
             document.getElementById('feedback').style.background = '#f59e0b';
-            
+
             console.log('✅ Configuração completa aplicada!');
         }
-        
-        // 🔥 FUNÇÃO: Abrir câmera em tela cheia no desktop (duplo toque/clique)
-        function abrirCameraTelaCheia() {
-            if (!alunoSelecionado) {
-                mostrarAlerta('Selecione um aluno primeiro!', 'warning');
-                return;
-            }
-            
-            console.log('🖥️ Duplo clique detectado - abrindo câmera em tela cheia');
-            
-            // Se a câmera já está aberta, apenas entra em tela cheia
-            if (cameraContainer.style.display === 'block' || cameraContainer.style.display === 'flex') {
-                const elem = document.documentElement;
-                if (elem.requestFullscreen) {
-                    elem.requestFullscreen();
-                } else if (elem.webkitRequestFullscreen) {
-                    elem.webkitRequestFullscreen();
-                } else if (elem.msRequestFullscreen) {
-                    elem.msRequestFullscreen();
-                }
-                document.body.classList.add('fullscreen-mode');
-                mostrarAlerta('🎥 Modo tela cheia ativado!', 'success');
-            } else {
-                // Se a câmera não está aberta, inicia e depois entra em tela cheia
-                if (stream) {
-                    // Já tem stream, só entra em tela cheia
-                    cameraContainer.style.display = 'block';
-                    const elem = document.documentElement;
-                    if (elem.requestFullscreen) {
-                        elem.requestFullscreen();
-                    } else if (elem.webkitRequestFullscreen) {
-                        elem.webkitRequestFullscreen();
-                    } else if (elem.msRequestFullscreen) {
-                        elem.msRequestFullscreen();
-                    }
-                    document.body.classList.add('fullscreen-mode');
-                    mostrarAlerta('🎥 Modo tela cheia ativado!', 'success');
-                } else {
-                    // Iniciar câmera primeiro
-                    iniciarCamera().then(() => {
-                        setTimeout(() => {
-                            const elem = document.documentElement;
-                            if (elem.requestFullscreen) {
-                                elem.requestFullscreen();
-                            } else if (elem.webkitRequestFullscreen) {
-                                elem.webkitRequestFullscreen();
-                            } else if (elem.msRequestFullscreen) {
-                                elem.msRequestFullscreen();
-                            }
-                            document.body.classList.add('fullscreen-mode');
-                            mostrarAlerta('🎥 Modo tela cheia ativado!', 'success');
-                        }, 500);
-                    }).catch(err => {
-                        console.error('Erro ao iniciar câmera:', err);
-                        mostrarAlerta('❌ Erro ao iniciar câmera', 'error');
-                    });
-                }
-            }
-        }
-        
+
         const urlParams = new URLSearchParams(window.location.search);
         const provaId = urlParams.get('prova');
         const urlToken = urlParams.get('token');
         const urlAlunoId = urlParams.get('aluno');
-        
+
         const caminhoAtual = window.location.pathname;
         const estaSemHtml = !caminhoAtual.includes('.html') && (caminhoAtual.endsWith('corrigir-prova') || caminhoAtual === '/corrigir-prova');
-        
+
         if (estaSemHtml && urlToken && !urlAlunoId) {
             function redirecionarParaVersaoCorreta(alunoId = null) {
                 let novaUrl = `/corrigir-prova.html?prova=${provaId}`;
@@ -357,44 +370,48 @@
         let alunoSelecionado = null;
         let autoCorrectionTimer = null;
         let autoCorrectionCountdown = 0;
-        
+
         let sensibilidade = 12;
         const BRILHO_MAX_PRETO = 110;
         let margemHorizontal;
         let margemVertical;
         let tamanhoGuia = 0.14;
-        
-        // IDENTIFICAR MODO E APLICAR PARÂMETROS CORRETOS
+
         if (isMobile) {
-            // Parâmetros para MOBILE (tela cheia)
             margemHorizontal = 0.15;
             margemVertical = 0.15;
-            console.log('📱 Modo MOBILE ativado - Parâmetros: margemHorizontal=0.07, margemVertical=0.31');
+            console.log('📱 Modo MOBILE ativado - Parâmetros: margemHorizontal=0.15, margemVertical=0.15');
         } else {
-            // Parâmetros para DESKTOP
             margemHorizontal = 0.12;
             margemVertical = 0.12;
             console.log('💻 Modo DESKTOP ativado - Parâmetros: margemHorizontal=0.12, margemVertical=0.12');
         }
-        
+
         const isRender = window.location.hostname !== 'localhost' && !window.location.hostname.includes('127.0.0.1');
         const OMR_URL = isRender ? '/api/omr/detect' : 'http://localhost:5001/detect';
 
         console.log(`🌐 Ambiente: ${isRender ? 'RENDER' : 'LOCAL'}`);
-        console.log(`🔗 OMR URL: ${OMR_URL}`);  
+        console.log(`🔗 OMR URL: ${OMR_URL}`);
 
-        let gabarito = [];
-        let totalQuestoes = 10;
+        // ============================================
+        // 🔥 ESTRUTURAS DE DADOS (OBJETIVAS vs DISCURSIVAS)
+        // ============================================
+        let questoesObjetivas = [];      // apenas MC — usadas pela OMR
+        let questoesDiscursivas = [];    // apenas discursivas
+        let totalObjetivas = 0;          // quantidade enviada para a API
+        let totalQuestoes = 0;           // total da prova (objetivas + discursivas)
+        let gabarito = [];               // [{numero, respostaCorreta, valor}] — apenas objetivas
+        let valorTotalObjetivas = 0;     // soma dos pesos das objetivas
+
         let alunos = [];
         let alunosMap = new Map();
-        let respostasAtuais = [];
+        let respostasAtuais = [];        // apenas objetivas (índice = posição entre as objetivas)
         let notaCalculada = 0;
         let authToken = null;
         let provaInfo = null;
-        
-        // NOVA VARIÁVEL: Armazenar resultados já salvos por aluno
+
         let resultadosSalvos = new Map();
-        
+
         const video = document.getElementById('video');
         const canvas = document.getElementById('canvas');
         let stream = null;
@@ -404,14 +421,14 @@
         let quadradosEncaixados = [false, false, false, false];
         let retanguloAtual = null;
         let estabilidade = 0;
-        
+
         let qrScanner = null;
         let scannerIniciado = false;
         let scannerAlternativoAtivo = false;
         let scannerAtual = 0;
         let alternativeStream = null;
         let zxingReader = null;
-        
+
         const modoQRBtn = document.getElementById('modoQRCodeBtn');
         const modoManualBtn = document.getElementById('modoManualBtn');
         const dicaModo = document.getElementById('dicaModo');
@@ -423,61 +440,48 @@
         const cameraContainer = document.getElementById('cameraContainer');
         const btnIniciarCamera = document.getElementById('btnIniciarCamera');
         const btnTentarNovamente = document.getElementById('btnTentarNovamente');
-        
-        // NOVA FUNÇÃO: Verificar se aluno já foi corrigido (APENAS em ProvaRealizada)
+
         async function verificarAlunoJaCorrigido(alunoId) {
             try {
                 console.log(`🔍 Verificando se aluno ${alunoId} já possui correção manual (ProvaRealizada)...`);
-                
-                // Buscar resultados da prova (que inclui ProvaRealizada)
+
                 const response = await fazerRequisicao(`/api/provas/${provaId}/resultados`);
                 const data = await response.json();
-                
+
                 if (data.success && data.resultados) {
-                    // Procurar na lista de resultados (que vem do backend combinando ambas coleções)
-                    // Mas vamos verificar especificamente se veio de ProvaRealizada
-                    const resultadoAluno = data.resultados.find(r => 
-                        r.alunoId?.toString() === alunoId.toString() && 
+                    const resultadoAluno = data.resultados.find(r =>
+                        r.alunoId?.toString() === alunoId.toString() &&
                         (r.origem === 'prova_realizada' || r.tipoNota === 'manual')
                     );
-                    
+
                     if (resultadoAluno) {
                         console.log(`⚠️ Aluno ${alunoId} já possui correção MANUAL (ProvaRealizada)`);
                         console.log(`   Nota manual: ${resultadoAluno.notaManual || resultadoAluno.nota}`);
-                        console.log(`   Origem: ${resultadoAluno.origem || 'prova_realizada'}`);
                         return true;
                     }
                 }
-                
-                // 🔥 VERIFICAÇÃO DIRETA NA ROTA ESPECÍFICA DE NOTAS MANUAIS
+
                 try {
                     const manualResponse = await fazerRequisicao(`/api/professor/provas/${provaId}/notas-manuais`);
                     const manualData = await manualResponse.json();
-                    
+
                     if (manualData.success && manualData.notasManuais) {
-                        const temNotaManual = manualData.notasManuais.some(n => 
+                        const temNotaManual = manualData.notasManuais.some(n =>
                             n.alunoId?.toString() === alunoId.toString()
                         );
-                        
-                        if (temNotaManual) {
-                            console.log(`⚠️ Aluno ${alunoId} possui nota manual cadastrada`);
-                            return true;
-                        }
+                        if (temNotaManual) return true;
                     }
                 } catch (e) {
-                    // Rota pode não existir ainda, ignorar
                     console.log('Rota de notas manuais não disponível, usando fallback');
                 }
-                
-                console.log(`✅ Aluno ${alunoId} NÃO possui correção manual ainda`);
+
                 return false;
-                
             } catch (error) {
                 console.error('Erro ao verificar aluno:', error);
                 return false;
             }
         }
-        
+
         async function continuarSelecaoManual(aluno) {
             alunoSelecionado = { id: aluno.alunoId, nome: aluno.alunoNome, matricula: aluno.alunoMatricula };
             qrSelecionadoDiv.style.display = 'flex';
@@ -485,8 +489,7 @@
             document.getElementById('qrAlunoMatricula').textContent = alunoSelecionado.matricula ? `Mat: ${alunoSelecionado.matricula}` : '';
             manualSelectArea.style.display = 'none';
             btnIniciarCamera.disabled = false;
-            
-            // 🔥 CORREÇÃO: Verificar se já foi corrigido usando resultadosSalvos (que agora só tem manuais)
+
             const temCorrecaoManual = resultadosSalvos.has(alunoSelecionado.id);
             if (temCorrecaoManual) {
                 qrSelecionadoDiv.classList.add('ja-corrigido');
@@ -495,21 +498,11 @@
                 qrSelecionadoDiv.classList.remove('ja-corrigido');
                 mostrarAlerta(`✅ ${aluno.alunoNome}`, 'success');
             }
-            
+
             document.getElementById('infoBar').innerHTML = `<i class="fas fa-user-check"></i> ${aluno.alunoNome}`;
-            setTimeout(() => { 
-                if (alunoSelecionado && !stream) {
-                    if (isMobile) { 
-                        entrarTelaCheia(); 
-                        iniciarCamera(); 
-                    } else { 
-                        iniciarCamera(); 
-                    } 
-                } 
-            }, 500);
+            agendarInicioCamera();
         }
-        
-        // NOVA FUNÇÃO: Mostrar modal de confirmação
+
         function mostrarModalConfirmacao(alunoNome, onConfirm, onCancel) {
             const modal = document.createElement('div');
             modal.className = 'modal-confirmacao';
@@ -524,7 +517,7 @@
                 </div>
             `;
             document.body.appendChild(modal);
-            
+
             document.getElementById('modalConfirmar').onclick = () => {
                 modal.remove();
                 if (onConfirm) onConfirm();
@@ -534,9 +527,11 @@
                 if (onCancel) onCancel();
             };
         }
-        
+
         function voltarParaScannerQR() {
             console.log('🔄 Voltando para scanner QR...');
+            removerOverlayTelaCheia();
+            iniciandoCamera = false;
             if (qrScanner && scannerIniciado) { try { qrScanner.stop(); } catch(e) {} }
             pararCamera();
             if (modoFullscreen) sairTelaCheia();
@@ -554,40 +549,38 @@
             document.getElementById('infoBar').innerHTML = `<i class="fas fa-circle" style="color:#10b981;"></i> Aguardando QR`;
             mostrarAlerta('🔄 Escaneie o QR Code', 'info');
         }
-        
+
         function tentarNovamente() {
             console.log('🔄 Tentando nova captura...');
-            
+
             document.getElementById('resultado').style.display = 'none';
             btnTentarNovamente.style.display = 'none';
-            
+
             capturaRealizada = false;
             estabilidade = 0;
             quadradosEncaixados = [false, false, false, false];
             retanguloAtual = null;
             ultimoRetangulo = null;
-            
+
             const guias = ['guiaTL', 'guiaTR', 'guiaBL', 'guiaBR'];
-            guias.forEach(id => { 
-                const el = document.getElementById(id); 
-                if (el) el.classList.remove('encaixado'); 
+            guias.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.classList.remove('encaixado');
             });
             document.getElementById('statusEncaixe').innerHTML = '⬜ ⬜ ⬜ ⬜';
             document.getElementById('feedback').innerHTML = '🎯 Alinhe';
             document.getElementById('feedback').style.background = '#f59e0b';
-            
-            cameraContainer.style.display = 'block';
-            
-            iniciarCamera();
-            
-            if (isMobile && !modoFullscreen) {
-                entrarTelaCheia();
-                setTimeout(() => mostrarDicaScroll(), 1000);
+
+            if (isMobile) {
+                iniciarCameraEmTelaCheia();
+            } else {
+                cameraContainer.style.display = 'block';
+                iniciarCamera();
             }
-            
+
             mostrarAlerta('Posicione o cartão novamente', 'info');
         }
-        
+
         async function carregarAlunosDaTurma(turmaId) {
             try {
                 console.log('🔍 Buscando alunos da turma:', turmaId);
@@ -603,7 +596,7 @@
                 return false;
             } catch (error) { console.error('Erro:', error); return false; }
         }
-        
+
         async function carregarAlunosDosResultados() {
             try {
                 console.log('🔍 Buscando alunos dos resultados...');
@@ -619,7 +612,7 @@
                 return false;
             } catch (error) { console.error('Erro:', error); return false; }
         }
-        
+
         async function carregarAlunosDaProva(provaData) {
             try {
                 if (provaData.prova && provaData.prova.alunosAtribuidos && provaData.prova.alunosAtribuidos.length > 0) {
@@ -634,7 +627,7 @@
                 return false;
             } catch (error) { console.error('Erro:', error); return false; }
         }
-        
+
         async function iniciarQRScanner() {
             if (scannerIniciado) return;
             if (!modoQRCode) return;
@@ -644,7 +637,7 @@
                 await tentarProximoScannerMobile(mobileScanners);
             } else { await tentarProximoScanner(); }
         }
-        
+
         async function tentarProximoScannerMobile(scanners) {
             if (!modoQRCode) return;
             if (scannerAtual >= scanners.length) { mostrarAlerta('⚠️ Scanner não disponível. Use MANUAL.', 'warning'); return; }
@@ -652,7 +645,7 @@
             console.log(`🔄 Tentando: ${scanner.nome}`);
             try { await scanner.func(); scannerIniciado = true; console.log(`✅ Scanner ativo (${scanner.nome})`); } catch (err) { console.warn(`⚠️ ${scanner.nome} falhou:`, err.message); scannerAtual++; await tentarProximoScannerMobile(scanners); }
         }
-        
+
         async function tentarProximoScanner() {
             if (!modoQRCode) return;
             const scanners = [{ nome: 'html5-qrcode', func: iniciarScannerHtml5QrCode }, { nome: 'jsQR', func: iniciarScannerJsQR }, { nome: 'ZXing', func: iniciarScannerZXing }, { nome: 'Quagga', func: iniciarScannerQuagga }];
@@ -661,7 +654,7 @@
             console.log(`🔄 Tentando: ${scanner.nome}`);
             try { await scanner.func(); scannerIniciado = true; console.log(`✅ Scanner ativo (${scanner.nome})`); } catch (err) { console.warn(`⚠️ ${scanner.nome} falhou:`, err.message); scannerAtual++; await tentarProximoScanner(); }
         }
-        
+
         async function iniciarScannerHtml5QrCode() {
             return new Promise(async (resolve, reject) => {
                 try {
@@ -683,7 +676,7 @@
                 } catch (err) { reject(err); }
             });
         }
-        
+
         async function iniciarScannerJsQR() {
             return new Promise(async (resolve, reject) => {
                 try {
@@ -718,7 +711,7 @@
                 } catch (err) { reject(err); }
             });
         }
-        
+
         async function iniciarScannerZXing() {
             return new Promise(async (resolve, reject) => {
                 try {
@@ -740,7 +733,7 @@
                 } catch (err) { reject(err); }
             });
         }
-        
+
         async function iniciarScannerQuagga() {
             return new Promise(async (resolve, reject) => {
                 try {
@@ -763,111 +756,66 @@
                 } catch (err) { reject(err); }
             });
         }
-        
+
         function pararScannerJsQR() { scannerAlternativoAtivo = false; if (alternativeStream) { alternativeStream.getTracks().forEach(track => track.stop()); alternativeStream = null; } }
         function pararScanner() { if (qrScanner && scannerIniciado) { try { qrScanner.stop(); } catch(e) {} } pararScannerJsQR(); if (zxingReader) { try { zxingReader.reset(); } catch(e) {} } if (window.Quagga) { try { Quagga.stop(); } catch(e) {} } scannerIniciado = false; }
-        
 
         async function processarQRCode(qrData) {
             try {
                 console.log('🔍 QR Code escaneado (bruto):', qrData);
-                console.log('📏 Tamanho do QR Code:', qrData.length);
-                
+
                 let alunoId = null;
-                
+
                 if (qrData.match(/^[a-f0-9]{24}$/i)) {
                     alunoId = qrData;
-                    console.log('✅ ID extraído (formato SIMPLES - apenas ID):', alunoId);
                 }
-                
                 if (!alunoId && qrData.includes('aluno=')) {
                     const match = qrData.match(/[?&]aluno=([a-f0-9]{24})/i);
-                    if (match) {
-                        alunoId = match[1];
-                        console.log('✅ ID extraído (parâmetro aluno= na URL):', alunoId);
-                    }
+                    if (match) alunoId = match[1];
                 }
-                
                 if (!alunoId && qrData.includes('id=')) {
                     const match = qrData.match(/[?&]id=([a-f0-9]{24})/i);
-                    if (match) {
-                        alunoId = match[1];
-                        console.log('✅ ID extraído (parâmetro id= na URL):', alunoId);
-                    }
+                    if (match) alunoId = match[1];
                 }
-                
                 if (!alunoId) {
                     try {
                         const parsed = JSON.parse(qrData);
                         alunoId = parsed.id || parsed.alunoId || parsed.userId;
-                        if (alunoId) {
-                            console.log('✅ ID extraído (JSON):', alunoId);
-                        }
-                    } catch (e) {
-                        // Não é JSON, continua
-                    }
+                    } catch (e) {}
+                }
+                if (!alunoId) {
+                    const hexMatch = qrData.match(/[a-f0-9]{24}/i);
+                    if (hexMatch) alunoId = hexMatch[0];
                 }
 
                 if (!alunoId) {
-                    const hexMatch = qrData.match(/[a-f0-9]{24}/i);
-                    if (hexMatch) {
-                        alunoId = hexMatch[0];
-                        console.log('✅ ID extraído (busca geral por hex 24):', alunoId);
-                    }
-                }
-                
-                if (!alunoId) {
-                    console.error('❌ Não foi possível extrair ID do aluno do QR Code:', qrData);
                     mostrarAlerta('❌ QR Code inválido - ID não reconhecido', 'error');
                     return;
                 }
-                
-                // Validar formato do ID (deve ter 24 caracteres hexadecimais)
                 if (alunoId.length !== 24 || !alunoId.match(/^[a-f0-9]{24}$/i)) {
-                    console.error('❌ ID do aluno em formato inválido:', alunoId);
                     mostrarAlerta('❌ QR Code inválido - formato de ID incorreto', 'error');
                     return;
                 }
-                
-                console.log('🎯 ID final do aluno:', alunoId);
-                
-                // ============================================
-                // BUSCAR ALUNO NA LISTA DA TURMA
-                // ============================================
+
                 const alunoEncontrado = alunosMap.get(alunoId);
-                
                 if (!alunoEncontrado) {
-                    console.error('❌ Aluno não encontrado na turma. ID:', alunoId);
-                    console.log('📋 IDs disponíveis no mapa:', Array.from(alunosMap.keys()));
                     mostrarAlerta(`❌ Aluno não encontrado nesta turma! ID: ${alunoId.substring(0, 8)}...`, 'error');
-                    
-                    // Tentar recarregar os alunos
                     mostrarAlerta('🔄 Tentando recarregar lista de alunos...', 'info');
                     await carregarDados();
-                    
-                    // Tentar novamente
                     const alunoRecarregado = alunosMap.get(alunoId);
                     if (alunoRecarregado) {
-                        console.log('✅ Aluno encontrado após recarregar!');
                         await continuarProcessamentoQRCode(alunoRecarregado);
                     } else {
                         mostrarAlerta('❌ Aluno não encontrado. Verifique se ele está matriculado nesta turma.', 'error');
                     }
                     return;
                 }
-                
-                console.log('✅ Aluno encontrado:', alunoEncontrado.alunoNome);
-                
-                // ============================================
-                // VERIFICAR SE JÁ FOI CORRIGIDO
-                // ============================================
+
                 const jaCorrigido = await verificarAlunoJaCorrigido(alunoId);
-                
+
                 if (jaCorrigido) {
-                    mostrarModalConfirmacao(alunoEncontrado.alunoNome, 
-                        async () => {
-                            await continuarProcessamentoQRCode(alunoEncontrado);
-                        },
+                    mostrarModalConfirmacao(alunoEncontrado.alunoNome,
+                        async () => { await continuarProcessamentoQRCode(alunoEncontrado); },
                         () => {
                             mostrarAlerta('Correção cancelada', 'info');
                             setTimeout(() => voltarParaScannerQR(), 1000);
@@ -876,14 +824,13 @@
                 } else {
                     await continuarProcessamentoQRCode(alunoEncontrado);
                 }
-                
+
             } catch (error) {
                 console.error('❌ Erro no processamento do QR Code:', error);
                 mostrarAlerta('❌ Erro ao processar QR Code: ' + error.message, 'error');
             }
         }
-        
-        // NOVA FUNÇÃO: Continuar processamento após confirmação
+
         async function continuarProcessamentoQRCode(alunoEncontrado) {
             alunoSelecionado = { id: alunoEncontrado.alunoId, nome: alunoEncontrado.alunoNome, matricula: alunoEncontrado.alunoMatricula };
             pararScanner();
@@ -892,8 +839,7 @@
             qrSelecionadoDiv.style.display = 'flex';
             qrScannerArea.style.display = 'none';
             btnIniciarCamera.disabled = false;
-            
-            // Verificar se já foi corrigido para mudar a cor do card
+
             const jaCorrigido = resultadosSalvos.has(alunoSelecionado.id);
             if (jaCorrigido) {
                 qrSelecionadoDiv.classList.add('ja-corrigido');
@@ -902,26 +848,16 @@
                 qrSelecionadoDiv.classList.remove('ja-corrigido');
                 mostrarAlerta(`✅ Aluno: ${alunoSelecionado.nome}`, 'success');
             }
-            
+
             document.getElementById('infoBar').innerHTML = `<i class="fas fa-user-check"></i> ${alunoSelecionado.nome}`;
-            
-            setTimeout(() => { 
-                if (alunoSelecionado && !stream) {
-                    if (isMobile) {
-                        entrarTelaCheia();
-                        iniciarCamera();
-                        // 🔥 ADICIONAR ESTA LINHA - APLICAR CONFIGURAÇÃO APÓS INICIAR
-                        setTimeout(() => aplicarConfiguracaoCompleta(), 1000);
-                    } else {
-                        iniciarCamera();
-                    }
-                } 
-            }, 500);
+            agendarInicioCamera();
         }
-        
+
         function limparQRSelecionado() { voltarParaScannerQR(); }
-        
+
         async function setModo(qrCode) {
+            removerOverlayTelaCheia();
+            iniciandoCamera = false;
             modoQRCode = qrCode;
             if (modoQRCode) {
                 modoQRBtn.classList.add('active');
@@ -954,19 +890,19 @@
             btnTentarNovamente.style.display = 'none';
             capturaRealizada = false;
         }
-        
+
         function atualizarPosicaoGuias(containerWidth, containerHeight, imageWidth, imageHeight) {
             let margemHorPx = Math.min(containerWidth, containerHeight) * margemHorizontal;
             let margemVerPx = Math.min(containerWidth, containerHeight) * margemVertical;
             let tamanhoPx = Math.min(containerWidth, containerHeight) * tamanhoGuia;
-            
+
             const guias = [
                 { id: 'guiaTL', left: margemHorPx, top: margemVerPx },
                 { id: 'guiaTR', left: containerWidth - margemHorPx - tamanhoPx, top: margemVerPx },
                 { id: 'guiaBL', left: margemHorPx, top: containerHeight - margemVerPx - tamanhoPx },
                 { id: 'guiaBR', left: containerWidth - margemHorPx - tamanhoPx, top: containerHeight - margemVerPx - tamanhoPx }
             ];
-            
+
             for (const guia of guias) {
                 const el = document.getElementById(guia.id);
                 if (el) {
@@ -977,17 +913,17 @@
                 }
             }
         }
-        
+
         function detectarQuadradosPretos(ctx, width, height) {
             const imgData = ctx.getImageData(0, 0, width, height);
             const data = imgData.data;
             let sensibilidadeAjustada = sensibilidade;
             let brilhoMaxAjustado = BRILHO_MAX_PRETO;
-            
+
             let margemHorPx = Math.min(width, height) * margemHorizontal;
             let margemVerPx = Math.min(width, height) * margemVertical;
             let tamanhoPx = Math.min(width, height) * tamanhoGuia;
-            
+
             const areas = [
                 { nome: 'TL', x: margemHorPx, y: margemVerPx, w: tamanhoPx, h: tamanhoPx, elemento: document.getElementById('guiaTL'), posicao: 0 },
                 { nome: 'TR', x: width - margemHorPx - tamanhoPx, y: margemVerPx, w: tamanhoPx, h: tamanhoPx, elemento: document.getElementById('guiaTR'), posicao: 1 },
@@ -1012,17 +948,17 @@
             if (quadradosEncaixados.every(e => e === true)) { statusEl.style.background = 'rgba(0,255,0,0.9)'; statusEl.style.color = '#000'; } else { statusEl.style.background = 'rgba(0,0,0,0.8)'; statusEl.style.color = '#fff'; }
             const todosEncaixados = quadradosEncaixados.every(e => e === true);
             let retangulo = null;
-            if (todosEncaixados) { 
-                retangulo = { 
-                    x: margemHorPx, 
-                    y: margemVerPx, 
-                    width: width - (margemHorPx * 2), 
-                    height: height - (margemVerPx * 2) 
-                }; 
+            if (todosEncaixados) {
+                retangulo = {
+                    x: margemHorPx,
+                    y: margemVerPx,
+                    width: width - (margemHorPx * 2),
+                    height: height - (margemVerPx * 2)
+                };
             }
             return { sucesso: todosEncaixados, retangulo: retangulo, encaixados: [...quadradosEncaixados] };
         }
-        
+
         function desenharRetanguloCartao(retangulo, overlayWidth, overlayHeight, canvasWidth, canvasHeight) {
             const rectGuide = document.getElementById('rectGuide');
             if (!retangulo) { if (rectGuide) rectGuide.style.display = 'none'; return; }
@@ -1036,9 +972,9 @@
             guide.style.height = (retangulo.height * scaleY) + 'px';
             guide.style.display = 'block';
         }
-        
+
         let ultimoRetangulo = null;
-        
+
         function iniciarCorrecaoAutomatica() {
             if (autoCorrectionTimer) return;
             if (capturaRealizada) return;
@@ -1050,9 +986,9 @@
                 if (autoCorrectionCountdown > 0) { autoStatusDiv.innerHTML = `📸 ${autoCorrectionCountdown}s`; } else { clearInterval(autoCorrectionTimer); autoCorrectionTimer = null; autoStatusDiv.style.display = 'none'; if (!capturaRealizada) { capturaRealizada = true; capturarImagem(); } }
             }, 1000);
         }
-        
+
         function cancelarCorrecaoAutomatica() { if (autoCorrectionTimer) { clearInterval(autoCorrectionTimer); autoCorrectionTimer = null; } autoStatusDiv.style.display = 'none'; }
-        
+
         function analisarFrame() {
             if (!video.videoWidth || !video.videoHeight) return;
             if (capturaRealizada) return;
@@ -1082,147 +1018,114 @@
                 infoBar.innerHTML = `<i class="fas fa-check-circle"></i> ${encaixadosCount}/4`;
             } else { desenharRetanguloCartao(null); retanguloAtual = null; estabilidade = Math.max(0, estabilidade - 2); ultimoRetangulo = null; cancelarCorrecaoAutomatica(); feedback.innerHTML = `🎯 ${encaixadosCount}/4`; feedback.style.background = '#f59e0b'; infoBar.innerHTML = `<i class="fas fa-camera"></i> ${encaixadosCount}/4`; btnCapturar.disabled = true; }
         }
-        
+
         async function capturarImagem() {
             console.log('📸 Iniciando captura...');
-            
-            if (capturando) {
-                console.log('⚠️ Já está capturando, ignorando...');
-                return;
-            }
-            
+
+            if (capturando) { return; }
             if (!alunoSelecionado) {
                 mostrarAlerta('Selecione um aluno primeiro!', 'error');
                 capturaRealizada = false;
                 return;
             }
-            
             if (!retanguloAtual) {
-                console.log('⚠️ Nenhum retângulo detectado! Tentando detectar novamente...');
                 const ctx = canvas.getContext('2d');
                 canvas.width = video.videoWidth;
                 canvas.height = video.videoHeight;
                 ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
                 const resultado = detectarQuadradosPretos(ctx, canvas.width, canvas.height);
-                
                 if (resultado.sucesso && resultado.retangulo) {
                     retanguloAtual = resultado.retangulo;
                     quadradosEncaixados = resultado.encaixados;
                     estabilidade = 10;
-                    console.log('✅ Retângulo detectado na segunda tentativa!', retanguloAtual);
                 } else {
-                    console.log('❌ Não foi possível detectar o cartão.');
                     mostrarAlerta('Posicione o cartão nos 4 quadrados vermelhos!', 'warning');
                     capturaRealizada = false;
                     return;
                 }
             }
-            
+
             const estabilidadeMinima = 8;
             if (estabilidade < estabilidadeMinima) {
-                console.log(`⚠️ Estabilidade insuficiente: ${estabilidade}/${estabilidadeMinima}`);
                 mostrarAlerta(`Aguarde o cartão estabilizar! (${estabilidade}/${estabilidadeMinima})`, 'warning');
                 capturaRealizada = false;
                 return;
             }
-            
             const quadradosVerdes = quadradosEncaixados.filter(q => q === true).length;
             if (quadradosVerdes < 4) {
-                console.log(`⚠️ Apenas ${quadradosVerdes}/4 quadrados estão alinhados`);
                 mostrarAlerta(`Alinhe os 4 quadrados! (${quadradosVerdes}/4)`, 'warning');
                 capturaRealizada = false;
                 return;
             }
-            
+
             capturando = true;
-            
+
             try {
                 const ctx = canvas.getContext('2d');
                 canvas.width = video.videoWidth;
                 canvas.height = video.videoHeight;
                 ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-                
-                console.log('📐 Retângulo detectado:', retanguloAtual);
-                console.log(`📐 Tamanho original do frame: ${canvas.width}x${canvas.height}`);
-                
+
                 let cartaoX = Math.max(0, retanguloAtual.x);
                 let cartaoY = Math.max(0, retanguloAtual.y);
                 let cartaoW = retanguloAtual.width;
                 let cartaoH = retanguloAtual.height;
-                
-                if (cartaoX + cartaoW > canvas.width) {
-                    cartaoW = canvas.width - cartaoX;
-                }
-                if (cartaoY + cartaoH > canvas.height) {
-                    cartaoH = canvas.height - cartaoY;
-                }
-                
-                console.log(`📐 Recorte calculado: x=${cartaoX}, y=${cartaoY}, w=${cartaoW}, h=${cartaoH}`);
-                
+
+                if (cartaoX + cartaoW > canvas.width) cartaoW = canvas.width - cartaoX;
+                if (cartaoY + cartaoH > canvas.height) cartaoH = canvas.height - cartaoY;
+
                 if (cartaoW <= 0 || cartaoH <= 0) {
-                    console.error('❌ Erro no recorte: dimensões inválidas');
                     mostrarAlerta('Erro ao recortar. Tente aproximar mais o cartão.', 'error');
                     capturando = false;
                     capturaRealizada = false;
                     return;
                 }
-                
                 if (cartaoW < 100 || cartaoH < 100) {
-                    console.warn(`⚠️ Recorte muito pequeno: ${cartaoW}x${cartaoH} pixels`);
                     mostrarAlerta('Aproxime mais o cartão da câmera!', 'warning');
                     capturando = false;
                     capturaRealizada = false;
                     return;
                 }
-                
-                console.log('✂️ Executando recorte...');
+
                 const imagemCartao = ctx.getImageData(cartaoX, cartaoY, cartaoW, cartaoH);
                 const tempCanvas = document.createElement('canvas');
                 tempCanvas.width = cartaoW;
                 tempCanvas.height = cartaoH;
                 tempCanvas.getContext('2d').putImageData(imagemCartao, 0, 0);
                 const imgData = tempCanvas.toDataURL('image/jpeg', 0.9);
-                
-                console.log(`✅ Imagem recortada com sucesso: ${cartaoW}x${cartaoH} pixels`);
-                console.log(`📊 Tamanho da imagem base64: ${Math.round(imgData.length / 1024)} KB`);
-                
-                // OCULTAR A CÂMERA
+
                 pararCamera();
                 cameraContainer.style.display = 'none';
-                
-                if (isMobile && modoFullscreen) {
-                    sairTelaCheia();
-                }
-                
+                if (isMobile && modoFullscreen) sairTelaCheia();
+
                 document.getElementById('processando').style.display = 'block';
                 document.getElementById('resultado').style.display = 'none';
-                
+
+                // 🔥 A API OMR recebe apenas as questões OBJETIVAS
                 const dadosEnvio = {
                     image: imgData,
-                    questions: totalQuestoes,
+                    questions: totalObjetivas,
                     choices: 5,
                     gabarito: gabarito.map(g => g.respostaCorreta)
                 };
-                
-                console.log('📤 Enviando imagem recortada para API OMR...');
-                
+
+                console.log('📤 Enviando para OMR:', { questions: totalObjetivas, gabarito: dadosEnvio.gabarito });
+
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 30000);
-                
+
                 const omrResponse = await fetch(OMR_URL, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(dadosEnvio),
                     signal: controller.signal
                 });
-                
+
                 clearTimeout(timeoutId);
                 const data = await omrResponse.json();
-                
-                console.log('📥 Resposta da API:', data);
-                
+
                 document.getElementById('processando').style.display = 'none';
-                
+
                 if (data.success && data.answers) {
                     criarInterfaceRespostas(data.answers);
                     document.getElementById('resultado').style.display = 'block';
@@ -1231,50 +1134,48 @@
                 } else {
                     throw new Error(data.error || 'Falha na detecção das respostas');
                 }
-                
+
             } catch (error) {
                 console.error('❌ Erro na captura:', error);
                 document.getElementById('processando').style.display = 'none';
-                
                 pararCamera();
                 cameraContainer.style.display = 'none';
-                
-                if (isMobile && modoFullscreen) {
-                    sairTelaCheia();
-                }
-                
+                if (isMobile && modoFullscreen) sairTelaCheia();
+
                 if (error.name === 'AbortError') {
                     mostrarAlerta(`⚠️ Tempo limite excedido. Tente novamente.`, 'warning');
                 } else {
                     mostrarAlerta(`⚠️ Erro: ${error.message}. Usando modo manual.`, 'warning');
                 }
-                
+
                 criarInterfaceManual();
                 document.getElementById('resultado').style.display = 'block';
                 btnTentarNovamente.style.display = 'block';
-                
+
             } finally {
                 capturando = false;
                 capturaRealizada = true;
-                console.log('🏁 Captura finalizada');
             }
         }
-        
-        // NOVA FUNÇÃO MODIFICADA: Criar interface com suporte a questões anuladas
+
+        // ============================================
+        // 🔥 INTERFACE DE RESPOSTAS — apenas OBJETIVAS
+        // ============================================
         function criarInterfaceRespostas(sugestoes) {
             respostasAtuais = [...sugestoes];
             const letras = ['A', 'B', 'C', 'D', 'E'];
             const grid = document.getElementById('respostasGrid');
             grid.innerHTML = '';
-            for (let i = 0; i < totalQuestoes; i++) {
+            for (let i = 0; i < totalObjetivas; i++) {
                 const respostaAluno = sugestoes[i];
-                const respostaGabarito = gabarito[i]?.respostaCorreta || '?';
-                
-                // NOVA LÓGICA: Verificar se a questão foi anulada (resposta === null)
+                const gab = gabarito[i];
+                const respostaGabarito = gab?.respostaCorreta || '?';
+                const valorQuestao = gab?.valor || 1;
+
                 const isAnulada = respostaAluno === null || respostaAluno === undefined;
                 const respostaExibida = isAnulada ? '🚫 ANULADA' : (respostaAluno || '—');
                 const isCorreta = !isAnulada && respostaAluno === respostaGabarito;
-                
+
                 let classeCard = '';
                 if (isAnulada) {
                     classeCard = 'anulada';
@@ -1283,36 +1184,42 @@
                 } else if (respostaAluno !== null && respostaAluno !== undefined && respostaAluno !== '—') {
                     classeCard = 'incorreta';
                 }
-                
+
                 const div = document.createElement('div');
                 div.className = `resposta-card ${classeCard}`;
                 div.innerHTML = `
-                    <div class="questao-num">Q${i+1}</div>
+                    <div class="questao-num">Q${i+1} <span style="font-size:9px;color:#6b7280;">(${valorQuestao}pt)</span></div>
                     <div class="resposta-valor ${isAnulada ? 'anulada' : ''}">${respostaExibida}</div>
                     <div>${letras.map(l => `<button class="btn-opcao" data-q="${i}" data-opcao="${l}">${l}</button>`).join('')}<button class="btn-opcao" data-q="${i}" data-opcao="">✗</button></div>
-                    <small>${respostaGabarito}</small>
+                    <small>Gabarito: ${respostaGabarito}</small>
                 `;
                 grid.appendChild(div);
             }
             document.querySelectorAll('.btn-opcao').forEach(btn => { btn.addEventListener('click', () => { const q = parseInt(btn.dataset.q); const opcao = btn.dataset.opcao || null; setResposta(q, opcao); }); });
             atualizarNota();
         }
-        
+
         function criarInterfaceManual() {
-            respostasAtuais = new Array(totalQuestoes).fill(null);
+            respostasAtuais = new Array(totalObjetivas).fill(null);
             const letras = ['A', 'B', 'C', 'D', 'E'];
             const grid = document.getElementById('respostasGrid');
             grid.innerHTML = '';
-            for (let i = 0; i < totalQuestoes; i++) {
+            for (let i = 0; i < totalObjetivas; i++) {
+                const gab = gabarito[i];
+                const valorQuestao = gab?.valor || 1;
                 const div = document.createElement('div');
                 div.className = 'resposta-card';
-                div.innerHTML = `<div class="questao-num">Q${i+1}</div><div class="resposta-valor" id="resp-${i}">—</div><div>${letras.map(l => `<button class="btn-opcao" onclick="setResposta(${i}, '${l}')">${l}</button>`).join('')}<button class="btn-opcao" onclick="setResposta(${i}, null)">✗</button></div><small>${gabarito[i]?.respostaCorreta || '?'}</small>`;
+                div.innerHTML = `
+                    <div class="questao-num">Q${i+1} <span style="font-size:9px;color:#6b7280;">(${valorQuestao}pt)</span></div>
+                    <div class="resposta-valor" id="resp-${i}">—</div>
+                    <div>${letras.map(l => `<button class="btn-opcao" onclick="setResposta(${i}, '${l}')">${l}</button>`).join('')}<button class="btn-opcao" onclick="setResposta(${i}, null)">✗</button></div>
+                    <small>Gabarito: ${gab?.respostaCorreta || '?'}</small>
+                `;
                 grid.appendChild(div);
             }
             atualizarNota();
         }
-        
-        // NOVA FUNÇÃO MODIFICADA: Set resposta com suporte a anulação
+
         function setResposta(questao, letra) {
             respostasAtuais[questao] = letra;
             const cards = document.querySelectorAll('.resposta-card');
@@ -1327,10 +1234,11 @@
                         respostaDiv.classList.remove('anulada');
                     }
                 }
-                const respostaGabarito = gabarito[questao]?.respostaCorreta;
+                const gab = gabarito[questao];
+                const respostaGabarito = gab?.respostaCorreta;
                 const isAnulada = letra === null;
                 const isCorreta = !isAnulada && letra && letra === respostaGabarito;
-                
+
                 if (isAnulada) {
                     cards[questao].className = 'resposta-card anulada';
                 } else if (isCorreta) {
@@ -1343,55 +1251,82 @@
             }
             atualizarNota();
         }
-        
-        // NOVA FUNÇÃO MODIFICADA: Atualizar nota considerando questões anuladas como erradas
+
+        // ============================================
+        // 🔥 NOTA FINAL — apenas OBJETIVAS, ponderada por valor
+        // ============================================
         function atualizarNota() {
-            let acertos = 0;
-            for (let i = 0; i < totalQuestoes; i++) { 
+            let somaObtida = 0;
+            let somaTotalObjetivas = 0;
+
+            for (let i = 0; i < totalObjetivas; i++) {
+                const gab = gabarito[i];
+                const valor = Number(gab?.valor) || 1;
+                somaTotalObjetivas += valor;
+
                 const resposta = respostasAtuais[i];
-                const gab = gabarito[i]?.respostaCorreta;
-                // Questão anulada (null) ou vazia conta como errada
-                if (resposta && resposta !== null && resposta === gab) {
-                    acertos++;
+                if (resposta && resposta !== null && resposta === gab?.respostaCorreta) {
+                    somaObtida += valor;
                 }
             }
-            notaCalculada = (acertos / totalQuestoes) * 10;
+
+            // Nota final = (pontos obtidos / total de pontos possíveis nas objetivas) * 10
+            notaCalculada = somaTotalObjetivas > 0 ? (somaObtida / somaTotalObjetivas) * 10 : 0;
+            const notaFormatada = notaCalculada.toFixed(1);
             const status = notaCalculada >= 6 ? '✅ APROVADO' : '⚠️ REPROVADO';
             const statusClass = notaCalculada >= 6 ? 'aprovado' : 'reprovado';
-            document.getElementById('notaFinal').innerHTML = `<h2>${notaCalculada.toFixed(1)} / 10</h2><p>${acertos} acertos de ${totalQuestoes} questões</p><p class="${statusClass}">${status}</p>`;
+
+            let discursivasInfo = '';
+            if (questoesDiscursivas.length > 0) {
+                const totalValorDisc = questoesDiscursivas.reduce((s, q) => s + (Number(q.valor) || 0), 0);
+                discursivasInfo = `
+                    <div style="margin-top:10px;padding:8px;background:#fef3c7;border-left:3px solid #f59e0b;border-radius:6px;font-size:11px;color:#92400e;text-align:left;">
+                        <i class="fas fa-pen-fancy"></i>
+                        <strong>${questoesDiscursivas.length} questão(ões) discursiva(s)</strong> (${totalValorDisc} pts no total) 
+                        — correção manual necessária. A nota acima refere-se apenas às objetivas.
+                    </div>
+                `;
+            }
+
+            document.getElementById('notaFinal').innerHTML = `
+                <h2>${notaFormatada} / 10 <span style="font-size:11px;color:#6b7280;font-weight:normal;">(objetivas)</span></h2>
+                <p>${somaObtida.toFixed(2)} pts de ${somaTotalObjetivas.toFixed(2)} possíveis (${totalObjetivas} questões)</p>
+                <p class="${statusClass}">${status}</p>
+                ${discursivasInfo}
+            `;
         }
-        
+
         async function salvarNota() {
             if (!alunoSelecionado) { mostrarAlerta('Selecione um aluno!', 'error'); return; }
-            
+
             const confirmar = await confirm(`Salvar nota ${notaCalculada.toFixed(1)} para ${alunoSelecionado.nome}?`);
             if (!confirmar) return;
-            
+
             try {
-                const response = await fazerRequisicao(`/api/professor/provas/${provaId}/nota-manual`, { 
-                    method: 'POST', 
-                    body: JSON.stringify({ 
-                        alunoId: alunoSelecionado.id, 
-                        nota: notaCalculada, 
-                        observacao: `Corrigido em ${new Date().toLocaleString()}` 
-                    }) 
+                const response = await fazerRequisicao(`/api/professor/provas/${provaId}/nota-manual`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        alunoId: alunoSelecionado.id,
+                        nota: notaCalculada,
+                        observacao: `Corrigido em ${new Date().toLocaleString()} (${totalObjetivas} objetivas${questoesDiscursivas.length ? ` + ${questoesDiscursivas.length} discursivas pendentes` : ''})`
+                    })
                 });
                 const data = await response.json();
-                if (data.success) { 
+                if (data.success) {
                     resultadosSalvos.set(alunoSelecionado.id, true);
                     qrSelecionadoDiv.classList.add('ja-corrigido');
-                    mostrarAlerta(`✅ Nota salva!`, 'success'); 
+                    mostrarAlerta(`✅ Nota salva!`, 'success');
                     setTimeout(() => { voltarParaScannerQR(); }, 1500);
-                } else { 
-                    throw new Error(data.error || 'Erro'); 
+                } else {
+                    throw new Error(data.error || 'Erro');
                 }
-            } catch (error) { 
-                mostrarAlerta(`❌ Erro: ${error.message}`, 'error'); 
+            } catch (error) {
+                mostrarAlerta(`❌ Erro: ${error.message}`, 'error');
             }
         }
-        
+
         function mostrarAlerta(msg, tipo) { const cores = { success: '#10b981', error: '#ef4444', info: '#3b82f6', warning: '#f59e0b' }; const alertDiv = document.createElement('div'); alertDiv.style.cssText = `position:fixed;bottom:20px;left:20px;right:20px;background:${cores[tipo]};color:white;padding:12px;border-radius:16px;text-align:center;z-index:10000;font-weight:bold;font-size:12px;`; alertDiv.innerHTML = `<i class="fas ${tipo === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle'}"></i> ${msg}`; document.body.appendChild(alertDiv); setTimeout(() => alertDiv.remove(), 3000); }
-        
+
         async function fazerRequisicao(url, options = {}) {
             if (!authToken) throw new Error('Token não fornecido');
             const controller = new AbortController();
@@ -1404,7 +1339,10 @@
                 return response;
             } catch (error) { clearTimeout(timeoutId); if (error.name === 'AbortError') throw new Error('Tempo limite'); throw error; }
         }
-        
+
+        // ============================================
+        // 🔥 CARREGAR DADOS — separa OBJETIVAS vs DISCURSIVAS
+        // ============================================
         async function carregarDados() {
             if (!provaId) { document.getElementById('loading').innerHTML = '<p style="color:red;">❌ ID da prova não informado</p>'; return; }
             authToken = urlToken || localStorage.getItem('auth_token');
@@ -1414,28 +1352,72 @@
                 const provaData = await provaRes.json();
                 if (provaData.success && provaData.prova) {
                     provaInfo = provaData.prova;
-                    totalQuestoes = provaInfo.quantidadeQuestoes || 10;
-                    if (provaData.questoes) { const letras = ['A', 'B', 'C', 'D', 'E']; gabarito = provaData.questoes.map((q, i) => ({ numero: i+1, respostaCorreta: letras[q.respostaCorreta] })); }
+                    totalQuestoes = provaInfo.quantidadeQuestoes || (provaData.questoes ? provaData.questoes.length : 10);
+
+                    const letras = ['A', 'B', 'C', 'D', 'E'];
+                    const todasQuestoes = provaData.questoes || [];
+
+                    // 🔥 SEPARAR OBJETIVAS e DISCURSIVAS
+                    questoesObjetivas = [];
+                    questoesDiscursivas = [];
+                    gabarito = [];
+
+                    todasQuestoes.forEach((q, i) => {
+                        const tipo = (q.tipo || q.tipoQuestao || '').toString().toLowerCase();
+                        const isDisc = tipo === 'discursiva' || tipo === 'dissertativa' || tipo === 'aberta'
+                            || ((!q.opcoes || q.opcoes.length === 0) && !q.alternativas && tipo === '');
+                        const valorQuestao = Number(q.valor != null ? q.valor : (isDisc ? (q.pontuacaoMaxima || 10) : 1));
+
+                        if (isDisc) {
+                            questoesDiscursivas.push({
+                                numero: i + 1,
+                                tipo: 'discursiva',
+                                valor: valorQuestao,
+                                pergunta: q.pergunta,
+                                respostaEsperada: q.respostaEsperada || '',
+                                palavrasChave: q.palavrasChave || [],
+                                linhasResposta: q.linhasResposta || 8
+                            });
+                        } else {
+                            questoesObjetivas.push({
+                                numero: i + 1,
+                                tipo: 'multipla_escolha',
+                                valor: valorQuestao,
+                                respostaCorreta: letras[q.respostaCorreta] || null,
+                                pergunta: q.pergunta
+                            });
+                            gabarito.push({
+                                numero: i + 1,
+                                respostaCorreta: letras[q.respostaCorreta] || null,
+                                valor: valorQuestao
+                            });
+                        }
+                    });
+
+                    totalObjetivas = questoesObjetivas.length;
+                    valorTotalObjetivas = gabarito.reduce((s, g) => s + (g.valor || 0), 0);
+
+                    console.log(`📊 Prova: ${totalObjetivas} objetivas + ${questoesDiscursivas.length} discursivas`);
+                    console.log('📋 Gabarito (objetivas):', gabarito.map(g => `${g.numero}:${g.respostaCorreta}(${g.valor}pt)`).join(' • '));
+
+                    // Carregar alunos
                     let alunosCarregados = false;
                     if (provaInfo.turmaId) { const turmaId = provaInfo.turmaId.$oid || provaInfo.turmaId; alunosCarregados = await carregarAlunosDaTurma(turmaId); }
                     if (!alunosCarregados || alunos.length === 0) alunosCarregados = await carregarAlunosDosResultados();
                     if (!alunosCarregados || alunos.length === 0) alunosCarregados = await carregarAlunosDaProva(provaData);
-                    
-                    // 🔥 CORREÇÃO: Limpar resultadosSalvos ANTES de recarregar
+
                     resultadosSalvos.clear();
-                    
-                    // 🔥 CORREÇÃO: Carregar resultados APENAS da ProvaRealizada (notas manuais)
+
                     try {
                         const resultadosRes = await fazerRequisicao(`/api/provas/${provaId}/resultados`);
                         const resultadosData = await resultadosRes.json();
                         if (resultadosData.success && resultadosData.resultados) {
-                            // 🔥 FILTRAR APENAS resultados com nota MANUAL (ProvaRealizada)
-                            const resultadosManuais = resultadosData.resultados.filter(r => 
-                                r.origem === 'prova_realizada' || 
+                            const resultadosManuais = resultadosData.resultados.filter(r =>
+                                r.origem === 'prova_realizada' ||
                                 r.tipoNota === 'manual' ||
                                 (r.notaManual !== null && r.notaManual !== undefined)
                             );
-                            
+
                             resultadosManuais.forEach(r => {
                                 const alunoId = r.alunoId || r.userId;
                                 if (alunoId) {
@@ -1446,41 +1428,33 @@
                                     });
                                 }
                             });
-                            console.log(`📊 ${resultadosSalvos.size} alunos com correção MANUAL (ProvaRealizada)`);
-                            console.log('   Alunos:', Array.from(resultadosSalvos.keys()));
+                            console.log(`📊 ${resultadosSalvos.size} alunos com correção MANUAL`);
                         }
-                    } catch (e) { 
-                        console.warn('Não foi possível carregar resultados:', e); 
+                    } catch (e) {
+                        console.warn('Não foi possível carregar resultados:', e);
                     }
-                    
+
                     document.getElementById('loading').style.display = 'none';
                     document.getElementById('conteudo').style.display = 'block';
-                    document.getElementById('provaInfo').innerHTML = `<h3><i class="fas fa-graduation-cap"></i> ${provaInfo.titulo || 'Prova'}</h3><p>${totalQuestoes} questões | ${alunos.length} alunos</p>`;
-                    document.getElementById('gabaritoInfo').innerHTML = `<strong><i class="fas fa-key"></i> Gabarito:</strong> ${gabarito.map(g => `${g.numero}:${g.respostaCorreta}`).join(' • ')}`;
+                    document.getElementById('provaInfo').innerHTML = `<h3><i class="fas fa-graduation-cap"></i> ${provaInfo.titulo || 'Prova'}</h3><p>${totalObjetivas} objetivas + ${questoesDiscursivas.length} discursivas | ${alunos.length} alunos</p>`;
+                    document.getElementById('gabaritoInfo').innerHTML = `
+                        <strong><i class="fas fa-key"></i> Gabarito (Objetivas):</strong> ${gabarito.map(g => `${g.numero}:${g.respostaCorreta}`).join(' • ')}
+                        ${questoesDiscursivas.length > 0 ? `<br><small style="color:#92400e;"><i class="fas fa-pen-fancy"></i> ${questoesDiscursivas.length} discursiva(s) — correção manual</small>` : ''}
+                    `;
+
                     const select = document.getElementById('selectAluno');
                     select.innerHTML = '<option value="">— Selecione —</option>';
                     alunos.forEach(a => { select.innerHTML += `<option value="${a.alunoId}">${a.alunoNome} ${a.alunoMatricula ? `(${a.alunoMatricula})` : ''}</option>`; });
-                    
-                    // 🔥 CORREÇÃO: Evento do select com verificação correta
+
                     select.addEventListener('change', async (e) => {
-                        if (e.target.value) { 
-                            const aluno = alunos.find(a => a.alunoId === e.target.value); 
-                            if (aluno) { 
-                                // Verificar se aluno tem correção MANUAL
+                        if (e.target.value) {
+                            const aluno = alunos.find(a => a.alunoId === e.target.value);
+                            if (aluno) {
                                 const temCorrecaoManual = resultadosSalvos.has(aluno.alunoId.toString());
-                                
                                 if (temCorrecaoManual) {
-                                    const dadosCorrecao = resultadosSalvos.get(aluno.alunoId.toString());
-                                    console.log(`⚠️ Aluno ${aluno.alunoNome} JÁ TEM correção manual: nota ${dadosCorrecao.notaManual}`);
-                                    
-                                    // Mostrar modal perguntando se deseja prosseguir
-                                    mostrarModalConfirmacao(aluno.alunoNome, 
-                                        async () => {
-                                            // Confirmou - prosseguir com a correção
-                                            await continuarSelecaoManual(aluno);
-                                        },
+                                    mostrarModalConfirmacao(aluno.alunoNome,
+                                        async () => { await continuarSelecaoManual(aluno); },
                                         () => {
-                                            // Cancelou - voltar ao select
                                             mostrarAlerta('Correção cancelada', 'info');
                                             document.getElementById('selectAluno').value = '';
                                             alunoSelecionado = null;
@@ -1490,36 +1464,32 @@
                                         }
                                     );
                                 } else {
-                                    // Aluno sem correção manual - prosseguir normalmente
-                                    console.log(`✅ Aluno ${aluno.alunoNome} SEM correção manual`);
                                     await continuarSelecaoManual(aluno);
                                 }
-                            } 
-                        } else { 
-                            alunoSelecionado = null; 
-                            qrSelecionadoDiv.style.display = 'none'; 
-                            manualSelectArea.style.display = 'block'; 
-                            btnIniciarCamera.disabled = true; 
-                        } 
-                        document.getElementById('resultado').style.display = 'none'; 
+                            }
+                        } else {
+                            alunoSelecionado = null;
+                            qrSelecionadoDiv.style.display = 'none';
+                            manualSelectArea.style.display = 'block';
+                            btnIniciarCamera.disabled = true;
+                        }
+                        document.getElementById('resultado').style.display = 'none';
                         btnTentarNovamente.style.display = 'none';
                     });
-                    
+
                     mostrarAlerta(`✅ ${alunos.length} alunos carregados!`, 'success');
-                    
-                    // URL com aluno específico
-                    if (urlAlunoId) { 
-                        const alunoPorUrl = alunosMap.get(urlAlunoId); 
-                        if (alunoPorUrl) { 
-                            alunoSelecionado = { id: alunoPorUrl.alunoId, nome: alunoPorUrl.alunoNome, matricula: alunoPorUrl.alunoMatricula }; 
-                            if (qrScanner && scannerIniciado) { try { await qrScanner.stop(); scannerIniciado = false; } catch(e) {} } 
-                            qrScannerArea.style.display = 'none'; 
-                            qrSelecionadoDiv.style.display = 'flex'; 
-                            document.getElementById('qrAlunoNome').textContent = alunoSelecionado.nome; 
-                            document.getElementById('qrAlunoMatricula').textContent = alunoSelecionado.matricula ? `Mat: ${alunoSelecionado.matricula}` : ''; 
-                            btnIniciarCamera.disabled = false; 
-                            
-                            // Verificar se já tem correção manual
+
+                    if (urlAlunoId) {
+                        const alunoPorUrl = alunosMap.get(urlAlunoId);
+                        if (alunoPorUrl) {
+                            alunoSelecionado = { id: alunoPorUrl.alunoId, nome: alunoPorUrl.alunoNome, matricula: alunoPorUrl.alunoMatricula };
+                            if (qrScanner && scannerIniciado) { try { await qrScanner.stop(); scannerIniciado = false; } catch(e) {} }
+                            qrScannerArea.style.display = 'none';
+                            qrSelecionadoDiv.style.display = 'flex';
+                            document.getElementById('qrAlunoNome').textContent = alunoSelecionado.nome;
+                            document.getElementById('qrAlunoMatricula').textContent = alunoSelecionado.matricula ? `Mat: ${alunoSelecionado.matricula}` : '';
+                            btnIniciarCamera.disabled = false;
+
                             const temCorrecaoManual = resultadosSalvos.has(alunoSelecionado.id);
                             if (temCorrecaoManual) {
                                 qrSelecionadoDiv.classList.add('ja-corrigido');
@@ -1528,42 +1498,29 @@
                                 qrSelecionadoDiv.classList.remove('ja-corrigido');
                                 mostrarAlerta(`✅ ${alunoSelecionado.nome}`, 'success');
                             }
-                            
-                            document.getElementById('infoBar').innerHTML = `<i class="fas fa-user-check"></i> ${alunoSelecionado.nome}`; 
-                            setTimeout(() => { if (alunoSelecionado && !stream) { if (isMobile) { entrarTelaCheia(); iniciarCamera(); } else { iniciarCamera(); } } }, 500); 
-                        } else { 
-                            mostrarAlerta(`⚠️ Aluno não encontrado`, 'warning'); 
-                        } 
+                            document.getElementById('infoBar').innerHTML = `<i class="fas fa-user-check"></i> ${alunoSelecionado.nome}`;
+                            agendarInicioCamera();
+                        } else {
+                            mostrarAlerta(`⚠️ Aluno não encontrado`, 'warning');
+                        }
                     }
                     iniciarQRScanner();
                 } else { throw new Error('Erro ao carregar'); }
             } catch (error) { document.getElementById('loading').innerHTML = `<p style="color:red;">❌ Erro: ${error.message}</p>`; console.error('Erro:', error); }
         }
-        
+
         function getVideoConstraints() {
-            // 🔥 CONFIGURAÇÃO QUE FUNCIONOU - CÂMERA TRASEIRA EM PAISAGEM
             if (isMobile) {
-                return {
-                    video: { 
-                        facingMode: { exact: "environment" }, // Câmera TRASEIRA
-                        aspectRatio: { exact: 16/9 }          // Força proporção 16:9 (paisagem)
-                    }
-                };
+                return { video: { facingMode: { exact: "environment" }, aspectRatio: { exact: 16/9 } } };
             } else {
-                // Desktop
-                return {
-                    video: { 
-                        facingMode: { exact: "environment" },
-                        width: { ideal: 1280 },
-                        height: { ideal: 720 }
-                    }
-                };
+                return { video: { facingMode: { exact: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } };
             }
         }
-        
+
         async function iniciarCamera() {
             if (!alunoSelecionado) { mostrarAlerta('Selecione um aluno primeiro!', 'error'); return; }
-            
+            if (stream) return;
+
             try {
                 if (qrScanner && scannerIniciado) { try { await qrScanner.stop(); scannerIniciado = false; } catch(e) {} }
                 capturaRealizada = false;
@@ -1573,215 +1530,85 @@
                 stream = await navigator.mediaDevices.getUserMedia(constraints).catch(() => navigator.mediaDevices.getUserMedia({ video: true }));
                 video.srcObject = stream;
                 await video.play();
-                
+
                 btnIniciarCamera.disabled = true;
                 btnIniciarCamera.innerHTML = '<i class="fas fa-camera"></i> Ativa';
                 cameraContainer.style.display = 'block';
                 if (analiseInterval) clearInterval(analiseInterval);
                 analiseInterval = setInterval(analisarFrame, 100);
-                
-                // 🔥 ADICIONAR ESTA LINHA - APLICAR CONFIGURAÇÃO COMPLETA
+
                 setTimeout(() => aplicarConfiguracaoCompleta(), 500);
-                
+
                 mostrarAlerta('📷 Câmera iniciada! Deslize para alinhar o cartão.', 'info');
             } catch (error) { mostrarAlerta('❌ Erro ao acessar câmera', 'error'); }
         }
 
-        // Função para ajustar a câmera automaticamente (chamar após iniciar)
         async function ajustarCameraMobile() {
             if (!isMobile) return;
-            
-            // Aguardar câmera estabilizar
             await new Promise(r => setTimeout(r, 500));
-            
             if (!stream) return;
-            
             const track = stream.getVideoTracks()[0];
             if (!track) return;
-            
             try {
-                // Forçar resolução otimizada
-                await track.applyConstraints({
-                    width: { ideal: 800, max: 1280 },
-                    height: { ideal: 600, max: 720 }
-                });
-                console.log('✅ Resolução ajustada para 800x600');
-            } catch(e) {
-                console.log('⚠️ Não foi possível ajustar resolução:', e.message);
-            }
-            
-            // Ajustar zoom se disponível
+                await track.applyConstraints({ width: { ideal: 800, max: 1280 }, height: { ideal: 600, max: 720 } });
+            } catch(e) {}
             const capabilities = track.getCapabilities();
-            if (capabilities.zoom) {
-                try {
-                    await track.applyConstraints({ advanced: [{ zoom: 1.0 }] });
-                    console.log('✅ Zoom ajustado para 1.0');
-                } catch(e) {}
-            }
+            if (capabilities.zoom) { try { await track.applyConstraints({ advanced: [{ zoom: 1.0 }] }); } catch(e) {} }
         }
-        
-        function pararCamera() { if (analiseInterval) { clearInterval(analiseInterval); analiseInterval = null; } if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } if (autoCorrectionTimer) { clearInterval(autoCorrectionTimer); autoCorrectionTimer = null; } cancelarCorrecaoAutomatica(); }
-        
-        // 🔥 ADICIONAR EVENTOS DE DUPLO CLIQUE AQUI (DEPOIS QUE TODAS AS VARIÁVEIS FORAM DECLARADAS)
-        document.body.addEventListener('dblclick', function(e) {
-            // Verificar se está em modo desktop (não mobile)
-            if (!isMobile) {
-                // Verificar se já tem aluno selecionado
-                if (alunoSelecionado) {
-                    abrirCameraTelaCheia();
-                } else {
-                    mostrarAlerta('Selecione um aluno primeiro antes de abrir a câmera!', 'warning');
-                }
-            }
-        });
-        
-        // 🔥 EVENTO PARA O CONTAINER DA CÂMERA
-        cameraContainer.addEventListener('dblclick', function(e) {
-            if (!isMobile && alunoSelecionado) {
-                e.stopPropagation();
-                const elem = document.documentElement;
-                if (elem.requestFullscreen) {
-                    elem.requestFullscreen();
-                } else if (elem.webkitRequestFullscreen) {
-                    elem.webkitRequestFullscreen();
-                } else if (elem.msRequestFullscreen) {
-                    elem.msRequestFullscreen();
-                }
-                document.body.classList.add('fullscreen-mode');
-                mostrarAlerta('🎥 Modo tela cheia ativado!', 'success');
-            }
-        });
 
-        // 🔥 FUNÇÃO ALTERNAR TELA CHEIA (entrar/sair)
+        function pararCamera() { if (analiseInterval) { clearInterval(analiseInterval); analiseInterval = null; } if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } if (autoCorrectionTimer) { clearInterval(autoCorrectionTimer); autoCorrectionTimer = null; } cancelarCorrecaoAutomatica(); }
+
         function alternarTelaCheia() {
-            if (!alunoSelecionado) {
-                mostrarAlerta('Selecione um aluno primeiro!', 'warning');
-                return false;
-            }
-            
+            if (!alunoSelecionado) { mostrarAlerta('Selecione um aluno primeiro!', 'warning'); return false; }
             const elem = document.documentElement;
-            
-            // Verificar se já está em tela cheia
-            const isFullscreen = document.fullscreenElement || 
-                                document.webkitFullscreenElement || 
-                                document.mozFullScreenElement ||
-                                document.msFullscreenElement;
-            
-            if (isFullscreen) {
-                // SAIR da tela cheia
-                if (document.exitFullscreen) {
-                    document.exitFullscreen();
-                } else if (document.webkitExitFullscreen) {
-                    document.webkitExitFullscreen();
-                } else if (document.msExitFullscreen) {
-                    document.msExitFullscreen();
-                }
+            if (estaEmTelaCheia()) {
+                if (document.exitFullscreen) document.exitFullscreen();
+                else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+                else if (document.msExitFullscreen) document.msExitFullscreen();
                 document.body.classList.remove('fullscreen-mode');
                 mostrarAlerta('🔓 Modo tela cheia desativado', 'info');
-                console.log('🖥️ Saindo do modo tela cheia');
             } else {
-                // ENTRAR em tela cheia
-                console.log('🖥️ Entrando em modo tela cheia');
-                
-                // Se a câmera não está aberta, inicia primeiro
-                if (!stream || cameraContainer.style.display !== 'block') {
-                    iniciarCamera().then(() => {
-                        setTimeout(() => {
-                            if (elem.requestFullscreen) {
-                                elem.requestFullscreen();
-                            } else if (elem.webkitRequestFullscreen) {
-                                elem.webkitRequestFullscreen();
-                            } else if (elem.msRequestFullscreen) {
-                                elem.msRequestFullscreen();
-                            }
-                            document.body.classList.add('fullscreen-mode');
-                            mostrarAlerta('🎥 Modo tela cheia ativado! (Clique duas vezes para sair)', 'success');
-                        }, 500);
-                    }).catch(err => {
-                        console.error('Erro ao iniciar câmera:', err);
-                        mostrarAlerta('❌ Erro ao iniciar câmera', 'error');
-                    });
-                } else {
-                    // Câmera já está aberta, só entra em tela cheia
-                    if (elem.requestFullscreen) {
-                        elem.requestFullscreen();
-                    } else if (elem.webkitRequestFullscreen) {
-                        elem.webkitRequestFullscreen();
-                    } else if (elem.msRequestFullscreen) {
-                        elem.msRequestFullscreen();
-                    }
+                const entrar = () => {
+                    if (elem.requestFullscreen) elem.requestFullscreen();
+                    else if (elem.webkitRequestFullscreen) elem.webkitRequestFullscreen();
+                    else if (elem.msRequestFullscreen) elem.msRequestFullscreen();
                     document.body.classList.add('fullscreen-mode');
                     mostrarAlerta('🎥 Modo tela cheia ativado! (Clique duas vezes para sair)', 'success');
-                }
+                };
+                if (!stream || cameraContainer.style.display !== 'block') {
+                    iniciarCamera().then(() => { setTimeout(entrar, 500); }).catch(err => { console.error(err); mostrarAlerta('❌ Erro ao iniciar câmera', 'error'); });
+                } else { entrar(); }
             }
             return true;
         }
-        
-        // 🔥 EVENTO DE DUPLO CLIQUE NO CORPO (alterna tela cheia)
-        document.body.addEventListener('dblclick', function(e) {
-            // Verificar se está em modo desktop (não mobile)
-            if (!isMobile) {
-                e.preventDefault();
-                alternarTelaCheia();
-            }
-        });
-        
-        // 🔥 EVENTO DE DUPLO CLIQUE NO CONTAINER DA CÂMERA (alterna tela cheia)
-        cameraContainer.addEventListener('dblclick', function(e) {
-            if (!isMobile && alunoSelecionado) {
-                e.stopPropagation();
-                alternarTelaCheia();
-            }
-        });
-        
-        // 🔥 ESCUTAR MUDANÇAS NO ESTADO DE TELA CHEIA (para sincronizar a classe)
-        document.addEventListener('fullscreenchange', function() {
-            if (!document.fullscreenElement) {
-                document.body.classList.remove('fullscreen-mode');
-                console.log('🖥️ Tela cheia desativada pelo sistema');
-            }
-        });
-        document.addEventListener('webkitfullscreenchange', function() {
-            if (!document.webkitFullscreenElement) {
-                document.body.classList.remove('fullscreen-mode');
-            }
-        });
-        document.addEventListener('msfullscreenchange', function() {
-            if (!document.msFullscreenElement) {
-                document.body.classList.remove('fullscreen-mode');
-            }
-        });
-        
+
+        document.body.addEventListener('dblclick', function(e) { if (!isMobile) { e.preventDefault(); alternarTelaCheia(); } });
+        cameraContainer.addEventListener('dblclick', function(e) { if (!isMobile && alunoSelecionado) { e.stopPropagation(); alternarTelaCheia(); } });
+
+        document.addEventListener('fullscreenchange', function() { if (!document.fullscreenElement) { document.body.classList.remove('fullscreen-mode'); modoFullscreen = false; } });
+        document.addEventListener('webkitfullscreenchange', function() { if (!document.webkitFullscreenElement) { document.body.classList.remove('fullscreen-mode'); modoFullscreen = false; } });
+        document.addEventListener('msfullscreenchange', function() { if (!document.msFullscreenElement) { document.body.classList.remove('fullscreen-mode'); modoFullscreen = false; } });
+
         modoQRBtn.addEventListener('click', () => setModo(true));
         modoManualBtn.addEventListener('click', () => setModo(false));
-        document.getElementById('btnIniciarCamera').addEventListener('click', iniciarCamera);
+        document.getElementById('btnIniciarCamera').addEventListener('click', iniciarCameraEmTelaCheia);
         document.getElementById('btnCapturar').addEventListener('click', () => capturarImagem());
         document.getElementById('btnSalvar').addEventListener('click', salvarNota);
         document.getElementById('btnLimparQR').addEventListener('click', limparQRSelecionado);
         document.getElementById('btnTentarNovamente').addEventListener('click', tentarNovamente);
-        
+
         window.addEventListener('beforeunload', pararCamera);
         window.setResposta = setResposta;
         carregarDados();
     </script>
 
-        <script>
-        // ============================================
-        // SISTEMA DE ESCALONAMENTO PROPORCIONAL - APENAS MOBILE
-        // ============================================
+    <script>
         (function() {
-            if (window.innerWidth > 768) {
-                console.log('📐 Desktop detectado - escalonamento desativado');
-                return;
-            }
-            
-            console.log('📐 Inicializando sistema de escalonamento proporcional (mobile)...');
-            
+            if (window.innerWidth > 768) return;
             function calcularEscalaMobile() {
                 const width = window.innerWidth;
                 const baseWidth = 768;
                 let escala = Math.max(0.5, Math.min(1, width / baseWidth));
-                
                 if (width <= 320) escala = 0.55;
                 else if (width <= 360) escala = 0.6;
                 else if (width <= 400) escala = 0.65;
@@ -1789,57 +1616,35 @@
                 else if (width <= 600) escala = 0.85;
                 else if (width <= 700) escala = 0.95;
                 else escala = 1;
-                
                 return escala;
             }
-            
             function aplicarEscalaMobile() {
                 if (window.innerWidth > 768) return;
                 const escala = calcularEscalaMobile();
                 document.documentElement.style.setProperty('--scale-ratio', escala);
                 document.documentElement.style.setProperty('--current-width', window.innerWidth);
-                console.log(`📐 Mobile: escala ${escala.toFixed(2)} | largura: ${window.innerWidth}px`);
             }
-            
             aplicarEscalaMobile();
-            
             let timeout;
             window.addEventListener('resize', function() {
                 clearTimeout(timeout);
                 timeout = setTimeout(() => {
-                    if (window.innerWidth <= 768) {
-                        aplicarEscalaMobile();
-                    } else {
-                        document.documentElement.style.setProperty('--scale-ratio', '1');
-                        console.log('📐 Modo desktop - escala resetada');
-                    }
+                    if (window.innerWidth <= 768) aplicarEscalaMobile();
+                    else document.documentElement.style.setProperty('--scale-ratio', '1');
                 }, 100);
             });
-            
-            window.addEventListener('orientationchange', function() {
-                setTimeout(() => {
-                    if (window.innerWidth <= 768) {
-                        aplicarEscalaMobile();
-                    }
-                }, 200);
-            });
-            
-            console.log('✅ Sistema de escalonamento mobile ativo!');
+            window.addEventListener('orientationchange', function() { setTimeout(() => { if (window.innerWidth <= 768) aplicarEscalaMobile(); }, 200); });
         })();
     </script>
 
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/sw.js')
-                    .then(reg => console.log('✅ Service Worker ativo'))
-                    .catch(err => console.log('❌ Erro:', err));
+                navigator.serviceWorker.register('/sw.js').then(reg => console.log('✅ Service Worker ativo')).catch(err => console.log('❌ Erro:', err));
             });
         }
-
         window.addEventListener('online', () => console.log('🌐 Online'));
         window.addEventListener('offline', () => console.log('📴 Offline'));
     </script>
-
 </body>
 </html>

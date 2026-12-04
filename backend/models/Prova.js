@@ -17,6 +17,13 @@ const QuestaoSchema = new mongoose.Schema({
     trim: true
   },
 
+  // 🔥 NOVO CAMPO: Valor/Peso da questão (0.5, 1, 2, etc.)
+  valor: {
+    type: Number,
+    default: 1,
+    min: 0.1
+  },
+
   // Múltipla escolha
   opcoes: [{
     type: String
@@ -43,13 +50,24 @@ const QuestaoSchema = new mongoose.Schema({
     max: 30
   },
 
+  // 🔥 NOVOS CAMPOS PARA METADADOS
+  tags: [{
+    type: String
+  }],
+  temLatex: {
+    type: Boolean,
+    default: false
+  },
+
   imagens: [{
     url: String,
     nome: String,
     nomeArquivo: String,
     tipo: String,
     tamanho: Number,
-    dataUpload: Date
+    dataUpload: Date,
+    posicao: String,
+    opcaoIndex: Number
   }],
 
   // Índice da alternativa correta (só para múltipla escolha)
@@ -372,6 +390,9 @@ ProvaSchema.methods.editarQuestao = function (questaoId, dadosAtualizados) {
   if (dadosAtualizados.linhasResposta != null) questao.linhasResposta = dadosAtualizados.linhasResposta;
   if (dadosAtualizados.respostaCorreta !== undefined) questao.respostaCorreta = dadosAtualizados.respostaCorreta;
   if (dadosAtualizados.explicacao !== undefined) questao.explicacao = dadosAtualizados.explicacao;
+  if (dadosAtualizados.valor != null) questao.valor = Number(dadosAtualizados.valor); // 🔥 ADICIONADO
+  if (dadosAtualizados.tags != null) questao.tags = dadosAtualizados.tags; // 🔥 ADICIONADO
+  if (dadosAtualizados.temLatex != null) questao.temLatex = dadosAtualizados.temLatex; // 🔥 ADICIONADO
 
   if (!questao.tipo || questao.tipo === 'ia') {
     questao.tipo = 'editada';
@@ -388,7 +409,11 @@ ProvaSchema.methods.atualizarQuestoes = function (novasQuestoes) {
       tipo: q.tipo || (q.opcoes && q.opcoes.length ? 'multipla_escolha' : 'discursiva'),
       pergunta: q.pergunta,
       explicacao: q.explicacao || '',
-      dificuldade: q.dificuldade || 'media'
+      dificuldade: q.dificuldade || 'media',
+      valor: q.valor != null ? Number(q.valor) : 1, // 🔥 ADICIONADO
+      tags: Array.isArray(q.tags) ? q.tags : [], // 🔥 ADICIONADO
+      temLatex: !!q.temLatex, // 🔥 ADICIONADO
+      imagens: Array.isArray(q.imagens) ? q.imagens : [] // 🔥 ADICIONADO
     };
 
     if (nova.tipo === 'multipla_escolha') {
@@ -397,7 +422,7 @@ ProvaSchema.methods.atualizarQuestoes = function (novasQuestoes) {
     } else {
       nova.respostaEsperada = q.respostaEsperada || '';
       nova.palavrasChave = q.palavrasChave || [];
-      nova.pontuacaoMaxima = q.pontuacaoMaxima ?? 10;
+      nova.pontuacaoMaxima = q.pontuacaoMaxima ?? nova.valor; // 🔥 Sincroniza com valor
       nova.linhasResposta = q.linhasResposta ?? 8;
     }
 

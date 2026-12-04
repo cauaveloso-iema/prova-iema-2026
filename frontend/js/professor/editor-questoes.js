@@ -1,10 +1,22 @@
-// frontend/js/professor/editor-questoes.js (com suporte a discursivas)
+// frontend/js/professor/editor-questoes.js (com suporte a discursivas + VALOR/PESO)
 // Versão multi-turma EM MEMÓRIA — só persiste em Salvar/Publicar do nova-prova.js
+// ✅ CORRIGIDO: usa window.provaGerada em todos os lugares (ponte entre scripts clássicos)
 
 // ============ EDITOR AVANÇADO DE QUESTÕES ============
 let questoesParaEditar = [];
 let editoresAtivos = {};
 let imagensCarregadas = {};
+
+// ============================================
+// 🔗 PONTE GLOBAL — garante que window.provaGerada exista
+// ============================================
+// Motivo: `let provaGerada` no topo de script clássico NÃO vira window.provaGerada.
+// Resultado: cada arquivo tinha sua PRÓPRIA cópia isolada.
+// Solução: sempre ler/escrever via window.provaGerada.
+// ============================================
+if (typeof window.provaGerada === 'undefined') {
+    window.provaGerada = null;
+}
 
 // ============================================
 // HELPERS LOCAIS
@@ -26,7 +38,8 @@ function _normalizarQuestaoParaEditor(questao, index) {
         tags: questao.tags || [],
         imagens: questao.imagens || [],
         temLatex: questao.temLatex || false,
-        _id: questao._id || `temp-${index}`
+        _id: questao._id || `temp-${index}`,
+        valor: questao.valor != null ? Number(questao.valor) : (questao.tipo === 'discursiva' ? 10 : 1)
     };
 
     if (questao.tipo === 'discursiva') {
@@ -35,7 +48,7 @@ function _normalizarQuestaoParaEditor(questao, index) {
             tipo: 'discursiva',
             respostaEsperada: questao.respostaEsperada || '<p>Resposta esperada (modelo)...</p>',
             palavrasChave: Array.isArray(questao.palavrasChave) ? [...questao.palavrasChave] : [],
-            pontuacaoMaxima: questao.pontuacaoMaxima != null ? Number(questao.pontuacaoMaxima) : 10,
+            pontuacaoMaxima: questao.pontuacaoMaxima != null ? Number(questao.pontuacaoMaxima) : (base.valor || 10),
             linhasResposta: questao.linhasResposta != null ? Number(questao.linhasResposta) : 8
         };
     }
@@ -54,37 +67,25 @@ function _normalizarQuestaoParaEditor(questao, index) {
     };
 }
 
-// Retorna a prova ativa (turma selecionada no preview) ou null
 function _obterProvaAtiva() {
-    if (typeof provaGerada === 'undefined' || !provaGerada) return null;
-    const provas = provaGerada.provasPorTurma || [];
+    const pg = window.provaGerada;
+    if (!pg) return null;
+    const provas = pg.provasPorTurma || [];
     if (provas.length > 0) {
-        return provas[provaGerada.turmaPreviewAtiva || 0] || provas[0];
+        return provas[pg.turmaPreviewAtiva || 0] || provas[0];
     }
     return null;
-}
-
-// Retorna lista de provas-alvo para salvar (multi-turma) ou fallback
-function _obterProvasAlvo() {
-    if (typeof provaGerada === 'undefined' || !provaGerada) return [];
-    const provas = provaGerada.provasPorTurma || [];
-    if (provas.length > 0) {
-        return provas.filter(p => p && p.provaId);
-    }
-    if (provaGerada.id) {
-        return [{ provaId: provaGerada.id, turmaNome: provaGerada.titulo }];
-    }
-    return [];
 }
 
 // ============================================
 // ABRIR EDITOR
 // ============================================
 async function abrirEdicaoQuestoesPreview() {
+    const pg = window.provaGerada;
     const provaAtiva = _obterProvaAtiva();
-    const questoesBase = provaAtiva?.questoes || provaGerada?.questoes || [];
+    const questoesBase = provaAtiva?.questoes || pg?.questoes || [];
 
-    if (!provaGerada || questoesBase.length === 0) {
+    if (!pg || questoesBase.length === 0) {
         mostrarAlerta('mostrarAlertaGeralProva', '⚠️ Nenhuma prova gerada para editar', 'info');
         return;
     }
@@ -106,50 +107,70 @@ async function abrirEdicaoQuestoesPreview() {
         document.body.appendChild(modal);
     }
 
+    const tituloProva = (window.provaGerada?.titulo) || 'Prova Gerada';
+
     modal.innerHTML = `
-        <div class="modal-content" style="max-width: 1000px; max-height: 95vh; width: 95%; padding: 0; overflow: hidden;">
-            <div class="modal-header" style="position: sticky; top: 0; background: white; z-index: 100; border-bottom: 1px solid #e5e7eb; padding: 15px 20px;">
+        <div class="modal-content" style="max-width: 1000px; height: 90vh; width: 95%; padding: 0; display: flex; flex-direction: column; overflow: hidden;">
+            
+            <!-- CABEÇALHO FIXO -->
+            <div class="modal-header" style="flex-shrink: 0; background: white; border-bottom: 1px solid #e5e7eb; padding: 15px 20px; display: flex; justify-content: space-between; align-items: center;">
                 <h3 style="margin: 0; color: var(--gray-800); display: flex; align-items: center; gap: 10px;">
                     <i class="fas fa-edit" style="color: #f59e0b;"></i>
                     <div>
                         <div>Editor Avançado de Questões</div>
                         <div style="font-size: 0.9rem; font-weight: normal; color: #6b7280; margin-top: 5px;">
-                            "${provaGerada.titulo || 'Prova Gerada'}" • Edição aplicada a TODAS as turmas selecionadas
+                            "${tituloProva}" • Edição aplicada a TODAS as turmas
                         </div>
                     </div>
                 </h3>
                 <button class="modal-close" onclick="fecharEditorAvancado()" style="font-size: 1.5rem; background: none; border: none; cursor: pointer;">&times;</button>
             </div>
 
-            <div style="padding: 0; height: calc(95vh - 70px); display: flex; flex-direction: column;">
-                <div style="background: #f8fafc; padding: 15px 20px; border-bottom: 1px solid #e5e7eb; display: flex; gap: 10px; flex-wrap: wrap;">
-                    <button onclick="adicionarNovaQuestaoEditor()" style="padding: 8px 16px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
-                        <i class="fas fa-plus-circle"></i> Nova MC
+            <!-- BARRA DE FERRAMENTAS FIXA -->
+            <div style="flex-shrink: 0; background: #f8fafc; padding: 15px 20px; border-bottom: 1px solid #e5e7eb; display: flex; gap: 10px; flex-wrap: wrap;">
+                <button type="button" onclick="adicionarNovaQuestaoEditor()" style="padding: 8px 16px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                    <i class="fas fa-plus-circle"></i> Nova MC
+                </button>
+                <button type="button" onclick="adicionarNovaQuestaoDiscursiva()" style="padding: 8px 16px; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                    <i class="fas fa-pen-fancy"></i> Nova Discursiva
+                </button>
+                <button type="button" onclick="visualizarProvaEditada()" style="padding: 8px 16px; background: #3b82f6; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                    <i class="fas fa-eye"></i> Visualizar
+                </button>
+                <div style="margin-left: auto; display: flex; gap: 10px;">
+                    <button type="button" onclick="fecharEditorAvancado()" style="padding: 8px 16px; background: #6b7280; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">Cancelar</button>
+                    <button type="button" onclick="salvarQuestoesEditadasAvancado()" style="padding: 8px 16px; background: #10b981; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
+                        <i class="fas fa-save"></i> Aplicar em todas as turmas
                     </button>
-                    <button onclick="adicionarNovaQuestaoDiscursiva()" style="padding: 8px 16px; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
-                        <i class="fas fa-pen-fancy"></i> Nova Discursiva
-                    </button>
-                    <button onclick="visualizarProvaEditada()" style="padding: 8px 16px; background: #3b82f6; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
-                        <i class="fas fa-eye"></i> Visualizar
-                    </button>
-                    <div style="margin-left: auto; display: flex; gap: 10px;">
-                        <button onclick="fecharEditorAvancado()" style="padding: 8px 16px; background: #6b7280; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">Cancelar</button>
-                        <button onclick="salvarQuestoesEditadasAvancado()" style="padding: 8px 16px; background: #10b981; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
-                            <i class="fas fa-save"></i> Aplicar em todas as turmas
-                        </button>
-                    </div>
                 </div>
+            </div>
 
-                <div id="mostrarAlertaGeralEditorAvancado" class="mostrarAlertaGeral" style="display: none; margin: 0; border-radius: 0;"></div>
+            <div id="mostrarAlertaGeralEditorAvancado" class="mostrarAlertaGeral" style="display: none; margin: 0; border-radius: 0; flex-shrink: 0;"></div>
 
-                <div style="background: #f1f5f9; padding: 10px 20px; border-bottom: 1px solid #e5e7eb;">
-                    <div style="display: flex; align-items: center; gap: 15px; overflow-x: auto;">
-                        <span style="font-weight: 600; color: #4b5563; white-space: nowrap;">Navegar:</span>
-                        <div id="navegacaoQuestoes" style="display: flex; gap: 5px;"></div>
-                    </div>
+            <!-- NAVEGAÇÃO FIXA -->
+            <div style="flex-shrink: 0; background: #f1f5f9; padding: 10px 20px; border-bottom: 1px solid #e5e7eb;">
+                <div style="display: flex; align-items: center; gap: 15px; overflow-x: auto;">
+                    <span style="font-weight: 600; color: #4b5563; white-space: nowrap;">Navegar:</span>
+                    <div id="navegacaoQuestoes" style="display: flex; gap: 5px;"></div>
                 </div>
+            </div>
 
-                <div id="containerEditorQuestoes" style="flex: 1; overflow-y: auto; padding: 20px;"></div>
+            <!-- CONTEÚDO ROLÁVEL -->
+            <div id="containerEditorQuestoes" style="flex: 1; overflow-y: auto; padding: 20px; min-height: 0;"></div>
+            
+            <!-- RODAPÉ FIXO -->
+            <div id="rodapeNavegacaoEditor" style="flex-shrink: 0; background: white; border-top: 1px solid #e5e7eb; padding: 15px 20px; display: flex; justify-content: space-between; align-items: center;">
+                <button type="button" onclick="navegarQuestaoEditor(-1)" id="btnAnteriorEditor" style="padding: 10px 20px; background: #e5e7eb; color: #374151; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 8px;">
+                    <i class="fas fa-arrow-left"></i> Anterior
+                </button>
+                
+                <span id="indicadorNavegacaoEditor" style="font-weight: 600; color: #6b7280;">
+                    Questão 1 de ${questoesParaEditar.length}
+                </span>
+
+                <button type="button" onclick="navegarQuestaoEditor(1)" id="btnProximoEditor" style="padding: 10px 20px; background: #4f46e5; color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 8px;">
+                    Próximo <i class="fas fa-arrow-right"></i>
+                </button>
             </div>
         </div>
     `;
@@ -157,11 +178,51 @@ async function abrirEdicaoQuestoesPreview() {
     carregarNavegacaoQuestoes();
     await carregarQuestoesEditorAvancado();
     modal.style.display = 'flex';
+    atualizarBotoesNavegacaoEditor();
 }
 
 // ============================================
-// NAVEGAÇÃO
+// NAVEGAÇÃO (Anterior/Próximo)
 // ============================================
+let indiceQuestaoAtual = 0;
+
+function navegarQuestaoEditor(direcao) {
+    const novoIndice = indiceQuestaoAtual + direcao;
+    if (novoIndice >= 0 && novoIndice < questoesParaEditar.length) {
+        mostrarQuestaoEditor(novoIndice);
+    }
+}
+
+function atualizarBotoesNavegacaoEditor() {
+    const btnAnterior = document.getElementById('btnAnteriorEditor');
+    const btnProximo = document.getElementById('btnProximoEditor');
+    const indicador = document.getElementById('indicadorNavegacaoEditor');
+    
+    if (!btnAnterior || !btnProximo || !indicador) return;
+
+    indicador.innerText = `Questão ${indiceQuestaoAtual + 1} de ${questoesParaEditar.length}`;
+
+    if (indiceQuestaoAtual === 0) {
+        btnAnterior.disabled = true;
+        btnAnterior.style.opacity = '0.5';
+        btnAnterior.style.cursor = 'not-allowed';
+    } else {
+        btnAnterior.disabled = false;
+        btnAnterior.style.opacity = '1';
+        btnAnterior.style.cursor = 'pointer';
+    }
+
+    if (indiceQuestaoAtual === questoesParaEditar.length - 1) {
+        btnProximo.disabled = true;
+        btnProximo.style.opacity = '0.5';
+        btnProximo.style.cursor = 'not-allowed';
+    } else {
+        btnProximo.disabled = false;
+        btnProximo.style.opacity = '1';
+        btnProximo.style.cursor = 'pointer';
+    }
+}
+
 function carregarNavegacaoQuestoes() {
     const container = document.getElementById('navegacaoQuestoes');
     if (!container) return;
@@ -174,12 +235,13 @@ function carregarNavegacaoQuestoes() {
         const isDisc = _isDiscursiva(questao);
 
         html += `
-            <button onclick="mostrarQuestaoEditor(${index})" 
+            <button type="button" onclick="mostrarQuestaoEditor(${index})" 
                     class="btn-navegacao-questao" 
                     data-index="${index}"
-                    title="${isDisc ? 'Discursiva' : 'Múltipla escolha'}"
+                    title="${isDisc ? 'Discursiva' : 'Múltipla escolha'} • Valor: ${questao.valor}"
                     style="padding: 8px 12px; background: white; border: 2px solid ${isDisc ? '#f59e0b' : '#e5e7eb'}; border-radius: 6px; cursor: pointer; font-weight: 600; color: #4b5563; min-width: 40px; display: flex; align-items: center; gap: 5px; white-space: nowrap;">
                 ${index + 1}
+                <span style="font-size:0.7rem;color:#6b7280;">(${questao.valor})</span>
                 ${isDisc ? '<i class="fas fa-pen-fancy" style="color: #f59e0b; font-size: 0.8rem;"></i>' : ''}
                 ${temImagem ? '<i class="fas fa-image" style="color: #8b5cf6; font-size: 0.8rem;"></i>' : ''}
                 ${temLatex ? '<i class="fas fa-square-root-alt" style="color: #ef4444; font-size: 0.8rem;"></i>' : ''}
@@ -188,11 +250,11 @@ function carregarNavegacaoQuestoes() {
     });
 
     html += `
-        <button onclick="adicionarNovaQuestaoEditor()" 
+        <button type="button" onclick="adicionarNovaQuestaoEditor()" 
                 style="padding: 8px 12px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; white-space: nowrap;">
             <i class="fas fa-plus"></i> MC
         </button>
-        <button onclick="adicionarNovaQuestaoDiscursiva()" 
+        <button type="button" onclick="adicionarNovaQuestaoDiscursiva()" 
                 style="padding: 8px 12px; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; white-space: nowrap;">
             <i class="fas fa-pen-fancy"></i> Disc
         </button>
@@ -214,7 +276,7 @@ async function carregarQuestoesEditorAvancado() {
             <div style="text-align: center; padding: 40px; color: #6b7280;">
                 <i class="fas fa-question-circle" style="font-size: 2rem; margin-bottom: 10px;"></i>
                 <p>Nenhuma questão para editar</p>
-                <button onclick="adicionarNovaQuestaoEditor()" 
+                <button type="button" onclick="adicionarNovaQuestaoEditor()" 
                         style="margin-top: 15px; padding: 10px 20px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer;">
                     Criar Primeira Questão
                 </button>
@@ -244,15 +306,15 @@ function _renderEditorMC(index, questao) {
                     <i class="fas fa-question-circle"></i> Texto da Pergunta:
                 </label>
                 <div style="display: flex; gap: 10px;">
-                    <button onclick="inserirFormulaMatematica(${index})" 
+                    <button type="button" onclick="inserirFormulaMatematica(${index})" 
                             style="padding: 6px 12px; background: #fef3c7; color: #92400e; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
                         <i class="fas fa-square-root-alt"></i> Fórmula
                     </button>
-                    <button onclick="inserirImagemQuestao(${index}, 'pergunta')" 
+                    <button type="button" onclick="inserirImagemQuestao(${index}, 'pergunta')" 
                             style="padding: 6px 12px; background: #e0e7ff; color: #3730a3; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
                         <i class="fas fa-image"></i> Imagem
                     </button>
-                    <button onclick="inserirTabelaQuestao(${index})" 
+                    <button type="button" onclick="inserirTabelaQuestao(${index})" 
                             style="padding: 6px 12px; background: #d1fae5; color: #065f46; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
                         <i class="fas fa-table"></i> Tabela
                     </button>
@@ -267,7 +329,7 @@ function _renderEditorMC(index, questao) {
                 <label style="font-weight: 700; color: #4b5563; font-size: 1.1rem;">
                     <i class="fas fa-list-ul"></i> Opções de Resposta:
                 </label>
-                <button onclick="adicionarOpcaoAvancada(${index})" 
+                <button type="button" onclick="adicionarOpcaoAvancada(${index})" 
                         style="padding: 8px 16px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px;">
                     <i class="fas fa-plus"></i> Nova Opção
                 </button>
@@ -281,11 +343,11 @@ function _renderEditorMC(index, questao) {
                                     ${String.fromCharCode(65 + opcaoIndex)}
                                 </span>
                                 <div style="display: flex; gap: 8px;">
-                                    <button onclick="marcarOpcaoCorreta(${index}, ${opcaoIndex})" 
+                                    <button type="button" onclick="marcarOpcaoCorreta(${index}, ${opcaoIndex})" 
                                             style="padding: 6px 12px; background: ${opcaoIndex === questao.respostaCorreta ? '#10b981' : '#e5e7eb'}; color: ${opcaoIndex === questao.respostaCorreta ? 'white' : '#4b5563'}; border: none; border-radius: 6px; cursor: pointer; font-weight: ${opcaoIndex === questao.respostaCorreta ? 'bold' : 'normal'}; display: flex; align-items: center; gap: 5px;">
                                         ${opcaoIndex === questao.respostaCorreta ? '<i class="fas fa-check-circle"></i> Correta' : 'Marcar como correta'}
                                     </button>
-                                    <button onclick="inserirImagemQuestao(${index}, 'opcao', ${opcaoIndex})" 
+                                    <button type="button" onclick="inserirImagemQuestao(${index}, 'opcao', ${opcaoIndex})" 
                                             style="padding: 6px 12px; background: #e0e7ff; color: #3730a3; border: none; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 5px;">
                                         <i class="fas fa-image"></i>
                                     </button>
@@ -293,7 +355,7 @@ function _renderEditorMC(index, questao) {
                             </div>
                             <div style="display: flex; gap: 8px;">
                                 ${opcaoIndex >= 2 ? `
-                                    <button onclick="removerOpcaoAvancada(${index}, ${opcaoIndex})" 
+                                    <button type="button" onclick="removerOpcaoAvancada(${index}, ${opcaoIndex})" 
                                             style="padding: 6px 10px; background: #fee2e2; color: #dc2626; border: none; border-radius: 6px; cursor: pointer;">
                                         <i class="fas fa-times"></i>
                                     </button>
@@ -325,7 +387,7 @@ function _renderEditorDiscursiva(index, questao) {
     const palavras = (questao.palavrasChave || []).map((p, pIdx) => `
         <span class="palavra-chip" data-palavra-index="${pIdx}" style="display: inline-flex; align-items: center; gap: 6px; background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; border-radius: 999px; padding: 4px 10px; font-size: 0.85rem; font-weight: 600;">
             ${p}
-            <button onclick="removerPalavraChave(${index}, ${pIdx})" 
+            <button type="button" onclick="removerPalavraChave(${index}, ${pIdx})" 
                     style="background: none; border: none; color: #4338ca; cursor: pointer; padding: 0; font-size: 0.9rem; line-height: 1;">
                 &times;
             </button>
@@ -343,11 +405,11 @@ function _renderEditorDiscursiva(index, questao) {
                     <i class="fas fa-question-circle"></i> Enunciado da Pergunta:
                 </label>
                 <div style="display: flex; gap: 10px;">
-                    <button onclick="inserirFormulaMatematica(${index})" 
+                    <button type="button" onclick="inserirFormulaMatematica(${index})" 
                             style="padding: 6px 12px; background: #fef3c7; color: #92400e; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
                         <i class="fas fa-square-root-alt"></i> Fórmula
                     </button>
-                    <button onclick="inserirImagemQuestao(${index}, 'pergunta')" 
+                    <button type="button" onclick="inserirImagemQuestao(${index}, 'pergunta')" 
                             style="padding: 6px 12px; background: #e0e7ff; color: #3730a3; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
                         <i class="fas fa-image"></i> Imagem
                     </button>
@@ -368,10 +430,10 @@ function _renderEditorDiscursiva(index, questao) {
             </div>
             <div>
                 <label style="font-weight: 700; color: #4b5563; display: block; margin-bottom: 6px;">
-                    <i class="fas fa-star"></i> Pontuação máxima:
+                    <i class="fas fa-star"></i> Valor da questão:
                 </label>
-                <input type="number" min="1" max="100" id="pontuacaoMaxima-${index}" class="form-control"
-                       value="${questao.pontuacaoMaxima || 10}"
+                <input type="number" min="0.1" max="100" step="0.1" id="valor-questao-${index}" class="form-control"
+                       value="${questao.valor}"
                        style="width: 100%; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px;">
             </div>
         </div>
@@ -388,7 +450,7 @@ function _renderEditorDiscursiva(index, questao) {
                 <label style="font-weight: 700; color: #4b5563;">
                     <i class="fas fa-key"></i> Palavras-chave (sugestão de correção):
                 </label>
-                <button onclick="adicionarPalavraChave(${index})" 
+                <button type="button" onclick="adicionarPalavraChave(${index})" 
                         style="padding: 6px 12px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.85rem;">
                     <i class="fas fa-plus"></i> Adicionar
                 </button>
@@ -414,6 +476,8 @@ function _renderEditorDiscursiva(index, questao) {
 async function mostrarQuestaoEditor(index) {
     if (!questoesParaEditar[index]) return;
 
+    indiceQuestaoAtual = index;
+
     const container = document.getElementById('containerEditorQuestoes');
     if (!container) return;
 
@@ -423,7 +487,7 @@ async function mostrarQuestaoEditor(index) {
 
     document.querySelectorAll('.btn-navegacao-questao').forEach(btn => {
         btn.style.background = 'white';
-        btn.style.borderColor = btn.title === 'Discursiva' ? '#f59e0b' : '#e5e7eb';
+        btn.style.borderColor = btn.title && btn.title.startsWith('Discursiva') ? '#f59e0b' : '#e5e7eb';
         btn.style.color = '#4b5563';
     });
 
@@ -456,28 +520,28 @@ async function mostrarQuestaoEditor(index) {
                         </span>
                         ${badgeTipo}
                         <span style="font-size: 0.9rem; color: #6b7280;">
-                            (${index + 1} de ${questoesParaEditar.length})
+                            (${index + 1} de ${questoesParaEditar.length}) • <strong>Valor: ${questao.valor}</strong>
                         </span>
                     </h3>
                 </div>
                 <div style="display: flex; gap: 10px;">
-                    <button onclick="alternarTipoQuestao(${index})" 
+                    <button type="button" onclick="alternarTipoQuestao(${index})" 
                             title="${isDisc ? 'Converter para múltipla escolha' : 'Converter para discursiva'}"
                             style="padding: 8px 12px; background: #e0e7ff; color: #3730a3; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px;">
                         <i class="fas fa-exchange-alt"></i>
                     </button>
-                    <button onclick="removerQuestaoEditor(${index})" 
+                    <button type="button" onclick="removerQuestaoEditor(${index})" 
                             style="padding: 8px 12px; background: #fee2e2; color: #dc2626; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px;">
                         <i class="fas fa-trash"></i> Remover
                     </button>
                     ${index > 0 ? `
-                        <button onclick="moverQuestaoEditor(${index}, 'cima')" 
+                        <button type="button" onclick="moverQuestaoEditor(${index}, 'cima')" 
                                 style="padding: 8px 12px; background: #e5e7eb; color: #4b5563; border: none; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 5px;">
                             <i class="fas fa-arrow-up"></i>
                         </button>
                     ` : ''}
                     ${index < questoesParaEditar.length - 1 ? `
-                        <button onclick="moverQuestaoEditor(${index}, 'baixo')" 
+                        <button type="button" onclick="moverQuestaoEditor(${index}, 'baixo')" 
                                 style="padding: 8px 12px; background: #e5e7eb; color: #4b5563; border: none; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 5px;">
                             <i class="fas fa-arrow-down"></i>
                         </button>
@@ -487,6 +551,17 @@ async function mostrarQuestaoEditor(index) {
             ${corpo}
             <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e5e7eb;">
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px;">
+                    <div>
+                        <label style="display: block; margin-bottom: 8px; font-weight: 600; color: #4b5563;">
+                            <i class="fas fa-star"></i> Valor/Peso desta questão:
+                        </label>
+                        <input type="number" min="0.1" max="100" step="0.1" 
+                               id="valor-geral-questao-${index}" 
+                               class="form-control" 
+                               value="${questao.valor}"
+                               style="width: 100%; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px; font-weight: 600;">
+                        <small style="color: #6b7280; font-size: 0.8rem;">A nota final será proporcional à soma dos valores.</small>
+                    </div>
                     <div>
                         <label style="display: block; margin-bottom: 8px; font-weight: 600; color: #4b5563;">
                             <i class="fas fa-chart-line"></i> Dificuldade:
@@ -521,7 +596,7 @@ async function mostrarQuestaoEditor(index) {
                                 <div style="padding: 8px; background: #f8fafc; font-size: 0.8rem; color: #6b7280; word-break: break-all;">
                                     ${img.nome || `Imagem ${imgIndex + 1}`}
                                 </div>
-                                <button onclick="removerImagemQuestao(${index}, ${imgIndex})" 
+                                <button type="button" onclick="removerImagemQuestao(${index}, ${imgIndex})" 
                                         style="position: absolute; top: 5px; right: 5px; background: rgba(239, 68, 68, 0.9); color: white; border: none; border-radius: 50%; width: 24px; height: 24px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 0.8rem;">
                                     <i class="fas fa-times"></i>
                                 </button>
@@ -532,13 +607,13 @@ async function mostrarQuestaoEditor(index) {
             ` : ''}
             <div style="display: flex; justify-content: space-between; margin-top: 40px; padding-top: 20px; border-top: 1px solid #e5e7eb;">
                 ${index > 0 ? `
-                    <button onclick="mostrarQuestaoEditor(${index - 1})" 
+                    <button type="button" onclick="mostrarQuestaoEditor(${index - 1})" 
                             style="padding: 10px 20px; background: #e5e7eb; color: #4b5563; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
                         <i class="fas fa-arrow-left"></i> Questão Anterior
                     </button>
                 ` : '<div></div>'}
                 ${index < questoesParaEditar.length - 1 ? `
-                    <button onclick="mostrarQuestaoEditor(${index + 1})" 
+                    <button type="button" onclick="mostrarQuestaoEditor(${index + 1})" 
                             style="padding: 10px 20px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 8px;">
                         Próxima Questão <i class="fas fa-arrow-right"></i>
                     </button>
@@ -549,6 +624,7 @@ async function mostrarQuestaoEditor(index) {
 
     container.innerHTML = html;
     await inicializarEditoresQuestao(index);
+    atualizarBotoesNavegacaoEditor();
 
     if (typeof MathJax !== 'undefined' && MathJax.typesetPromise) {
         MathJax.typesetPromise();
@@ -615,12 +691,14 @@ async function inicializarEditoresQuestao(index) {
                     questao.linhasResposta = Math.max(3, Math.min(30, v));
                 });
             }
-            const pontInput = document.getElementById(`pontuacaoMaxima-${index}`);
-            if (pontInput) {
-                pontInput.addEventListener('input', function() {
-                    let v = parseInt(this.value, 10);
-                    if (isNaN(v)) v = 10;
-                    questao.pontuacaoMaxima = Math.max(1, Math.min(100, v));
+            const valorDiscInput = document.getElementById(`valor-questao-${index}`);
+            if (valorDiscInput) {
+                valorDiscInput.addEventListener('input', function() {
+                    let v = parseFloat(this.value);
+                    if (isNaN(v) || v <= 0) v = 10;
+                    questao.valor = Math.max(0.1, Math.min(100, v));
+                    questao.pontuacaoMaxima = questao.valor;
+                    atualizarValorGeral(index, v);
                 });
             }
         } else {
@@ -665,11 +743,40 @@ async function inicializarEditoresQuestao(index) {
             adicionarBarraFerramentas(explicacaoElement, index, 'explicacao');
         }
 
+        const valorGeralInput = document.getElementById(`valor-geral-questao-${index}`);
+        if (valorGeralInput) {
+            valorGeralInput.addEventListener('input', function() {
+                let v = parseFloat(this.value);
+                if (isNaN(v) || v <= 0) v = 1;
+                questao.valor = Math.max(0.1, Math.min(100, v));
+                if (isDisc) questao.pontuacaoMaxima = questao.valor;
+                const valorDiscInput = document.getElementById(`valor-questao-${index}`);
+                if (valorDiscInput) valorDiscInput.value = questao.valor;
+                const btnNav = document.querySelector(`.btn-navegacao-questao[data-index="${index}"]`);
+                if (btnNav) {
+                    const spanValor = btnNav.querySelector('span');
+                    if (spanValor) spanValor.textContent = `(${questao.valor})`;
+                    btnNav.title = `${isDisc ? 'Discursiva' : 'Múltipla escolha'} • Valor: ${questao.valor}`;
+                }
+            });
+        }
+
         configurarControlesQuestao(index);
 
     } catch (error) {
         console.error('❌ Erro ao inicializar editores:', error);
         mostrarAlertaEditor('⚠️ Editores configurados em modo básico.', 'warning');
+    }
+}
+
+function atualizarValorGeral(index, valor) {
+    const valorGeral = document.getElementById(`valor-geral-questao-${index}`);
+    if (valorGeral) valorGeral.value = valor;
+    const btnNav = document.querySelector(`.btn-navegacao-questao[data-index="${index}"]`);
+    if (btnNav) {
+        const spanValor = btnNav.querySelector('span');
+        if (spanValor) spanValor.textContent = `(${valor})`;
+        btnNav.title = `${_isDiscursiva(questoesParaEditar[index]) ? 'Discursiva' : 'Múltipla escolha'} • Valor: ${valor}`;
     }
 }
 
@@ -765,7 +872,8 @@ function adicionarNovaQuestaoEditor() {
         respostaCorreta: 0,
         explicacao: '<p>Explique por que esta resposta está correta...</p>',
         dificuldade: 'media',
-        tags: [], imagens: [], temLatex: false
+        tags: [], imagens: [], temLatex: false,
+        valor: 1
     });
     carregarNavegacaoQuestoes();
     const novoIndex = questoesParaEditar.length - 1;
@@ -781,6 +889,7 @@ function adicionarNovaQuestaoDiscursiva() {
         respostaEsperada: '<p>Resposta esperada (modelo para correção)...</p>',
         palavrasChave: [],
         pontuacaoMaxima: 10,
+        valor: 10,
         linhasResposta: 8,
         explicacao: '<p>O que a resposta deve conter para ser considerada completa...</p>',
         dificuldade: 'media',
@@ -796,12 +905,12 @@ function adicionarNovaQuestaoDiscursiva() {
 // ============================================
 // ALTERNAR TIPO
 // ============================================
-function alternarTipoQuestao(index) {
+async function alternarTipoQuestao(index) {
     const q = questoesParaEditar[index];
     if (!q) return;
 
     if (_isDiscursiva(q)) {
-        if (!confirm('Converter para múltipla escolha? A resposta esperada vira explicação.')) return;
+        if (!await confirm('Converter para múltipla escolha? A resposta esperada vira explicação.')) return;
         questoesParaEditar[index] = {
             tipo: 'multipla_escolha',
             pergunta: q.pergunta,
@@ -809,11 +918,12 @@ function alternarTipoQuestao(index) {
             dificuldade: q.dificuldade,
             tags: q.tags || [], imagens: q.imagens || [], temLatex: q.temLatex || false,
             _id: q._id,
+            valor: q.valor != null ? q.valor : 1,
             opcoes: ['<p>Resposta correta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>'],
             respostaCorreta: 0
         };
     } else {
-        if (!confirm('Converter para discursiva? As alternativas serão descartadas.')) return;
+        if (!await confirm('Converter para discursiva? As alternativas serão descartadas.')) return;
         questoesParaEditar[index] = {
             tipo: 'discursiva',
             pergunta: q.pergunta,
@@ -821,9 +931,10 @@ function alternarTipoQuestao(index) {
             dificuldade: q.dificuldade,
             tags: q.tags || [], imagens: q.imagens || [], temLatex: q.temLatex || false,
             _id: q._id,
+            valor: q.valor != null ? q.valor : 10,
+            pontuacaoMaxima: q.valor != null ? q.valor : 10,
             respostaEsperada: '<p>Descreva a resposta esperada...</p>',
             palavrasChave: [],
-            pontuacaoMaxima: 10,
             linhasResposta: 8
         };
     }
@@ -865,11 +976,12 @@ function atualizarNavegacaoQuestoes() {
         const temLatex = questao.temLatex;
         const isDisc = _isDiscursiva(questao);
         html += `
-            <button onclick="mostrarQuestaoEditor(${index})" 
+            <button type="button" onclick="mostrarQuestaoEditor(${index})" 
                     class="btn-navegacao-questao" data-index="${index}"
-                    title="${isDisc ? 'Discursiva' : 'Múltipla escolha'}"
+                    title="${isDisc ? 'Discursiva' : 'Múltipla escolha'} • Valor: ${questao.valor}"
                     style="padding: 8px 12px; background: white; border: 2px solid ${isDisc ? '#f59e0b' : '#e5e7eb'}; border-radius: 6px; cursor: pointer; font-weight: 600; color: #4b5563; min-width: 40px; display: flex; align-items: center; gap: 5px; white-space: nowrap;">
                 ${index + 1}
+                <span style="font-size:0.7rem;color:#6b7280;">(${questao.valor})</span>
                 ${isDisc ? '<i class="fas fa-pen-fancy" style="color: #f59e0b; font-size: 0.8rem;"></i>' : ''}
                 ${temImagem ? '<i class="fas fa-image" style="color: #8b5cf6; font-size: 0.8rem;"></i>' : ''}
                 ${temLatex ? '<i class="fas fa-square-root-alt" style="color: #ef4444; font-size: 0.8rem;"></i>' : ''}
@@ -878,8 +990,8 @@ function atualizarNavegacaoQuestoes() {
     });
 
     html += `
-        <button onclick="adicionarNovaQuestaoEditor()" style="padding: 8px 12px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; white-space: nowrap;"><i class="fas fa-plus"></i> MC</button>
-        <button onclick="adicionarNovaQuestaoDiscursiva()" style="padding: 8px 12px; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; white-space: nowrap;"><i class="fas fa-pen-fancy"></i> Disc</button>
+        <button type="button" onclick="adicionarNovaQuestaoEditor()" style="padding: 8px 12px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; white-space: nowrap;"><i class="fas fa-plus"></i> MC</button>
+        <button type="button" onclick="adicionarNovaQuestaoDiscursiva()" style="padding: 8px 12px; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; white-space: nowrap;"><i class="fas fa-pen-fancy"></i> Disc</button>
     `;
 
     container.innerHTML = html;
@@ -1166,7 +1278,7 @@ function atualizarGaleriaImagens(questaoIndex) {
                 <div style="padding:8px;">
                     <div style="font-size:0.8rem;color:#4b5563;font-weight:600;margin-bottom:4px;word-break:break-all;">${nomeTrunc}</div>
                     <div style="margin-bottom:8px;">${badge}</div>
-                    <button onclick="removerImagemQuestao(${questaoIndex}, ${i})" style="width:100%;padding:4px 8px;background:#ef4444;color:white;border:none;border-radius:4px;cursor:pointer;font-size:0.75rem;">
+                    <button type="button" onclick="removerImagemQuestao(${questaoIndex}, ${i})" style="width:100%;padding:4px 8px;background:#ef4444;color:white;border:none;border-radius:4px;cursor:pointer;font-size:0.75rem;">
                         <i class="fas fa-trash"></i> Remover
                     </button>
                 </div>
@@ -1217,8 +1329,11 @@ function visualizarProvaEditada() {
         document.body.appendChild(modal);
     }
 
+    const totalValor = questoesParaEditar.reduce((s, q) => s + (Number(q.valor) || 0), 0);
+
     let html = '<div style="max-width:800px;margin:0 auto;padding:20px;">';
-    html += '<h2 style="color:#4b5563;margin-bottom:20px;">Pré-visualização da Prova Editada</h2>';
+    html += `<h2 style="color:#4b5563;margin-bottom:10px;">Pré-visualização da Prova Editada</h2>`;
+    html += `<p style="color:#6b7280;margin-bottom:20px;">Valor total da prova: <strong>${totalValor.toFixed(2)}</strong> pontos</p>`;
     questoesParaEditar.forEach((q, i) => {
         const isDisc = _isDiscursiva(q);
         const badge = isDisc
@@ -1230,7 +1345,7 @@ function visualizarProvaEditada() {
                 <div style="margin:15px 0;">
                     <div style="font-size:0.9rem;color:#6b7280;margin-bottom:6px;">
                         <strong>Linhas:</strong> ${q.linhasResposta || 8} &nbsp;•&nbsp;
-                        <strong>Pontuação máx.:</strong> ${q.pontuacaoMaxima || 10}
+                        <strong>Valor:</strong> ${q.valor}
                     </div>
                     ${Array.isArray(q.palavrasChave) && q.palavrasChave.length ? `<div style="font-size:0.85rem;color:#3730a3;"><strong>Palavras-chave:</strong> ${q.palavrasChave.join(', ')}</div>` : ''}
                     <div style="margin-top:10px;padding:10px;background:#f9fafb;border-left:3px solid #f59e0b;font-size:0.85rem;color:#4b5563;">
@@ -1260,6 +1375,7 @@ function visualizarProvaEditada() {
                 ${corpo}
                 <div style="font-size:0.9rem;color:#6b7280;margin-top:10px;">
                     Dificuldade: <span style="font-weight:600;color:#4b5563;">${q.dificuldade || 'Média'}</span>
+                    &nbsp;•&nbsp; Valor: <span style="font-weight:600;color:#4f46e5;">${q.valor}</span>
                 </div>
             </div>
         `;
@@ -1276,7 +1392,7 @@ function visualizarProvaEditada() {
             </div>
             ${html}
             <div style="padding:20px;text-align:center;border-top:1px solid #e5e7eb;">
-                <button onclick="fecharModal('modalVisualizacaoEditada')" style="padding:10px 30px;background:#4f46e5;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;">Fechar</button>
+                <button type="button" onclick="fecharModal('modalVisualizacaoEditada')" style="padding:10px 30px;background:#4f46e5;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:600;">Fechar</button>
             </div>
         </div>
     `;
@@ -1300,10 +1416,10 @@ function coletarDadosQuestoesEditadas() {
                 let v = parseInt(linhasEl.value, 10);
                 questao.linhasResposta = isNaN(v) ? 8 : Math.max(3, Math.min(30, v));
             }
-            const pontEl = document.getElementById(`pontuacaoMaxima-${index}`);
-            if (pontEl) {
-                let v = parseInt(pontEl.value, 10);
-                questao.pontuacaoMaxima = isNaN(v) ? 10 : Math.max(1, Math.min(100, v));
+            const valorDiscEl = document.getElementById(`valor-questao-${index}`);
+            if (valorDiscEl) {
+                let v = parseFloat(valorDiscEl.value);
+                if (!isNaN(v) && v > 0) questao.valor = Math.max(0.1, Math.min(100, v));
             }
         } else {
             const opcoes = questao.opcoes || [];
@@ -1311,6 +1427,16 @@ function coletarDadosQuestoesEditadas() {
                 const el = document.getElementById(`editor-opcao-${index}-${oi}`);
                 if (el) questao.opcoes[oi] = el.innerHTML;
             }
+        }
+
+        const valorGeralEl = document.getElementById(`valor-geral-questao-${index}`);
+        if (valorGeralEl) {
+            let v = parseFloat(valorGeralEl.value);
+            if (!isNaN(v) && v > 0) questao.valor = Math.max(0.1, Math.min(100, v));
+        }
+
+        if (isDisc && questao.valor != null) {
+            questao.pontuacaoMaxima = questao.valor;
         }
 
         const explEl = document.getElementById(`editor-explicacao-${index}`);
@@ -1338,14 +1464,14 @@ async function salvarQuestoesEditadasAvancado() {
                 mostrarAlertaEditor(`❌ Questão ${i + 1}: pergunta inválida (mín. 5).`, 'error');
                 mostrarQuestaoEditor(i); return;
             }
+            if (!q.valor || Number(q.valor) <= 0) {
+                mostrarAlertaEditor(`❌ Questão ${i + 1}: valor/peso inválido (deve ser > 0).`, 'error');
+                mostrarQuestaoEditor(i); return;
+            }
             if (_isDiscursiva(q)) {
                 const respLimpa = _stripHtml(q.respostaEsperada || '');
                 if (!respLimpa || respLimpa.length < 5) {
                     mostrarAlertaEditor(`❌ Questão ${i + 1}: resposta esperada inválida.`, 'error');
-                    mostrarQuestaoEditor(i); return;
-                }
-                if (!q.pontuacaoMaxima || q.pontuacaoMaxima < 1) {
-                    mostrarAlertaEditor(`❌ Questão ${i + 1}: pontuação inválida.`, 'error');
                     mostrarQuestaoEditor(i); return;
                 }
                 if (!q.linhasResposta || q.linhasResposta < 3) {
@@ -1378,13 +1504,14 @@ async function salvarQuestoesEditadasAvancado() {
                 dificuldade: q.dificuldade || 'media',
                 tags: Array.isArray(q.tags) ? q.tags : [],
                 imagens: Array.isArray(q.imagens) ? q.imagens : [],
-                temLatex: !!q.temLatex
+                temLatex: !!q.temLatex,
+                valor: Number(q.valor) || (q.tipo === 'discursiva' ? 10 : 1)
             };
             if (q._id && !String(q._id).startsWith('temp-')) base._id = q._id;
             if (_isDiscursiva(q)) {
                 base.respostaEsperada = q.respostaEsperada || '';
                 base.palavrasChave = Array.isArray(q.palavrasChave) ? q.palavrasChave : [];
-                base.pontuacaoMaxima = Number(q.pontuacaoMaxima) || 10;
+                base.pontuacaoMaxima = base.valor;
                 base.linhasResposta = Number(q.linhasResposta) || 8;
             } else {
                 base.opcoes = [...q.opcoes];
@@ -1393,23 +1520,21 @@ async function salvarQuestoesEditadasAvancado() {
             return base;
         });
 
-        // 🔥 Modo memória: propaga para todas as turmas
-        const provas = (typeof provaGerada !== 'undefined' && provaGerada && provaGerada.provasPorTurma)
-            ? provaGerada.provasPorTurma
-            : [];
+        // 🔥 CORRIGIDO: usa window.provaGerada
+        const pg = window.provaGerada;
+        const provas = (pg && pg.provasPorTurma) ? pg.provasPorTurma : [];
         if (provas.length > 0) {
             provas.forEach(p => { p.questoes = JSON.parse(JSON.stringify(questoesFinal)); });
-        } else if (typeof provaGerada !== 'undefined' && provaGerada) {
-            provaGerada.questoes = JSON.parse(JSON.stringify(questoesFinal));
+        } else if (pg) {
+            pg.questoes = JSON.parse(JSON.stringify(questoesFinal));
         }
 
-        // Marca para o nova-prova.js persistir no Salvar/Publicar
         window.questoesEditadasPendentes = JSON.parse(JSON.stringify(questoesFinal));
 
-        const ativa = provas.length > 0 ? (provas[provaGerada.turmaPreviewAtiva || 0] || provas[0]) : null;
+        const ativa = provas.length > 0 ? (provas[pg.turmaPreviewAtiva || 0] || provas[0]) : null;
         if (typeof mostrarPreviewQuestoes === 'function') {
             mostrarPreviewQuestoes(
-                ativa ? ativa.questoes : provaGerada.questoes,
+                ativa ? ativa.questoes : pg?.questoes,
                 ativa ? ativa.turmaNome : undefined
             );
         }

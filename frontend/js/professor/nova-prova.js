@@ -2,6 +2,24 @@
 // Versão multi-turma via turmasIds[] (gera 1x no backend, duplica por turma)
 // + Edição em memória: persiste no salvar/publicar, aplicando a TODAS as turmas
 
+// ============================================
+// 🔗 PONTE GLOBAL — garante que todos os scripts vejam a MESMA provaGerada
+// ============================================
+// Motivo: `let provaGerada` no topo de script clássico NÃO vira window.provaGerada.
+// Resultado: cada arquivo tinha sua PRÓPRIA cópia isolada, e publicarProva() abortava.
+// Solução: sempre ler/escrever via window.provaGerada.
+// ============================================
+if (typeof window.provaGerada === 'undefined') {
+    window.provaGerada = null;
+}
+
+function _getProvaGerada() {
+    return window.provaGerada;
+}
+function _setProvaGerada(novo) {
+    window.provaGerada = novo;
+}
+
 function mudarTipoProva() {
     const tipoProva = document.getElementById('tipoProva').value;
     const secaoAnexos = document.getElementById('secaoAnexos');
@@ -85,39 +103,44 @@ function montarComposicaoQuestoes(quantidadeTotal, quantidadeDiscursivas) {
     };
 }
 
-// Normaliza resposta do backend (aceita formato antigo e novo)
+// Normaliza resposta do backend (aceita formato antigo e novo) — MAIS TOLERANTE
 function normalizarRespostaProva(data) {
     const provasPorTurma = [];
 
-    // Formato NOVO (com duplicação): data.provas[]
+    // Caso 1: multi-turma — data.provas[] (formato NOVO)
     if (Array.isArray(data.provas) && data.provas.length > 0) {
         data.provas.forEach(p => {
+            const provaId = p.id || p.provaId || p._id || p.prova_id;
+            if (!provaId) {
+                console.warn('⚠️ Item de data.provas sem id/provaId:', p);
+                return;
+            }
             provasPorTurma.push({
-                turmaId: p.turmaId,
-                turmaNome: p.turmaNome || p.turmaId,
-                provaId: p.id || p.provaId,
+                turmaId: p.turmaId || p.turma_id || null,
+                turmaNome: p.turmaNome || p.turma_nome || p.turmaId || 'Turma',
+                provaId,
                 titulo: p.titulo,
                 codigo: p.codigo,
-                questoes: data.questoes || []   // mesmas questões para todas
+                questoes: p.questoes || data.questoes || []
             });
         });
-        return provasPorTurma;
+        if (provasPorTurma.length > 0) return provasPorTurma;
     }
 
-    // Formato ANTIGO (1 prova só): data.prova / data.provaId
-    const provaId = data.provaId || data.prova?.id || data.prova?._id;
-    const turmaId = data.prova?.turmaId;
-    const turmaNome = data.prova?.turmaNome || turmaId;
-    const questoes = data.questoes || data.prova?.questoes || [];
+    // Caso 2: 1 prova só — data.provaId / data.prova (formato ANTIGO)
+    const provaId = data.provaId
+        || data.prova?.id
+        || data.prova?._id
+        || data.prova?.provaId;
 
     if (provaId) {
         provasPorTurma.push({
-            turmaId,
-            turmaNome: turmaNome || 'Turma',
+            turmaId: data.prova?.turmaId || data.turmaId || null,
+            turmaNome: data.prova?.turmaNome || data.turmaNome || 'Turma',
             provaId,
-            titulo: data.prova?.titulo,
-            codigo: data.prova?.codigo,
-            questoes
+            titulo: data.prova?.titulo || data.titulo,
+            codigo: data.prova?.codigo || data.codigo,
+            questoes: data.questoes || data.prova?.questoes || []
         });
     }
 
@@ -214,18 +237,19 @@ function mostrarPreviewQuestoes(questoes, tituloSecao) {
     }).join('');
 
     // Seletor de turma (quando há múltiplas provas no banco)
-    const multiplas = provaGerada && provaGerada.provasPorTurma && provaGerada.provasPorTurma.length > 1;
-    const indiceAtivo = provaGerada?.turmaPreviewAtiva || 0;
+    const pg = window.provaGerada;
+    const multiplas = pg && pg.provasPorTurma && pg.provasPorTurma.length > 1;
+    const indiceAtivo = pg?.turmaPreviewAtiva || 0;
     const seletorHTML = multiplas ? `
         <div id="seletorTurmaPreview" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:20px; padding:12px; background:#eef2ff; border-radius:8px; border:1px solid #c7d2fe;">
             <span style="font-weight:600; color:#3730a3; align-self:center; margin-right:8px;"><i class="fas fa-users"></i> Turmas:</span>
-            ${provaGerada.provasPorTurma.map((p, i) => `
+            ${pg.provasPorTurma.map((p, i) => `
                 <button type="button"
                         data-index="${i}"
                         class="btn-turma-preview"
                         style="padding:6px 14px; border-radius:16px; border:2px solid ${i === indiceAtivo ? '#4f46e5' : '#c7d2fe'}; background:${i === indiceAtivo ? '#4f46e5' : 'white'}; color:${i === indiceAtivo ? 'white' : '#3730a3'}; cursor:pointer; font-size:0.85rem; font-weight:600;"
                         onclick="trocarTurmaPreview(${i})">
-                    ${p.turmaNome || p.turmaId} (${p.questoes.length})
+                    ${p.turmaNome || p.turmaId} (${(p.questoes || []).length})
                 </button>
             `).join('')}
         </div>
@@ -253,10 +277,11 @@ function mostrarPreviewQuestoes(questoes, tituloSecao) {
 
 // Troca a turma exibida no preview
 window.trocarTurmaPreview = function (index) {
-    if (!provaGerada || !provaGerada.provasPorTurma) return;
-    const p = provaGerada.provasPorTurma[index];
+    const pg = window.provaGerada;
+    if (!pg || !pg.provasPorTurma) return;
+    const p = pg.provasPorTurma[index];
     if (!p) return;
-    provaGerada.turmaPreviewAtiva = index;
+    pg.turmaPreviewAtiva = index;
     mostrarPreviewQuestoes(p.questoes, p.turmaNome || p.turmaId);
 };
 
@@ -266,7 +291,6 @@ window.trocarTurmaPreview = function (index) {
 async function persistirQuestoesEditadas(token, provas) {
     if (!Array.isArray(provas) || provas.length === 0) return;
 
-    // Se o editor não mexeu em nada, não faz nada
     const questoesEditadas = window.questoesEditadasPendentes;
     if (!questoesEditadas) return;
 
@@ -314,16 +338,18 @@ async function persistirQuestoesEditadas(token, provas) {
 // SALVAR COMO RASCUNHO (itera sobre todas as provas)
 // ============================================
 async function salvarComoRascunho() {
-    if (!provaGerada) {
+    const pg = window.provaGerada;
+    if (!pg) {
         mostrarAlerta('mostrarAlertaGeralProva', '⚠️ Nenhuma prova válida para salvar', 'info');
         return;
     }
 
-    const provasParaSalvar = (provaGerada.provasPorTurma && provaGerada.provasPorTurma.length > 0)
-        ? provaGerada.provasPorTurma
-        : (provaGerada.id ? [{ provaId: provaGerada.id, turmaNome: provaGerada.titulo }] : []);
+    const provasParaSalvar = (pg.provasPorTurma && pg.provasPorTurma.length > 0)
+        ? pg.provasPorTurma
+        : (pg.id ? [{ provaId: pg.id, turmaNome: pg.titulo }] : []);
 
     if (provasParaSalvar.length === 0 || !provasParaSalvar.every(p => p.provaId)) {
+        console.error('❌ [salvarComoRascunho] Provas inválidas:', provasParaSalvar);
         mostrarAlerta('mostrarAlertaGeralProva', '⚠️ Nenhuma prova válida para salvar', 'info');
         return;
     }
@@ -336,7 +362,6 @@ async function salvarComoRascunho() {
 
     const token = localStorage.getItem('auth_token');
 
-    // 🔥 Persiste edições do editor avançado (se houver) em todas as turmas
     try {
         await persistirQuestoesEditadas(token, provasParaSalvar);
     } catch (err) {
@@ -377,11 +402,13 @@ async function salvarComoRascunho() {
 
             document.getElementById('formNovaProva').reset();
             document.getElementById('previewQuestoes').style.display = 'none';
-            arquivosOriginaisParaRegeneracao = [];
-            arquivosParaUpload = [];
-            anexos = [];
-            atualizarListaAnexos();
-            provaGerada = null;
+            if (typeof arquivosOriginaisParaRegeneracao !== 'undefined') arquivosOriginaisParaRegeneracao = [];
+            if (typeof arquivosParaUpload !== 'undefined') arquivosParaUpload = [];
+            if (typeof anexos !== 'undefined') {
+                anexos = [];
+                if (typeof atualizarListaAnexos === 'function') atualizarListaAnexos();
+            }
+            window.provaGerada = null;
             window.questoesEditadasPendentes = null;
 
             setTimeout(() => {
@@ -404,17 +431,32 @@ async function salvarComoRascunho() {
 // PUBLICAR (itera sobre todas as provas)
 // ============================================
 async function publicarProva() {
-    if (!provaGerada) {
+    console.log('🔔 [publicarProva] Iniciando...');
+    const pg = window.provaGerada;
+    console.log('🔔 [publicarProva] window.provaGerada =', pg);
+
+    if (!pg) {
+        console.error('❌ [publicarProva] window.provaGerada é null/undefined!');
         mostrarAlerta('mostrarAlertaGeralProva', '⚠️ Nenhuma prova válida para publicar', 'info');
         return;
     }
 
-    const provasParaPublicar = (provaGerada.provasPorTurma && provaGerada.provasPorTurma.length > 0)
-        ? provaGerada.provasPorTurma
-        : (provaGerada.id ? [{ provaId: provaGerada.id, turmaNome: provaGerada.titulo }] : []);
+    const provasParaPublicar = (pg.provasPorTurma && pg.provasPorTurma.length > 0)
+        ? pg.provasPorTurma
+        : (pg.id ? [{ provaId: pg.id, turmaNome: pg.titulo }] : []);
 
-    if (provasParaPublicar.length === 0 || !provasParaPublicar.every(p => p.provaId)) {
+    console.log('🔔 [publicarProva] provasParaPublicar =', provasParaPublicar);
+
+    if (provasParaPublicar.length === 0) {
+        console.error('❌ [publicarProva] Nenhuma prova em provasPorTurma');
         mostrarAlerta('mostrarAlertaGeralProva', '⚠️ Nenhuma prova válida para publicar', 'info');
+        return;
+    }
+
+    const semId = provasParaPublicar.filter(p => !p.provaId);
+    if (semId.length > 0) {
+        console.error('❌ [publicarProva] Provas SEM provaId:', semId);
+        mostrarAlerta('mostrarAlertaGeralProva', `❌ ${semId.length} prova(s) sem ID válido. Regenere a prova.`, 'error');
         return;
     }
 
@@ -427,10 +469,10 @@ async function publicarProva() {
 
     const token = localStorage.getItem('auth_token');
 
-    // 🔥 Persiste edições do editor avançado (se houver) em todas as turmas
     try {
         await persistirQuestoesEditadas(token, provasParaPublicar);
     } catch (err) {
+        console.error('❌ [publicarProva] Erro ao persistir edições:', err);
         mostrarAlerta('mostrarAlertaGeralProva', `❌ Erro ao aplicar edições: ${err.message}`, 'error');
         if (btnPublicar) {
             btnPublicar.innerHTML = originalText || '<i class="fas fa-paper-plane"></i> Publicar para Turma';
@@ -458,70 +500,14 @@ async function publicarProva() {
 
             if (data.success) {
                 sucessos.push(p);
-
-                // Notificações (por prova/turma)
-                try {
-                    const rp = await fetch(`/api/provas/${p.provaId}`, {
-                        headers: { 'Authorization': `Bearer ${token}` }
-                    });
-                    const dp = await rp.json();
-                    const provaCompleta = dp.success ? dp.prova : null;
-
-                    if (provaCompleta && provaCompleta.turmaId) {
-                        const turmaRes = await fetch(`/api/turmas/${provaCompleta.turmaId}`, {
-                            headers: { 'Authorization': `Bearer ${token}` }
-                        });
-                        const turmaData = await turmaRes.json();
-                        const turma = turmaData.success ? turmaData.turma : null;
-
-                        if (turma && turma.alunos && turma.alunos.length > 0) {
-                            const configRes = await fetch('/api/admin/configuracoes', {
-                                headers: { 'Authorization': `Bearer ${token}` }
-                            }).catch(() => ({ json: () => ({ configuracoes: { notificacoes: { push: false } } }) }));
-                            const configData = await configRes.json();
-                            const pushAtivado = configData.configuracoes?.notificacoes?.push === true;
-
-                            for (const aluno of turma.alunos) {
-                                try {
-                                    const alunoId = aluno._id || aluno.id;
-                                    await fetch('/api/notificacoes', {
-                                        method: 'POST',
-                                        headers: {
-                                            'Authorization': `Bearer ${token}`,
-                                            'Content-Type': 'application/json'
-                                        },
-                                        body: JSON.stringify({
-                                            usuarioId: alunoId,
-                                            tipo: 'sistema',
-                                            titulo: '📝 Nova Prova Publicada',
-                                            mensagem: `A prova "${provaCompleta.titulo}" foi publicada na turma ${turma.nome}.`,
-                                            icone: '📚',
-                                            cor: '#10b981',
-                                            link: `/aluno.html`,
-                                            prioridade: 3,
-                                            dados: {
-                                                provaId: p.provaId,
-                                                provaTitulo: provaCompleta.titulo,
-                                                turmaId: turma._id,
-                                                turmaNome: turma.nome,
-                                                tipo: 'nova_prova'
-                                            }
-                                        })
-                                    });
-                                } catch (alunoError) {
-                                    console.error('Erro ao notificar aluno:', alunoError);
-                                }
-                            }
-                        }
-                    }
-                } catch (notifError) {
-                    console.warn('Erro ao notificar alunos:', notifError);
-                }
+                console.log(`✅ Prova ${p.provaId} publicada com sucesso!`);
             } else {
-                falhas.push({ ...p, erro: data.error || 'Erro ao publicar' });
+                falhas.push({ ...p, erro: data.error || 'Erro desconhecido ao publicar' });
+                console.warn(`⚠️ Falha ao publicar ${p.provaId}:`, data.error);
             }
         } catch (err) {
             falhas.push({ ...p, erro: err.message });
+            console.error(`❌ Erro de rede ao publicar ${p.provaId}:`, err);
         }
     }
 
@@ -534,11 +520,15 @@ async function publicarProva() {
 
             document.getElementById('formNovaProva').reset();
             document.getElementById('previewQuestoes').style.display = 'none';
-            arquivosOriginaisParaRegeneracao = [];
-            arquivosParaUpload = [];
-            anexos = [];
-            atualizarListaAnexos();
-            provaGerada = null;
+
+            if (typeof arquivosOriginaisParaRegeneracao !== 'undefined') arquivosOriginaisParaRegeneracao = [];
+            if (typeof arquivosParaUpload !== 'undefined') arquivosParaUpload = [];
+            if (typeof anexos !== 'undefined') {
+                anexos = [];
+                if (typeof atualizarListaAnexos === 'function') atualizarListaAnexos();
+            }
+
+            window.provaGerada = null;
             window.questoesEditadasPendentes = null;
 
             setTimeout(() => {
@@ -562,7 +552,8 @@ async function publicarProva() {
 // REGENERAR (1 POST com turmasIds[] + deleta as antigas)
 // ============================================
 async function regenerarProva() {
-    if (!provaGerada) {
+    const pg = window.provaGerada;
+    if (!pg) {
         mostrarAlerta('mostrarAlertaGeralProva', '⚠️ Nenhuma prova para regenerar', 'info');
         return;
     }
@@ -589,12 +580,11 @@ async function regenerarProva() {
     if (btnRegenerar) btnRegenerar.disabled = true;
 
     const token = localStorage.getItem('auth_token');
-    const provasAntigas = (provaGerada.provasPorTurma && provaGerada.provasPorTurma.length > 0)
-        ? [...provaGerada.provasPorTurma]
-        : (provaGerada.id ? [{ provaId: provaGerada.id, turmaId: null }] : []);
+    const provasAntigas = (pg.provasPorTurma && pg.provasPorTurma.length > 0)
+        ? [...pg.provasPorTurma]
+        : (pg.id ? [{ provaId: pg.id, turmaId: null }] : []);
 
     try {
-        // Turmas: preferência para as selecionadas no form; fallback para as provas antigas
         const checkboxesTurmas = document.querySelectorAll('input[name="turmasSelecionadas"]:checked');
         let turmasSelecionadas = Array.from(checkboxesTurmas).map(cb => cb.value).filter(Boolean);
 
@@ -638,16 +628,15 @@ async function regenerarProva() {
             dataLimite: dataLimiteEnviar,
             horarioInicio: document.getElementById('horarioInicio').value,
             horarioTermino: document.getElementById('horarioTermino').value,
-            turmasIds: turmasSelecionadas   // 🔥 backend gera 1x e duplica
+            turmasIds: turmasSelecionadas
         };
 
-        // Reconstrói anexos se for ENEM
         if (tipoProva === 'enem') {
-            if (arquivosOriginaisBackup.length > 0) {
+            if (typeof arquivosOriginaisBackup !== 'undefined' && arquivosOriginaisBackup.length > 0) {
                 arquivosParaUpload = [...arquivosOriginaisBackup];
             }
             basePayload.anexos = [];
-            if (typeof processarAnexosParaEnvio === 'function' && arquivosParaUpload.length > 0) {
+            if (typeof processarAnexosParaEnvio === 'function' && typeof arquivosParaUpload !== 'undefined' && arquivosParaUpload.length > 0) {
                 try {
                     const todosAnexos = await processarAnexosParaEnvio();
                     basePayload.anexosData = JSON.stringify(todosAnexos);
@@ -679,7 +668,6 @@ async function regenerarProva() {
             throw new Error(data.error || 'Erro ao regenerar prova');
         }
 
-        // Deleta as provas antigas
         for (const p of provasAntigas) {
             if (!p.provaId) continue;
             try {
@@ -693,15 +681,13 @@ async function regenerarProva() {
             }
         }
 
-        // Atualiza provaGerada
         const provasPorTurma = normalizarRespostaProva(data);
-        provaGerada = {
+        window.provaGerada = {
             titulo: titulo,
             provasPorTurma,
             turmaPreviewAtiva: 0
         };
 
-        // Regenerar invalida edições pendentes
         window.questoesEditadasPendentes = null;
 
         const questoesExibir = provasPorTurma[0]?.questoes || [];
@@ -892,7 +878,6 @@ document.addEventListener('DOMContentLoaded', function () {
                 return;
             }
 
-            // Valida se ao menos uma turma existe e tem alunos
             const turmasValidas = turmasSelecionadas.filter(turmaId => {
                 const t = (typeof turmasProfessor !== 'undefined')
                     ? turmasProfessor.find(x => x.id === turmaId)
@@ -947,7 +932,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 horarioInicio: document.getElementById('horarioInicio').value,
                 horarioTermino: document.getElementById('horarioTermino').value,
                 anexos: tipoProva === 'enem' ? anexos : [],
-                turmasIds: turmasValidas   // 🔥 1 requisição → N provas no banco
+                turmasIds: turmasValidas
             };
 
             if (tipoProva === 'adaptada') {
@@ -966,7 +951,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 let response;
 
                 if (tipoProva === 'enem') {
-                    arquivosOriginaisBackup = [...arquivosParaUpload];
+                    if (typeof arquivosOriginaisBackup !== 'undefined') {
+                        arquivosOriginaisBackup = [...arquivosParaUpload];
+                    }
                     const todosAnexos = (typeof processarAnexosParaEnvio === 'function')
                         ? await processarAnexosParaEnvio()
                         : [];
@@ -986,7 +973,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     formDataObj.append('horarioInicio', basePayload.horarioInicio);
                     formDataObj.append('horarioTermino', basePayload.horarioTermino);
                     formDataObj.append('anexosData', JSON.stringify(todosAnexos.length > 0 ? todosAnexos : []));
-                    formDataObj.append('turmasIds', JSON.stringify(turmasValidas));   // 🔥
+                    formDataObj.append('turmasIds', JSON.stringify(turmasValidas));
 
                     response = await fetch(`/api/turmas/${turmasValidas[0]}/prova-v2`, {
                         method: 'POST',
@@ -1019,13 +1006,12 @@ document.addEventListener('DOMContentLoaded', function () {
                         throw new Error('Backend não retornou nenhuma prova');
                     }
 
-                    provaGerada = {
+                    window.provaGerada = {
                         titulo: titulo,
                         provasPorTurma,
                         turmaPreviewAtiva: 0
                     };
 
-                    // Nova prova gerada → limpa edições pendentes anteriores
                     window.questoesEditadasPendentes = null;
 
                     const questoesExibir = provasPorTurma[0].questoes;

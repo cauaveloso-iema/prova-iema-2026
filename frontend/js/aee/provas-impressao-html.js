@@ -10,6 +10,117 @@
 (function () {
     'use strict';
 
+    // ============================================
+    // ANÁLISE DOS DADOS DA PROVA
+    // Tudo que a impressão precisa saber é calculado AQUI, a partir das questões
+    // exatamente como estão salvas agora (inclusive depois de edições):
+    //   - tipo de cada questão (objetiva / discursiva);
+    //   - quantas alternativas cada questão tem;
+    //   - se a prova é adaptada (TODAS as objetivas com exatamente 3 alternativas);
+    //   - quantas letras e quantas colunas o cartão-resposta terá.
+    // Assim a prova impressa e o cartão nunca ficam diferentes das questões reais.
+    // ============================================
+    const IMPRESSAO_LETRAS = 'ABCDEFGHIJ'.split('');
+    const IMPRESSAO_MAX_LINHAS_POR_COLUNA_CARTAO = 20;
+    const IMPRESSAO_MAX_COLUNAS_CARTAO = 3;
+
+    function escHtmlImpressao(valor) {
+        return String(valor ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function textoOpcaoImpressao(op) {
+        if (op === null || op === undefined) return '';
+        if (typeof op === 'object') {
+            return String(op.texto ?? op.text ?? op.descricao ?? op.conteudo ?? op.label ?? '').trim();
+        }
+        return String(op).trim();
+    }
+
+    // Escapa HTML (evita "x < 3" quebrar a página) e mantém quebras de linha
+    // e um conjunto mínimo de formatação (<b>, <i>, <u>, <sub>, <sup>, <br>).
+    function textoSeguroImpressao(valor) {
+        return escHtmlImpressao(valor)
+            .replace(/\r?\n/g, '<br>')
+            .replace(/&lt;br\s*\/?&gt;/gi, '<br>')
+            .replace(/&lt;(\/?)(b|strong|i|em|u|sub|sup)&gt;/gi, '<$1$2>');
+    }
+
+    // Remove "A)", "(A)", "A.", "A -", "A:" do início, só quando a letra bate com a posição
+    function removerPrefixoLetraImpressao(texto, letra) {
+        return String(texto)
+            .replace(new RegExp('^\\s*(?:\\(\\s*' + letra + '\\s*\\)|' + letra + '\\s*[\\)\\.\\-:])\\s*', 'i'), '')
+            .trim();
+    }
+
+    function normalizarQuestaoImpressao(q, indice) {
+        q = q || {};
+
+        // Aceita os nomes de campo antigos e novos para as alternativas
+        const candidatos = [q.opcoes, q.options, q.alternativas, q.alternatives];
+        let brutas = candidatos.find(c => (Array.isArray(c) && c.length > 0) || (typeof c === 'string' && c.trim())) || [];
+        if (typeof brutas === 'string') brutas = brutas.split('\n');
+
+        const opcoes = brutas.map(textoOpcaoImpressao).slice(0, IMPRESSAO_LETRAS.length);
+        // alternativa vazia no FIM (sobra de edição) é descartada; no meio é mantida para não deslocar as letras
+        while (opcoes.length > 0 && opcoes[opcoes.length - 1] === '') opcoes.pop();
+
+        const tipoTxt = (q.tipo || q.tipoQuestao || '').toString().toLowerCase();
+        const tipoDiscursivo = ['discursiva', 'dissertativa', 'aberta'].includes(tipoTxt);
+        const tipoObjetivo = ['multipla_escolha', 'multipla escolha', 'objetiva', 'enem'].includes(tipoTxt);
+        const discursiva = tipoDiscursivo || (opcoes.length === 0 && !tipoObjetivo);
+
+        return {
+            original: q,
+            numero: indice + 1,
+            tipo: discursiva ? 'discursiva' : 'objetiva',
+            opcoes: discursiva ? [] : opcoes,
+            pergunta: q.pergunta || q.enunciado || q.question || '',
+            contexto: q.contexto || q.textoBase || q.base || ''
+        };
+    }
+
+    function analisarProvaImpressao(prova, questoes) {
+        const lista = Array.isArray(questoes) ? questoes : [];
+        const itens = lista.map((q, i) => normalizarQuestaoImpressao(q, i));
+        const objetivas = itens.filter(i => i.tipo === 'objetiva');
+        const discursivas = itens.filter(i => i.tipo === 'discursiva');
+        const comOpcoes = objetivas.filter(i => i.opcoes.length > 0);
+
+        // ADAPTADA = todas as objetivas têm exatamente 3 alternativas (discursivas não contam).
+        // Sem nenhuma objetiva para analisar, usa as flags da prova.
+        const isAdaptada = comOpcoes.length > 0
+            ? comOpcoes.every(i => i.opcoes.length === 3)
+            : (prova?.tipoProva === 'adaptada' || prova?.adaptada === true || prova?.tipo === 'adaptada');
+
+        // Letras do cartão: 3 (adaptada / tudo até 3 alternativas) ou 5 (ou mais, se alguma questão tiver mais)
+        const maxOpcoes = comOpcoes.reduce((m, i) => Math.max(m, i.opcoes.length), 0);
+        let qtdLetras;
+        if (comOpcoes.length === 0) qtdLetras = isAdaptada ? 3 : 5;
+        else qtdLetras = maxOpcoes <= 3 ? 3 : Math.max(5, maxOpcoes);
+        qtdLetras = Math.min(qtdLetras, IMPRESSAO_LETRAS.length);
+
+        // Muitas questões: divide o cartão em colunas lado a lado (mantendo UM quadro com 4 marcadores)
+        const colunasCartao = Math.min(
+            IMPRESSAO_MAX_COLUNAS_CARTAO,
+            Math.max(1, Math.ceil(objetivas.length / IMPRESSAO_MAX_LINHAS_POR_COLUNA_CARTAO))
+        );
+
+        return {
+            itens,
+            objetivas,
+            discursivas,
+            isAdaptada,
+            letras: IMPRESSAO_LETRAS.slice(0, qtdLetras),
+            colunasCartao,
+            linhasPorColuna: Math.max(1, Math.ceil(objetivas.length / colunasCartao))
+        };
+    }
+
     // ============================================================================
     // PAGINAÇÃO PARA FRENTE E VERSO
     // A margem precisa ser a mesma do @page do documento montado abaixo.
@@ -448,7 +559,11 @@ ${secoes.join('\n')}
         // Blocos indivisíveis levam a classe "bloco-impressao" (usada na contagem de páginas).
         // ========================================================================
         _gerarHTMLProvaCompletaAEE(prova, questoes, qrCodeDataUrl, opcoesAdaptacao = {}, qrCodeAlunoUrl = null, alunoNome = null) {
-            const provaTitulo = prova.titulo || 'Prova sem título';
+            questoes = Array.isArray(questoes) ? questoes : [];
+        const provaTitulo = escHtmlImpressao(prova.titulo || 'Prova sem título');
+
+        // Interpreta as questões como estão salvas agora (tipos, alternativas, adaptada, colunas do cartão)
+        const analise = analisarProvaImpressao(prova, questoes);
             const logoIema = '/uploads/logo-iema.png';
             const dataFormatada = new Date().toLocaleDateString('pt-BR', {
                 day: '2-digit',
@@ -457,13 +572,13 @@ ${secoes.join('\n')}
             });
 
             const totalQuestoes = questoes.length;
-            const turmaNome = prova.turma?.nome || 'Turma não especificada';
-            const disciplina = prova.turma?.disciplina || 'Disciplina não especificada';
-            const professorNome = prova.professor?.nome || prova.professor || 'Professor';
-            const periodo = prova.periodo ? `${prova.periodo}º Período` : '1º Período';
+            const turmaNome = escHtmlImpressao(prova.turma?.nome || 'Turma não especificada');
+            const disciplina = escHtmlImpressao(prova.turma?.disciplina || 'Disciplina não especificada');
+            const professorNome = escHtmlImpressao(prova.professor?.nome || (typeof prova.professor === 'string' ? prova.professor : '') || 'Professor');
+            const periodo = prova.periodo ? `${escHtmlImpressao(prova.periodo)}º Período` : '1º Período';
 
-            const isAdaptada = prova.tipoProva === 'adaptada' || prova.adaptada === true || prova.tipo === 'adaptada';
-            const letrasUsadas = isAdaptada ? ['A', 'B', 'C'] : ['A', 'B', 'C', 'D', 'E'];
+            const isAdaptada = analise.isAdaptada;
+            const letrasUsadas = analise.letras;
 
             // 🔥 LIMPA PREFIXOS DUPLICADOS: A), (A), A., A -, A:
             // (não remove "A " sozinho, para não cortar textos que começam com o artigo "A")
@@ -490,7 +605,14 @@ ${secoes.join('\n')}
             };
 
             // Nome do aluno usado nas folhas de resposta e no rodapé
-            const nomeAluno = alunoNome || window.alunoSelecionadoNome || '';
+            const nomeAluno = escHtmlImpressao(alunoNome || window.alunoSelecionadoNome || '');
+
+        // Resumo "10 (9 objetivas + 1 discursiva)" quando a prova mistura os dois tipos
+        const nObj = analise.objetivas.length;
+        const nDisc = analise.discursivas.length;
+        const detalheQuestoes = (nObj > 0 && nDisc > 0)
+            ? ` (${nObj} objetiva${nObj > 1 ? 's' : ''} + ${nDisc} discursiva${nDisc > 1 ? 's' : ''})`
+            : '';
 
             let adaptacoesTexto = '';
             const temAdaptacoes = opcoesAdaptacao.fonteAmpliada || opcoesAdaptacao.negrito ||
@@ -518,26 +640,23 @@ ${secoes.join('\n')}
             // ============================================
             let questoesHTML = '';
 
-            questoes.forEach((questao, index) => {
-                const opcoes = questao.opcoes || [];
+            analise.itens.forEach((item, index) => {
+                // Texto-base (formato ENEM) vindo da construção da prova
+                const contextoHTML = item.contexto
+                    ? `<div class="questao-contexto">${textoSeguroImpressao(item.contexto)}</div>`
+                    : '';
 
-                // Detecção flexível de questão discursiva (igual ao admin/professor)
-                const tipoQuestao = (questao.tipo || questao.tipoQuestao || '').toString().toLowerCase();
-                const isDiscursiva = tipoQuestao === 'discursiva' ||
-                                    tipoQuestao === 'dissertativa' ||
-                                    tipoQuestao === 'aberta' ||
-                                    (opcoes.length === 0 && !questao.alternativas);
-
-                if (isDiscursiva) {
+                if (item.tipo === 'discursiva') {
                     // ===== QUESTÃO DISCURSIVA =====
                     questoesHTML += `
                     <div class="questao-discursiva-container bloco-impressao">
                         <div class="questao-print questao-discursiva">
                             <div class="questao-numero">
                                 Questão ${index + 1} (Discursiva)
-                            </div>
-                            <div class="questao-texto">
-                                <strong>${questao.pergunta || 'Pergunta não disponível'}</strong>
+                                </div>
+                                ${contextoHTML}
+                                <div class="questao-texto">
+                                <strong>${textoSeguroImpressao(item.pergunta) || 'Pergunta não disponível'}</strong>
                             </div>
                             <div class="discursiva-linhas-rapidas">
                                 <div class="linha-resposta"></div>
@@ -560,18 +679,19 @@ ${secoes.join('\n')}
                 }
 
                 // ===== QUESTÃO OBJETIVA =====
-                const opcoesFormatadas = opcoes.map((opcao, optIndex) => {
-                    const letra = letrasUsadas[optIndex];
-                    return { letra, texto: limparPrefixoOpcao(opcao, letra) };
+                const opcoesFormatadas = item.opcoes.map((opcao, optIndex) => {
+                    const letra = IMPRESSAO_LETRAS[optIndex];
+                    return { letra, texto: textoSeguroImpressao(limparPrefixoOpcao(opcao, letra)) };
                 });
 
                 questoesHTML += `
                 <div class="questao-print bloco-impressao">
                     <div class="questao-numero">
                         Questão ${index + 1} ${isAdaptada ? '(Prova Adaptada - 3 alternativas)' : ''}
-                    </div>
-                    <div class="questao-texto">
-                        <strong>${questao.pergunta || 'Pergunta não disponível'}</strong>
+                        </div>
+                        ${contextoHTML}
+                        <div class="questao-texto">
+                        <strong>${textoSeguroImpressao(item.pergunta) || 'Pergunta não disponível'}</strong>
                     </div>
                     <div class="opcoes-print">
                         ${opcoesFormatadas.map(op => `
@@ -593,6 +713,68 @@ ${secoes.join('\n')}
             // CARTÃO-RESPOSTA
             // ============================================
             const gerarCartaoResposta = () => {
+
+                // Questões discursivas NÃO entram no cartão-resposta (igual ao admin/professor).
+                // Se não houver objetivas, não gera cartão.
+                if (analise.objetivas.length === 0) {
+                    return `
+                        <div style="text-align:center;padding:20px;background:#fef3c7;border-radius:8px;margin:20px 0;">
+                            <p style="color:#92400e;margin-top:8px;"><strong>Esta prova não possui questões objetivas.</strong></p>
+                            <p style="color:#92400e;font-size:0.85rem;">Não há cartão-resposta a ser preenchido.</p>
+                        </div>
+                    `;
+                }
+
+
+                // Cada linha leva o NÚMERO REAL da questão na prova e quantas alternativas ela realmente tem.
+                // Alternativas que a questão não possui (ex.: questão com 3 num cartão de 5) ficam sem bolinha.
+                const linhasCartao = analise.objetivas.map(item => ({
+                    numeroReal: item.numero,
+                    qtdOpcoes: item.opcoes.length || letrasUsadas.length
+                }));
+
+                const nColunas = analise.colunasCartao;
+                const porColuna = analise.linhasPorColuna;
+
+                const montarTabelaCartao = (linhas) => `
+                    <table style="${nColunas > 1 ? 'flex: 1; min-width: 0; ' : 'width: 100%; '}border-collapse: collapse; border: 1px solid #000;">
+                        <thead>
+                            <tr style="background: #e8e8e8;">
+                                <th style="border: 1px solid #000; padding: 6px 3px; text-align: center; font-weight: bold; font-size: 8pt; width: 35px;">Q</th>
+                                ${letrasUsadas.map(letra => `<th style="border: 1px solid #000; padding: 6px 3px; text-align: center; font-weight: bold; font-size: 8pt; width: 35px;">${letra}</th>`).join('')}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${linhas.map(({ numeroReal, qtdOpcoes }) => `
+                                <tr>
+                                    <td style="border: 1px solid #000; padding: 5px 3px; text-align: center; font-weight: bold; font-size: 8pt;">${numeroReal}</td>
+                                    ${letrasUsadas.map((_, idx) => idx < qtdOpcoes ? `
+                                        <td style="border: 1px solid #000; padding: 5px 3px; text-align: center;">
+                                            <div style="width: 12px; height: 12px; border: 1.5px solid #000; border-radius: 50%; margin: 0 auto;"></div>
+                                        </td>
+                                    ` : `
+                                        <td style="border: 1px solid #000; padding: 5px 3px; background: #e5e5e5; -webkit-print-color-adjust: exact; print-color-adjust: exact;"></td>
+                                    `).join('')}
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>`;
+
+                // 1 coluna: igual ao formato original. Várias colunas: tabelas lado a lado dentro do MESMO quadro.
+                let tabelasCartao;
+                if (nColunas > 1) {
+                    const grupos = [];
+                    for (let i = 0; i < linhasCartao.length; i += porColuna) {
+                        grupos.push(linhasCartao.slice(i, i + porColuna));
+                    }
+                    tabelasCartao = `<div style="display: flex; gap: 10px; align-items: flex-start;">${grupos.map(montarTabelaCartao).join('')}</div>`;
+                } else {
+                    tabelasCartao = montarTabelaCartao(linhasCartao);
+                }
+
+                const estiloLarguraCartao = nColunas > 1
+                    ? 'width: 100%; max-width: none;'
+                    : 'width: 85%; max-width: 650px;';
                 const qrCodeArea = qrCodeDataUrl ? `
                 <div style="text-align: center; margin-top: 10px; padding: 8px; background: #f9f9f9; border: 1px solid #ddd; border-radius: 8px; display: inline-block; width: auto;">
                     <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;">
@@ -627,32 +809,13 @@ ${secoes.join('\n')}
                         </div>
                     </div>
 
-                    <div class="cartao-resposta bloco-impressao" style="position: relative; margin: 8px auto; border: 2px solid #000; padding: 15px 12px 12px 12px; background: #fff; display: inline-block; width: 85%; box-sizing: border-box; max-width: 650px;">
+                    <div class="cartao-resposta bloco-impressao" style="position: relative; margin: 8px auto; border: 2px solid #000; padding: 15px 12px 12px 12px; background: #fff; display: inline-block; ${estiloLarguraCartao} box-sizing: border-box;">
                         <div style="position: absolute; top: 5px; left: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
                         <div style="position: absolute; top: 5px; right: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
                         <div style="position: absolute; bottom: 5px; left: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
                         <div style="position: absolute; bottom: 5px; right: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
 
-                        <table style="width: 100%; border-collapse: collapse; border: 1px solid #000;">
-                            <thead>
-                                <tr style="background: #e8e8e8;">
-                                    <th style="border: 1px solid #000; padding: 6px 3px; text-align: center; font-weight: bold; font-size: 8pt; width: 35px;">Q</th>
-                                    ${letrasUsadas.map(letra => `<th style="border: 1px solid #000; padding: 6px 3px; text-align: center; font-weight: bold; font-size: 8pt; width: 35px;">${letra}</th>`).join('')}
-                                </tr>
-                            </thead>
-                            <tbody>
-                                ${Array.from({ length: totalQuestoes }, (_, i) => `
-                                    <tr>
-                                        <td style="border: 1px solid #000; padding: 5px 3px; text-align: center; font-weight: bold; font-size: 8pt;">${i + 1}</td>
-                                        ${letrasUsadas.map(() => `
-                                            <td style="border: 1px solid #000; padding: 5px 3px; text-align: center;">
-                                                <div style="width: 12px; height: 12px; border: 1.5px solid #000; border-radius: 50%; margin: 0 auto;"></div>
-                                            </td>
-                                        `).join('')}
-                                    </tr>
-                                `).join('')}
-                            </tbody>
-                        </table>
+                        ${tabelasCartao}
                     </div>
 
                     <div class="bloco-impressao" style="display: flex; justify-content: center; align-items: center; gap: 40px; margin-top: 15px; flex-wrap: wrap;">
@@ -677,7 +840,7 @@ ${secoes.join('\n')}
                 .rascunho-area small, .instrucoes-box ul, .instrucoes-box p,
                 .student-item .label, .campo-item .campo-label, .info-linha .info-item,
                 .print-prova-info .info-linha span, .questao-print, .opcoes-print,
-                .opcao-linha .opcao-letra, .opcao-linha .opcao-texto, .print-header .student-row,
+                .opcao-linha .opcao-letra, .opcao-linha .opcao-texto, .questao-contexto, .print-header .student-row,
                 .pagina-resposta-header, .discursiva-aviso {
                     text-transform: uppercase !important;
                 }
@@ -690,6 +853,7 @@ ${secoes.join('\n')}
                 body { font-size: ${t}pt !important; }
                 .questao-texto { font-size: ${t}pt !important; }
                 .opcao-linha { font-size: ${t - 2}pt !important; }
+                .questao-contexto { font-size: ${t - 2}pt !important; }
                 .instrucoes-cartao { font-size: ${t - 5}pt !important; }
                 .rascunho-area small { font-size: ${t - 5}pt !important; }
                 .questao-numero { font-size: ${t - 2}pt !important; }
@@ -706,6 +870,7 @@ ${secoes.join('\n')}
                 body { font-size: 16pt !important; }
                 .questao-texto { font-size: 16pt !important; }
                 .opcao-linha { font-size: 14pt !important; }
+                .questao-contexto { font-size: 14pt !important; }
                 .instrucoes-cartao { font-size: 11pt !important; }
                 .rascunho-area small { font-size: 10pt !important; }
                 .questao-numero { font-size: 14pt !important; }
@@ -718,7 +883,7 @@ ${secoes.join('\n')}
 
             if (opcoesAdaptacao.negrito) {
                 cssAdaptacoes += `
-                body, .questao-texto, .opcao-linha, .instrucoes-cartao, .questao-numero,
+                body, .questao-texto, .questao-contexto, .opcao-linha, .instrucoes-cartao, .questao-numero,
                 .cartao-header h4, .print-header h1, .print-prova-info h3, .label, .campo-label,
                 .instrucoes-box h4, .info-label, .info-linha, .instrucoes-box li, .print-footer {
                     font-weight: bold !important;
@@ -736,6 +901,7 @@ ${secoes.join('\n')}
                     color: #ffffff !important;
                     border-color: #ffffff !important;
                 }
+                .questao-contexto { background: transparent !important; color: #ffffff !important; border-left-color: #ffffff !important; }
                 .underline, .campo-underline { border-bottom-color: #ffffff !important; }
                 .rascunho-linhas { background: repeating-linear-gradient(transparent, transparent 16px, #ffffff 16px, #ffffff 18px) !important; }
             `;
@@ -797,6 +963,7 @@ ${secoes.join('\n')}
                     .questao-texto { margin-bottom: 8px; margin-left: 8px; line-height: 1.35; font-size: 11pt; }
                     .opcao-linha { margin: 4px 0 4px 18px; display: flex; font-size: 10pt; line-height: 1.25; }
                     .opcao-letra { min-width: 22px; font-weight: 500; }
+                    .questao-contexto { margin: 0 0 8px 8px; padding: 6px 10px; border-left: 3px solid #999; background: #f7f7f7; font-size: 10pt; line-height: 1.35; font-style: italic; }
 
                     .rascunho-area { margin-top: 4px; border-top: 1px dashed #ccc; padding-top: 2px; }
                     .rascunho-area small { font-size: 7pt; color: #999; }
@@ -845,8 +1012,9 @@ ${secoes.join('\n')}
                         <li>Escreva seu nome de registro legível e não esqueça de assinar a lista de frequência.</li>
                         <li>Todas as anotações e cálculos devem ser feitos no caderno de prova.</li>
                         <li>Os celulares <strong>deverão ser desligados</strong> durante todo o período de realização da prova.</li>
-                        <li>Cada questão contém apenas uma alternativa correta.</li>
-                        <li>Leia e siga as instruções de preenchimento do cartão-resposta (GABARITO) abaixo.</li>
+                        ${nObj > 0 ? `<li>Cada questão objetiva contém apenas uma alternativa correta.</li>
+                        <li>Leia e siga as instruções de preenchimento do cartão-resposta (GABARITO) abaixo.</li>` : ''}
+                        ${nDisc > 0 ? `<li>As questões discursivas devem ser respondidas nas folhas de resposta correspondentes.</li>` : ''}
                     </ul>
                 </div>
 
@@ -859,7 +1027,7 @@ ${secoes.join('\n')}
                         <span class="info-item">Turma: ${turmaNome}</span>
                         <span class="info-item">Disciplina: ${disciplina}</span>
                         <span class="info-item">Professor: ${professorNome}</span>
-                        <span class="info-item">Questões: ${totalQuestoes}</span>
+                        <span class="info-item">Questões: ${totalQuestoes}${detalheQuestoes}</span>
                     </div>
                 </div>
 
@@ -872,7 +1040,7 @@ ${secoes.join('\n')}
                 <div class="print-footer bloco-impressao">
                     <p>EducaPleno - ${dataFormatada}</p>
                     <p>📱 Escaneie o QR Code para correção automática</p>
-                    <p style="font-size: 6pt;">Aluno: ${nomeAluno || '_________________'} | Turma: ${turmaNome} | Código: ${prova.codigo || 'N/A'}</p>
+                    <p style="font-size: 6pt;">Aluno: ${nomeAluno || '_________________'} | Turma: ${turmaNome} | Código: ${escHtmlImpressao(prova.codigo || 'N/A')}</p>
                 </div>
 
                 <div style="page-break-after: always;"></div>
@@ -887,22 +1055,32 @@ ${secoes.join('\n')}
         _gerarHTMLProvaFallback(prova, questoes) {
             const esc = (s) => this._escAee ? this._escAee(s) : String(s ?? '');
 
+            const analise = analisarProvaImpressao(prova, questoes);
             let questoesHtml = '';
-            questoes.forEach((q, idx) => {
+            analise.itens.forEach((item, idx) => {
+                const contexto = item.contexto
+                    ? `<div style="margin-bottom: 8px; padding: 6px 10px; border-left: 3px solid #999; background: #f7f7f7; font-style: italic;">${textoSeguroImpressao(item.contexto)}</div>`
+                    : '';
+
+                const corpo = item.tipo === 'discursiva'
+                    ? `<div style="margin: 8px 0 0 15px;">${Array.from({ length: 8 }).map(() => '<div style="border-bottom: 1px solid #999; height: 22px;"></div>').join('')}</div>`
+                    : `<div style="margin-left: 15px;">
+                        ${item.opcoes.map((op, i) => `
+                            <div style="display: flex; margin: 6px 0;">
+                                <span style="font-weight: 600; min-width: 24px;">${IMPRESSAO_LETRAS[i]})</span>
+                                <span>${textoSeguroImpressao(removerPrefixoLetraImpressao(op, IMPRESSAO_LETRAS[i]) || 'Opção não disponível')}</span>
+                            </div>
+                        `).join('')}
+                    </div>`;
+
                 questoesHtml += `
                 <div style="margin-bottom: 22px;">
                     <div style="font-weight: bold; border-bottom: 1px solid #ccc; padding-bottom: 4px; margin-bottom: 8px;">
-                        Questão ${idx + 1}
+                        Questão ${idx + 1}${item.tipo === 'discursiva' ? ' (Discursiva)' : ''}
                     </div>
-                    <div style="margin-bottom: 10px;">${q.pergunta}</div>
-                    <div style="margin-left: 15px;">
-                        ${(q.opcoes || []).map((op, i) => `
-                            <div style="display: flex; margin: 6px 0;">
-                                <span style="font-weight: 600; min-width: 24px;">${String.fromCharCode(65 + i)})</span>
-                                <span>${op}</span>
-                            </div>
-                        `).join('')}
-                    </div>
+                    ${contexto}
+                    <div style="margin-bottom: 10px;">${textoSeguroImpressao(item.pergunta)}</div>
+                    ${corpo}
                 </div>
             `;
             });

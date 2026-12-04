@@ -6,6 +6,7 @@
 (function () {
 // ============================================================================
 // EDITOR DE QUESTÕES DO ADMIN (independente, não usa arquivos do professor)
+// 🔥 Agora com atribuição de VALOR (peso/nota) por questão
 // ============================================================================
 const EditorAdmin = (function () {
 let provaGerada = null;
@@ -29,7 +30,74 @@ function _isDiscursiva(questao) {
     return questao && questao.tipo === 'discursiva';
 }
 
+// 🔥 VALOR (peso) DA QUESTÃO ---------------------------------------------
+// Mesmo padrão do backend: MC = 1, discursiva = 10.
+// A nota final da prova é normalizada para 0–10 pela soma dos valores.
+function _valorPadrao(tipo) {
+    return tipo === 'discursiva' ? 10 : 1;
+}
+
+function _clampValor(v, tipo) {
+    let n = parseFloat(String(v == null ? '' : v).replace(',', '.'));
+    if (isNaN(n) || n <= 0) n = _valorPadrao(tipo);
+    return Math.max(0.1, Math.min(100, Math.round(n * 100) / 100));
+}
+
+function _pesoTotal() {
+    return questoesParaEditar.reduce((soma, q) => {
+        const v = Number(q.valor);
+        return soma + (v > 0 ? v : _valorPadrao(q.tipo));
+    }, 0);
+}
+
+function _fmtNum(n) {
+    return String(Number(Number(n).toFixed(2))).replace('.', ',');
+}
+
+function _textoInfoValor(questao) {
+    const total = _pesoTotal();
+    const valor = Number(questao.valor) > 0 ? Number(questao.valor) : _valorPadrao(questao.tipo);
+    const pts = total > 0 ? (valor / total) * 10 : 0;
+    return `Vale ${_fmtNum(pts)} pt(s) na nota final (0–10) • peso ${_fmtNum(valor)} de ${_fmtNum(total)}`;
+}
+
+function atualizarInfoValor(index) {
+    const q = questoesParaEditar[index];
+    const el = document.getElementById(`valor-info-${index}`);
+    if (q && el) el.textContent = _textoInfoValor(q);
+}
+
+function atualizarIndicadorPeso() {
+    const el = document.getElementById('indicadorPesoTotal');
+    if (!el) return;
+    const total = _pesoTotal();
+    el.innerHTML = `<i class="fas fa-balance-scale"></i> Soma dos valores: <strong>${_fmtNum(total)}</strong>
+        <span style="color:#6b7280;">(a nota final é normalizada para 10 de acordo com o peso de cada questão)</span>`;
+}
+
+function _campoValorHTML(index, questao) {
+    return `
+        <div>
+            <label style="font-weight: 700; color: #4b5563; display: block; margin-bottom: 6px;">
+                <i class="fas fa-star"></i> Valor da questão (peso):
+            </label>
+            <input type="number" min="0.1" max="100" step="0.5" id="valor-questao-${index}" class="form-control"
+                   value="${questao.valor}"
+                   style="width: 100%; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px;">
+            <small id="valor-info-${index}" style="display:block; margin-top:6px; color:#6b7280; font-size:0.8rem;">${_textoInfoValor(questao)}</small>
+        </div>
+    `;
+}
+
 function _normalizarQuestaoParaEditor(questao, index) {
+    const tipo = questao.tipo === 'discursiva' ? 'discursiva' : 'multipla_escolha';
+
+    // 🔥 Preserva o valor vindo do backend; se não houver, usa pontuacaoMaxima (discursiva) ou o padrão
+    let valorBruto = questao.valor;
+    if (valorBruto == null && tipo === 'discursiva' && questao.pontuacaoMaxima != null) {
+        valorBruto = questao.pontuacaoMaxima;
+    }
+
     const base = {
         pergunta: questao.pergunta || '<p>Digite aqui a pergunta da questão...</p>',
         explicacao: questao.explicacao || '<p>Explique por que esta resposta está correta...</p>',
@@ -37,17 +105,18 @@ function _normalizarQuestaoParaEditor(questao, index) {
         tags: questao.tags || [],
         imagens: questao.imagens || [],
         temLatex: questao.temLatex || false,
+        valor: _clampValor(valorBruto, tipo),
         _id: questao._id || `temp-${index}`,
         ...(questao.contexto ? { contexto: questao.contexto } : {})
     };
 
-    if (questao.tipo === 'discursiva') {
+    if (tipo === 'discursiva') {
         return {
             ...base,
             tipo: 'discursiva',
             respostaEsperada: questao.respostaEsperada || '<p>Resposta esperada (modelo)...</p>',
             palavrasChave: Array.isArray(questao.palavrasChave) ? [...questao.palavrasChave] : [],
-            pontuacaoMaxima: questao.pontuacaoMaxima != null ? Number(questao.pontuacaoMaxima) : 10,
+            pontuacaoMaxima: base.valor, // 🔥 sempre igual ao valor
             linhasResposta: questao.linhasResposta != null ? Number(questao.linhasResposta) : 8
         };
     }
@@ -159,6 +228,7 @@ async function abrirEdicaoQuestoesPreview() {
                         <span style="font-weight: 600; color: #4b5563; white-space: nowrap;">Navegar:</span>
                         <div id="navegacaoQuestoes" style="display: flex; gap: 5px;"></div>
                     </div>
+                    <div id="indicadorPesoTotal" style="margin-top: 8px; font-size: 0.85rem; color: #4b5563;"></div>
                 </div>
 
                 <div id="containerEditorQuestoes" style="flex: 1; overflow-y: auto; padding: 20px;"></div>
@@ -211,6 +281,7 @@ function carregarNavegacaoQuestoes() {
     `;
 
     container.innerHTML = html;
+    atualizarIndicadorPeso();
 
     if (questoesParaEditar.length > 0) {
         setTimeout(() => mostrarQuestaoEditor(0), 100);
@@ -347,7 +418,7 @@ function _renderEditorDiscursiva(index, questao) {
     return `
         <div style="background: #fffbeb; border: 1px solid #fcd34d; border-radius: 8px; padding: 10px 15px; margin-bottom: 20px; color: #92400e; font-size: 0.9rem;">
             <i class="fas fa-pen-fancy"></i>
-            <strong> Questão discursiva:</strong> o aluno responderá com texto livre. Você fará a correção depois, atribuindo pontos a cada resposta.
+            <strong> Questão discursiva:</strong> o aluno responderá com texto livre. Você fará a correção depois, atribuindo pontos a cada resposta (até o valor da questão).
         </div>
         <div style="margin-bottom: 30px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
@@ -378,14 +449,7 @@ function _renderEditorDiscursiva(index, questao) {
                        value="${questao.linhasResposta || 8}"
                        style="width: 100%; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px;">
             </div>
-            <div>
-                <label style="font-weight: 700; color: #4b5563; display: block; margin-bottom: 6px;">
-                    <i class="fas fa-star"></i> Pontuação máxima:
-                </label>
-                <input type="number" min="1" max="100" id="pontuacaoMaxima-${index}" class="form-control"
-                       value="${questao.pontuacaoMaxima || 10}"
-                       style="width: 100%; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: 6px;">
-            </div>
+            ${_campoValorHTML(index, questao)}
         </div>
         <div style="margin-bottom: 25px;">
             <label style="font-weight: 700; color: #4b5563; font-size: 1.1rem; display: block; margin-bottom: 15px;">
@@ -499,6 +563,7 @@ async function mostrarQuestaoEditor(index) {
             ${corpo}
             <div style="margin-top: 30px; padding-top: 20px; border-top: 1px solid #e5e7eb;">
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px;">
+                    ${!isDisc ? _campoValorHTML(index, questao) : ''}
                     <div>
                         <label style="display: block; margin-bottom: 8px; font-weight: 600; color: #4b5563;">
                             <i class="fas fa-chart-line"></i> Dificuldade:
@@ -561,6 +626,7 @@ async function mostrarQuestaoEditor(index) {
 
     container.innerHTML = html;
     await inicializarEditoresQuestao(index);
+    atualizarIndicadorPeso();
 
     if (typeof MathJax !== 'undefined' && MathJax.typesetPromise) {
         MathJax.typesetPromise();
@@ -627,14 +693,7 @@ async function inicializarEditoresQuestao(index) {
                     questao.linhasResposta = Math.max(3, Math.min(30, v));
                 });
             }
-            const pontInput = document.getElementById(`pontuacaoMaxima-${index}`);
-            if (pontInput) {
-                pontInput.addEventListener('input', function() {
-                    let v = parseInt(this.value, 10);
-                    if (isNaN(v)) v = 10;
-                    questao.pontuacaoMaxima = Math.max(1, Math.min(100, v));
-                });
-            }
+            // 🔥 A pontuação máxima agora é o próprio "valor da questão" (ver configurarControlesQuestao)
         } else {
             const opcoes = questao.opcoes || [];
             for (let opcaoIndex = 0; opcaoIndex < opcoes.length; opcaoIndex++) {
@@ -757,6 +816,30 @@ function configurarControlesQuestao(index) {
             }
         });
     }
+
+    // 🔥 VALOR DA QUESTÃO (vale para MC e discursiva)
+    const inputValor = document.getElementById(`valor-questao-${index}`);
+    if (inputValor) {
+        inputValor.addEventListener('input', function() {
+            const q = questoesParaEditar[index];
+            if (!q) return;
+            const n = parseFloat(String(this.value).replace(',', '.'));
+            if (isNaN(n) || n <= 0) return; // aguarda um valor válido
+            q.valor = Math.min(100, n);
+            if (_isDiscursiva(q)) q.pontuacaoMaxima = q.valor; // mantém sincronizado
+            atualizarInfoValor(index);
+            atualizarIndicadorPeso();
+        });
+        inputValor.addEventListener('blur', function() {
+            const q = questoesParaEditar[index];
+            if (!q) return;
+            q.valor = _clampValor(this.value, q.tipo);
+            if (_isDiscursiva(q)) q.pontuacaoMaxima = q.valor;
+            this.value = q.valor;
+            atualizarInfoValor(index);
+            atualizarIndicadorPeso();
+        });
+    }
 }
 
 function destruirEditoresQuestao(index) {
@@ -777,6 +860,7 @@ function adicionarNovaQuestaoEditor() {
         respostaCorreta: 0,
         explicacao: '<p>Explique por que esta resposta está correta...</p>',
         dificuldade: 'media',
+        valor: _valorPadrao('multipla_escolha'),
         tags: [], imagens: [], temLatex: false
     });
     carregarNavegacaoQuestoes();
@@ -792,7 +876,8 @@ function adicionarNovaQuestaoDiscursiva() {
         pergunta: '<p>Digite aqui a pergunta discursiva...</p>',
         respostaEsperada: '<p>Resposta esperada (modelo para correção)...</p>',
         palavrasChave: [],
-        pontuacaoMaxima: 10,
+        valor: _valorPadrao('discursiva'),
+        pontuacaoMaxima: _valorPadrao('discursiva'),
         linhasResposta: 8,
         explicacao: '<p>O que a resposta deve conter para ser considerada completa...</p>',
         dificuldade: 'media',
@@ -813,29 +898,31 @@ function alternarTipoQuestao(index) {
     if (!q) return;
 
     if (_isDiscursiva(q)) {
-        if (!confirm('Converter para múltipla escolha? A resposta esperada vira explicação.')) return;
+        if (!confirm('Converter para múltipla escolha? A resposta esperada vira explicação e o valor volta ao padrão (1).')) return;
         questoesParaEditar[index] = {
             tipo: 'multipla_escolha',
             pergunta: q.pergunta,
             explicacao: q.explicacao || (q.respostaEsperada ? `<p><strong>Resposta modelo:</strong> ${q.respostaEsperada}</p>` : ''),
             dificuldade: q.dificuldade,
+            valor: _valorPadrao('multipla_escolha'),
             tags: q.tags || [], imagens: q.imagens || [], temLatex: q.temLatex || false,
             _id: q._id,
             opcoes: ['<p>Resposta correta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>', '<p>Resposta incorreta</p>'],
             respostaCorreta: 0
         };
     } else {
-        if (!confirm('Converter para discursiva? As alternativas serão descartadas.')) return;
+        if (!confirm('Converter para discursiva? As alternativas serão descartadas e o valor volta ao padrão (10).')) return;
         questoesParaEditar[index] = {
             tipo: 'discursiva',
             pergunta: q.pergunta,
             explicacao: q.explicacao || '',
             dificuldade: q.dificuldade,
+            valor: _valorPadrao('discursiva'),
             tags: q.tags || [], imagens: q.imagens || [], temLatex: q.temLatex || false,
             _id: q._id,
             respostaEsperada: '<p>Descreva a resposta esperada...</p>',
             palavrasChave: [],
-            pontuacaoMaxima: 10,
+            pontuacaoMaxima: _valorPadrao('discursiva'),
             linhasResposta: 8
         };
     }
@@ -895,6 +982,7 @@ function atualizarNavegacaoQuestoes() {
     `;
 
     container.innerHTML = html;
+    atualizarIndicadorPeso();
 
     const questaoAtiva = document.querySelector('.editor-questao-container');
     if (questaoAtiva && questaoAtiva.id) {
@@ -928,7 +1016,7 @@ function limparEditoresQuestao(index) {
             el.parentNode.replaceChild(clone, el);
         }
     });
-    [`dificuldade-questao-${index}`, `tags-questao-${index}`].forEach(id => {
+    [`dificuldade-questao-${index}`, `tags-questao-${index}`, `valor-questao-${index}`].forEach(id => {
         const controle = document.getElementById(id);
         if (controle) controle.replaceWith(controle.cloneNode(true));
     });
@@ -1229,20 +1317,26 @@ function visualizarProvaEditada() {
         document.body.appendChild(modal);
     }
 
+    const pesoTotal = _pesoTotal();
+
     let html = '<div style="max-width:800px;margin:0 auto;padding:20px;">';
-    html += '<h2 style="color:#4b5563;margin-bottom:20px;">Pré-visualização da Prova Editada</h2>';
+    html += '<h2 style="color:#4b5563;margin-bottom:8px;">Pré-visualização da Prova Editada</h2>';
+    html += `<p style="color:#6b7280;font-size:0.9rem;margin-bottom:20px;">Soma dos valores: <strong>${_fmtNum(pesoTotal)}</strong> • a nota final é normalizada para 10.</p>`;
     questoesParaEditar.forEach((q, i) => {
         const isDisc = _isDiscursiva(q);
         const badge = isDisc
             ? '<span style="background:#f59e0b;color:white;padding:2px 8px;border-radius:10px;font-size:.75rem;margin-left:8px;">DISCURSIVA</span>'
             : '<span style="background:#4f46e5;color:white;padding:2px 8px;border-radius:10px;font-size:.75rem;margin-left:8px;">MC</span>';
+        const valorQ = Number(q.valor) > 0 ? Number(q.valor) : _valorPadrao(q.tipo);
+        const ptsFinais = pesoTotal > 0 ? (valorQ / pesoTotal) * 10 : 0;
+        const badgeValor = `<span style="background:#e0e7ff;color:#3730a3;padding:2px 8px;border-radius:10px;font-size:.75rem;margin-left:8px;">Valor ${_fmtNum(valorQ)} (${_fmtNum(ptsFinais)} pt na nota)</span>`;
         let corpo = '';
         if (isDisc) {
             corpo = `
                 <div style="margin:15px 0;">
                     <div style="font-size:0.9rem;color:#6b7280;margin-bottom:6px;">
                         <strong>Linhas:</strong> ${q.linhasResposta || 8} &nbsp;•&nbsp;
-                        <strong>Pontuação máx.:</strong> ${q.pontuacaoMaxima || 10}
+                        <strong>Valor / pontuação máx.:</strong> ${_fmtNum(valorQ)}
                     </div>
                     ${Array.isArray(q.palavrasChave) && q.palavrasChave.length ? `<div style="font-size:0.85rem;color:#3730a3;"><strong>Palavras-chave:</strong> ${q.palavrasChave.join(', ')}</div>` : ''}
                     <div style="margin-top:10px;padding:10px;background:#f9fafb;border-left:3px solid #f59e0b;font-size:0.85rem;color:#4b5563;">
@@ -1267,7 +1361,7 @@ function visualizarProvaEditada() {
                 <h3 style="color:#4b5563;margin-bottom:15px;">
                     <span style="background:${isDisc ? '#f59e0b' : '#4f46e5'};color:white;padding:2px 10px;border-radius:12px;margin-right:10px;">${i + 1}</span>
                     ${_stripHtml(q.pergunta).substring(0, 100) || 'Pergunta'}...
-                    ${badge}
+                    ${badge}${badgeValor}
                 </h3>
                 ${corpo}
                 <div style="font-size:0.9rem;color:#6b7280;margin-top:10px;">
@@ -1312,11 +1406,6 @@ function coletarDadosQuestoesEditadas() {
                 let v = parseInt(linhasEl.value, 10);
                 questao.linhasResposta = isNaN(v) ? 8 : Math.max(3, Math.min(30, v));
             }
-            const pontEl = document.getElementById(`pontuacaoMaxima-${index}`);
-            if (pontEl) {
-                let v = parseInt(pontEl.value, 10);
-                questao.pontuacaoMaxima = isNaN(v) ? 10 : Math.max(1, Math.min(100, v));
-            }
         } else {
             const opcoes = questao.opcoes || [];
             for (let oi = 0; oi < opcoes.length; oi++) {
@@ -1324,6 +1413,12 @@ function coletarDadosQuestoesEditadas() {
                 if (el) questao.opcoes[oi] = el.innerHTML;
             }
         }
+
+        // 🔥 VALOR da questão (MC e discursiva). Se o campo não está na tela, mantém o do modelo.
+        const valorEl = document.getElementById(`valor-questao-${index}`);
+        if (valorEl) questao.valor = _clampValor(valorEl.value, questao.tipo);
+        else questao.valor = _clampValor(questao.valor, questao.tipo);
+        if (isDisc) questao.pontuacaoMaxima = questao.valor;
 
         const explEl = document.getElementById(`editor-explicacao-${index}`);
         if (explEl) questao.explicacao = explEl.innerHTML;
@@ -1350,14 +1445,15 @@ async function salvarQuestoesEditadasAvancado() {
                 mostrarAlertaEditor(`❌ Questão ${i + 1}: pergunta inválida (mín. 5).`, 'error');
                 mostrarQuestaoEditor(i); return;
             }
+            // 🔥 valor obrigatório e > 0 para qualquer tipo
+            if (!q.valor || q.valor <= 0 || q.valor > 100) {
+                mostrarAlertaEditor(`❌ Questão ${i + 1}: valor inválido (entre 0,1 e 100).`, 'error');
+                mostrarQuestaoEditor(i); return;
+            }
             if (_isDiscursiva(q)) {
                 const respLimpa = _stripHtml(q.respostaEsperada || '');
                 if (!respLimpa || respLimpa.length < 5) {
                     mostrarAlertaEditor(`❌ Questão ${i + 1}: resposta esperada inválida.`, 'error');
-                    mostrarQuestaoEditor(i); return;
-                }
-                if (!q.pontuacaoMaxima || q.pontuacaoMaxima < 1) {
-                    mostrarAlertaEditor(`❌ Questão ${i + 1}: pontuação inválida.`, 'error');
                     mostrarQuestaoEditor(i); return;
                 }
                 if (!q.linhasResposta || q.linhasResposta < 3) {
@@ -1383,11 +1479,13 @@ async function salvarQuestoesEditadasAvancado() {
         }
 
         const questoesFinal = questoesParaEditar.map(q => {
+            const valor = _clampValor(q.valor, q.tipo);
             const base = {
                 tipo: q.tipo,
                 pergunta: q.pergunta,
                 explicacao: q.explicacao || '',
                 dificuldade: q.dificuldade || 'media',
+                valor, // 🔥 enviado ao backend (PUT /api/provas/:id/questoes preserva)
                 tags: Array.isArray(q.tags) ? q.tags : [],
                 imagens: Array.isArray(q.imagens) ? q.imagens : [],
                 temLatex: !!q.temLatex
@@ -1398,7 +1496,7 @@ async function salvarQuestoesEditadasAvancado() {
             if (_isDiscursiva(q)) {
                 base.respostaEsperada = (q.respostaEsperada || '').trim();
                 base.palavrasChave = Array.isArray(q.palavrasChave) ? q.palavrasChave : [];
-                base.pontuacaoMaxima = Number(q.pontuacaoMaxima) || 10;
+                base.pontuacaoMaxima = valor; // 🔥 sempre igual ao valor
                 base.linhasResposta = Number(q.linhasResposta) || 8;
             } else {
                 base.opcoes = q.opcoes.map(o => String(o).trim());
@@ -2854,7 +2952,7 @@ window.__adminSimplesMixins['provas-criar'] = {
             let discursivas = 0;
             if (composicao === 'discursiva') discursivas = quantidade;
             if (composicao === 'mista') {
-                discursivas = Math.max(0, Math.min(parseInt(val('qtdDiscursivasAdmin'), 10) || 0, quantidade));
+                discursivas = Math.max(0, Math.min(parseInt(val('qtdDiscursivasAdmin'), 10) || 0, Math.max(0, quantidade - 1)));
             }
 
             let dataLimite = null;
@@ -2986,12 +3084,20 @@ window.__adminSimplesMixins['provas-criar'] = {
             const foiEditada = JSON.stringify(gerada.questoes) !== gerada.questoesOriginaisJSON;
 
             const questoes = gerada.questoes.map(q => {
+                const tipoQ = q.tipo === 'discursiva' ? 'discursiva' : 'multipla_escolha';
+                // 🔥 valor (peso) da questão — padrão do backend: MC = 1, discursiva = pontuacaoMaxima ou 10
+                let valorQ = Number(q.valor);
+                if (!(valorQ > 0) && tipoQ === 'discursiva') valorQ = Number(q.pontuacaoMaxima);
+                if (!(valorQ > 0)) valorQ = tipoQ === 'discursiva' ? 10 : 1;
+
                 const base = {
-                    tipo: q.tipo === 'discursiva' ? 'discursiva' : 'multipla_escolha',
+                    tipo: tipoQ,
                     pergunta: q.pergunta,
                     explicacao: q.explicacao || '',
-                    dificuldade: q.dificuldade || 'media'
+                    dificuldade: q.dificuldade || 'media',
+                    valor: valorQ
                 };
+                if (q._id && !String(q._id).startsWith('temp-')) base._id = q._id;
                 if (q.contexto) base.contexto = q.contexto;
                 if (q.imagens) base.imagens = q.imagens;
                 if (q.tags) base.tags = q.tags;
@@ -3000,7 +3106,7 @@ window.__adminSimplesMixins['provas-criar'] = {
                 if (base.tipo === 'discursiva') {
                     base.respostaEsperada = q.respostaEsperada || '';
                     base.palavrasChave = q.palavrasChave || [];
-                    base.pontuacaoMaxima = q.pontuacaoMaxima ?? 10;
+                    base.pontuacaoMaxima = valorQ; // sempre igual ao valor
                     base.linhasResposta = q.linhasResposta ?? 8;
                 } else {
                     base.opcoes = q.opcoes;
@@ -3025,14 +3131,17 @@ window.__adminSimplesMixins['provas-criar'] = {
             const falhas = [];
 
             for (const p of gerada.provasPorTurma) {
-                const salvou = await chamar(`/api/provas/${p.provaId}/questoes`, {
-                    method: 'PUT', headers: json, body: JSON.stringify({ questoes })
-                });
-
-                // Não publica a versão antiga se houve edição e ela não foi gravada
-                if (!salvou && foiEditada) {
-                    falhas.push(p);
-                    continue;
+                // Igual ao fluxo do professor: só regrava as questões se houve edição
+                // (sem edição, o que o backend gerou é mantido intacto)
+                if (foiEditada) {
+                    const salvou = await chamar(`/api/provas/${p.provaId}/questoes`, {
+                        method: 'PUT', headers: json, body: JSON.stringify({ questoes })
+                    });
+                    // Não publica a versão antiga se a edição não foi gravada
+                    if (!salvou) {
+                        falhas.push(p);
+                        continue;
+                    }
                 }
 
                 const publicou =
@@ -3306,16 +3415,18 @@ window.__adminSimplesMixins['provas-criar'] = {
     },
 
     mostrarTabAnexoAdmin(tipo) {
-        document.querySelectorAll('#secaoAnexosAdmin .btn-filter').forEach(btn => {
-            btn.classList.remove('active');
+        // As abas usam as classes .anexo-tab / .anexo-tab-content (+ .active)
+        const btn = (typeof event !== 'undefined' && event && event.currentTarget) ? event.currentTarget : null;
+        document.querySelectorAll('#secaoAnexosAdmin .anexo-tab').forEach(b => b.classList.remove('active'));
+        if (btn && btn.classList) btn.classList.add('active');
+
+        document.querySelectorAll('#secaoAnexosAdmin .anexo-tab-content').forEach(tab => {
+            tab.classList.remove('active');
+            tab.style.display = '';
         });
-        event.currentTarget.classList.add('active');
-        
-        document.querySelectorAll('#secaoAnexosAdmin .tab-anexo-content').forEach(tab => {
-            tab.style.display = 'none';
-        });
-        
-        document.getElementById(`tab-${tipo}-admin`).style.display = 'block';
+
+        const alvo = document.getElementById(`tab-${tipo}-admin`);
+        if (alvo) { alvo.classList.add('active'); alvo.style.display = ''; }
     },
 
     handleDropAdmin(e) {
@@ -3457,6 +3568,8 @@ window.__adminSimplesMixins['provas-criar'] = {
         document.getElementById('step3')?.classList.add('active');
 
         const esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        // O editor avançado gera HTML (<p>, <strong>...). Aqui mostramos como texto limpo.
+        const txt = (s) => esc(String(s ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim());
         let html = '';
 
         questoes.forEach((q, i) => {
@@ -3473,10 +3586,10 @@ window.__adminSimplesMixins['provas-criar'] = {
                         <div class="questao-header">
                             <span class="questao-numero" style="background:#f59e0b;">Questão ${i + 1}</span>
                             <span class="questao-tipo" style="background:#fef3c7;color:#92400e;">
-                                <i class="fas fa-pen-fancy"></i> DISCURSIVA • ${q.pontuacaoMaxima ?? 10} pts
+                                <i class="fas fa-pen-fancy"></i> DISCURSIVA • ${q.valor ?? q.pontuacaoMaxima ?? 10} pts
                             </span>
                         </div>
-                        <div class="questao-pergunta">${esc(q.pergunta || q.enunciado || '')}</div>
+                        <div class="questao-pergunta">${txt(q.pergunta || q.enunciado || '')}</div>
 
                         <textarea readonly rows="${q.linhasResposta || 5}"
                             style="width:100%;padding:10px;border:2px dashed #fde68a;border-radius:8px;font-family:inherit;font-size:13px;color:#9ca3af;background:#fffbeb;resize:vertical;margin-top:10px;box-sizing:border-box;"
@@ -3485,7 +3598,7 @@ window.__adminSimplesMixins['provas-criar'] = {
                         ${q.respostaEsperada ? `
                             <details style="margin-top:10px;font-size:12px;">
                                 <summary style="cursor:pointer;color:#1e3a8a;font-weight:600;">Ver gabarito esperado</summary>
-                                <div style="margin-top:6px;padding:10px;background:#f9fafb;border-radius:8px;">${esc(q.respostaEsperada)}</div>
+                                <div style="margin-top:6px;padding:10px;background:#f9fafb;border-radius:8px;">${txt(q.respostaEsperada)}</div>
                             </details>` : ''}
 
                         ${chaves ? `<div style="margin-top:8px;font-size:11px;color:#6b7280;">Palavras-chave: ${chaves}</div>` : ''}
@@ -3504,11 +3617,11 @@ window.__adminSimplesMixins['provas-criar'] = {
                         <span class="questao-numero">Questão ${i + 1}</span>
                         <span class="questao-tipo ${tipoClass}">${tipoLabel}</span>
                     </div>
-                    <div class="questao-pergunta">${esc(q.pergunta || q.enunciado || '')}</div>
+                    <div class="questao-pergunta">${txt(q.pergunta || q.enunciado || '')}</div>
                     <div class="opcoes-preview">
                         ${(q.opcoes || []).map((opcao, idx) => `
                             <div class="opcao-preview ${idx === q.respostaCorreta ? 'correta' : ''}">
-                                ${esc(opcao)}
+                                ${txt(opcao)}
                                 ${idx === q.respostaCorreta ? ' ✓' : ''}
                             </div>
                         `).join('')}

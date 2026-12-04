@@ -60,6 +60,20 @@ async function calcularExpiracaoRascunho() {
 }
 
 // ============================================================================
+// HELPER — valor (peso) da questão. Mesmo padrão do professor.js:
+// MC = 1, discursiva = pontuacaoMaxima (ou 10) quando "valor" não existe.
+// ============================================================================
+function valorDaQuestao(q) {
+  const v = Number(q && q.valor);
+  if (v > 0) return v;
+  if (q && q.tipo === 'discursiva') {
+    const pm = Number(q.pontuacaoMaxima);
+    return pm > 0 ? pm : 10;
+  }
+  return 1;
+}
+
+// ============================================================================
 // MODELOS
 // ============================================================================
 const User = require('../models/User');
@@ -235,8 +249,7 @@ router.post('/rascunhos/limpar', authenticateToken, async (req, res) => {
 });
 
 // ============================================================================
-// 🔥 PUT /:id/questoes - Editar questões (MC e discursivas)
-// (A ROTA QUE ESTAVA FALTANDO E CAUSAVA O ERRO 404)
+// 🔥 PUT /:id/questoes - Editar questões (MC e discursivas) - CORRIGIDO
 // ============================================================================
 router.put('/:id/questoes', authenticateToken, async (req, res) => {
   try {
@@ -249,7 +262,6 @@ router.put('/:id/questoes', authenticateToken, async (req, res) => {
       return res.status(404).json({ success: false, error: 'Prova não encontrada' });
     }
 
-    // Permite Admin ou o Professor Dono (mesmo que a prova esteja publicada)
     const isAdmin = userRole === 'admin' || userRole === 'super_admin';
     const isDono = prova.userId && prova.userId.toString() === userId;
 
@@ -263,20 +275,27 @@ router.put('/:id/questoes', authenticateToken, async (req, res) => {
       return res.status(400).json({ success: false, error: 'Lista de questões inválida' });
     }
 
-    // Atualiza o status se vier no corpo
     if (publicada !== undefined) prova.publicada = Boolean(publicada);
     if (cancelada !== undefined) prova.cancelada = Boolean(cancelada);
 
-    // Normalização
     const erros = [];
     const normalizadas = questoes.map((q, i) => {
       const tipo = q.tipo === 'discursiva' ? 'discursiva' : 'multipla_escolha';
+      
+      // 🔥 CORREÇÃO: Cria o objeto base preservando o _id e adicionando o valor
       const item = {
         tipo,
         pergunta: (q.pergunta || '').trim(),
         explicacao: q.explicacao || '',
-        dificuldade: q.dificuldade || 'media'
+        dificuldade: q.dificuldade || 'media',
+        valor: q.valor != null ? Number(q.valor) : (tipo === 'discursiva' ? 10 : 1), // 🔥 Preserva o valor!
+        tags: Array.isArray(q.tags) ? q.tags : [],                                   // 🔥 Preserva tags
+        imagens: Array.isArray(q.imagens) ? q.imagens : [],                         // 🔥 Preserva imagens
+        temLatex: !!q.temLatex                                                      // 🔥 Preserva temLatex
       };
+
+      // 🔥 Preserva o _id da questão para manter o vínculo com as correções
+      if (q._id) item._id = q._id;
 
       if (!item.pergunta) erros.push(`Q${i + 1}: pergunta vazia`);
 
@@ -297,13 +316,13 @@ router.put('/:id/questoes', authenticateToken, async (req, res) => {
         item.palavrasChave = Array.isArray(q.palavrasChave) 
           ? q.palavrasChave 
           : (typeof q.palavrasChave === 'string' ? q.palavrasChave.split(',').map(s=>s.trim()) : []);
-        item.pontuacaoMaxima = q.pontuacaoMaxima != null ? Number(q.pontuacaoMaxima) : 10;
+        
+        // 🔥 Sincroniza a pontuacaoMaxima com o valor (para manter compatibilidade)
+        item.pontuacaoMaxima = item.valor; 
         item.linhasResposta = q.linhasResposta != null ? Number(q.linhasResposta) : 8;
         
         if (item.pontuacaoMaxima <= 0) erros.push(`Q${i + 1}: pontuação inválida`);
       }
-      
-      if (q._id) item._id = q._id;
 
       return item;
     });
@@ -323,6 +342,10 @@ router.put('/:id/questoes', authenticateToken, async (req, res) => {
 
     await prova.save();
 
+    // 🔥 ADICIONADO: Log para confirmar que salvou os valores
+    logger.info(`✅ Questões da prova ${provaId} atualizadas.`);
+    logger.info(`   Valores salvos: ${prova.questoes.map(q => q.valor).join(', ')}`);
+
     res.json({
       success: true,
       mensagem: 'Questões atualizadas com sucesso',
@@ -341,7 +364,7 @@ router.put('/:id/questoes', authenticateToken, async (req, res) => {
 });
 
 // ============================================================================
-// PUT /:id - Editar prova completa (Admin ou Professor Dono)
+// PUT /:id - Editar prova completa (Admin ou Professor Dono) — CORRIGIDO
 // ============================================================================
 router.put('/:id', authenticateToken, async (req, res) => {
   try {
@@ -411,7 +434,13 @@ router.put('/:id', authenticateToken, async (req, res) => {
           tipo,
           pergunta: String(q.pergunta || '').trim(),
           explicacao: q.explicacao || '',
-          dificuldade: q.dificuldade || 'media'
+          dificuldade: q.dificuldade || 'media',
+
+          // 🔥 CORREÇÃO: preservar os campos que estavam sendo perdidos no PUT
+          valor: q.valor != null ? Number(q.valor) : (tipo === 'discursiva' ? 10 : 1),
+          tags: Array.isArray(q.tags) ? q.tags : [],
+          imagens: Array.isArray(q.imagens) ? q.imagens : [],
+          temLatex: !!q.temLatex
         };
 
         const original = (q._id && antigasPorId.get(String(q._id))) || null;
@@ -424,7 +453,10 @@ router.put('/:id', authenticateToken, async (req, res) => {
             : (typeof q.palavrasChave === 'string'
                 ? q.palavrasChave.split(',').map(s => s.trim()).filter(Boolean)
                 : []);
-          normalizada.pontuacaoMaxima = Number(q.pontuacaoMaxima) > 0 ? Number(q.pontuacaoMaxima) : 10;
+          // 🔥 Sincroniza pontuacaoMaxima com valor (mantém compatibilidade)
+          normalizada.pontuacaoMaxima = Number(q.pontuacaoMaxima) > 0
+            ? Number(q.pontuacaoMaxima)
+            : normalizada.valor;
           normalizada.linhasResposta = Number(q.linhasResposta) > 0 ? Number(q.linhasResposta) : 8;
           normalizada.opcoes = undefined;
           normalizada.respostaCorreta = undefined;
@@ -447,6 +479,8 @@ router.put('/:id', authenticateToken, async (req, res) => {
       prova.questoes = questoesNormalizadas;
       prova.quantidadeQuestoes = questoesNormalizadas.length;
       prova.temDiscursivas = questoesNormalizadas.some(q => q.tipo === 'discursiva');
+
+      logger.info(`✅ Questões atualizadas. Valores: ${prova.questoes.map(q => q.valor).join(', ')}`);
     }
 
     // ===== OUTROS CAMPOS OPCIONAIS =====
@@ -514,6 +548,7 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
 
     // ---------------- CORREÇÃO ----------------
     let acertosMC = 0;
+    let pontosAutomaticos = 0;
     let totalMC = 0;
     let discursivasTotal = 0;
     let discursivasCorrigidas = 0;
@@ -521,6 +556,7 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
 
     prova.questoes.forEach((questao, index) => {
       const respostaAluno = respostas[index];
+      const valorQ = valorDaQuestao(questao);
 
       if (questao.tipo === 'discursiva') {
         discursivasTotal += 1;
@@ -532,7 +568,7 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
           const textoLower = texto.toLowerCase();
           const hits = questao.palavrasChave.filter((p) => p && textoLower.includes(String(p).toLowerCase())).length;
           const totalP = questao.palavrasChave.filter(Boolean).length || 1;
-          sugestaoPts = Math.round((hits / totalP) * (questao.pontuacaoMaxima || 10) * 10) / 10;
+          sugestaoPts = Math.round((hits / totalP) * valorQ * 10) / 10;
         }
 
         resultadoDetalhado.push({
@@ -543,7 +579,7 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
           respostaTexto: texto,
           respostaEsperada: questao.respostaEsperada || '',
           palavrasChave: questao.palavrasChave || [],
-          pontuacaoMaxima: questao.pontuacaoMaxima || 10,
+          pontuacaoMaxima: valorQ,
           pontuacaoObtida: null,
           corrigida: false,
           sugestaoIA: sugestaoPts ? { pontuacao: sugestaoPts, comentario: 'Sugestão por palavras-chave (revisar)' } : undefined
@@ -552,7 +588,7 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
         totalMC += 1;
         const idxAluno = normalizarRespostaMC(respostaAluno, questao.opcoes);
         const correto = idxAluno === questao.respostaCorreta;
-        if (correto) acertosMC += 1;
+        if (correto) { acertosMC += 1; pontosAutomaticos += valorQ; }
 
         resultadoDetalhado.push({
           questaoId: questao._id,
@@ -569,13 +605,8 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
     });
 
     const N = prova.questoes.length || 1;
-    let notaAutomatica = 0;
-    if (totalMC === N) {
-      notaAutomatica = totalMC > 0 ? (acertosMC / totalMC) * 10 : 0;
-    } else {
-      const fatia = 10 / N;
-      notaAutomatica = acertosMC * fatia;
-    }
+    const pesoTotalProva = prova.questoes.reduce((soma, q) => soma + valorDaQuestao(q), 0) || 1;
+    let notaAutomatica = (pontosAutomaticos / pesoTotalProva) * 10;
 
     const temDiscursivas = discursivasTotal > 0;
     const precisaCorrecao = temDiscursivas;
@@ -1165,7 +1196,7 @@ router.get('/:provaId/resultados', authenticateToken, async (req, res) => {
 });
 
 // ============================================================================
-// GET /:id - Detalhes completos
+// GET /:id - Detalhes completos — CORRIGIDO
 // ============================================================================
 router.get('/:id', authenticateToken, async (req, res) => {
   try {
@@ -1206,17 +1237,25 @@ router.get('/:id', authenticateToken, async (req, res) => {
       professor: prova.userId ? { nome: prova.userId.nome, email: prova.userId.email } : null
     };
 
+    // 🔥 FUNÇÃO CORRIGIDA — agora inclui "valor", "tags", "imagens" e "temLatex"
     const mapearQuestoes = (incluirGabarito) => prova.questoes.map((q, index) => {
       const base = {
         id: q._id,
         numero: index + 1,
         tipo: q.tipo || 'multipla_escolha',
         pergunta: q.pergunta,
-        dificuldade: q.dificuldade || 'media'
+        dificuldade: q.dificuldade || 'media',
+
+        // 🔥 CORREÇÃO: campos que estavam sendo OMITIDOS
+        valor: q.valor != null ? Number(q.valor) : 1,
+        tags: Array.isArray(q.tags) ? q.tags : [],
+        imagens: Array.isArray(q.imagens) ? q.imagens : [],
+        temLatex: !!q.temLatex
       };
+
       if (q.tipo === 'discursiva') {
         base.linhasResposta = q.linhasResposta || 8;
-        base.pontuacaoMaxima = q.pontuacaoMaxima || 10;
+        base.pontuacaoMaxima = q.pontuacaoMaxima != null ? Number(q.pontuacaoMaxima) : 10;
         if (incluirGabarito) {
           base.respostaEsperada = q.respostaEsperada || '';
           base.palavrasChave = q.palavrasChave || [];
@@ -1415,23 +1454,34 @@ router.post('/:id/corrigir-discursivas', authenticateToken, async (req, res) => 
       if (c && c.questaoId) mapCorr.set(String(c.questaoId), c);
     });
 
-    let somaPontosDiscursivas = 0;
+    const questaoDoDetalhe = (det) =>
+      prova.questoes.find((q) => String(q._id) === String(det.questaoId)) ||
+      prova.questoes[Number(det.questaoNumero) - 1];
+
+    const pesoTotal = prova.questoes.reduce((soma, q) => soma + valorDaQuestao(q), 0) || 1;
+
     let discursivasTotal = 0;
     let discursivasCorrigidas = 0;
+    let pontosMC = 0;
+    let pontosDisc = 0;
 
     resultado.resultadoDetalhado = (resultado.resultadoDetalhado || []).map((det) => {
-      if (det.tipo !== 'discursiva') return det;
+      const valorQ = valorDaQuestao(questaoDoDetalhe(det));
+
+      if (det.tipo !== 'discursiva') {
+        if (det.correto) pontosMC += valorQ;
+        return det;
+      }
 
       discursivasTotal += 1;
-      const chave = String(det.questaoId);
-      const corr = mapCorr.get(chave);
+      const corr = mapCorr.get(String(det.questaoId));
       if (corr) {
-        const max = det.pontuacaoMaxima || 10;
         let pts = Number(corr.pontuacaoObtida);
         if (isNaN(pts)) pts = 0;
-        pts = Math.max(0, Math.min(max, pts));
+        pts = Math.max(0, Math.min(valorQ, pts));
 
         det.pontuacaoObtida = pts;
+        det.pontuacaoMaxima = valorQ;
         det.corrigida = true;
         det.corrigidaPor = professorId;
         det.corrigidaEm = new Date();
@@ -1440,28 +1490,18 @@ router.post('/:id/corrigir-discursivas', authenticateToken, async (req, res) => 
 
       if (det.corrigida) {
         discursivasCorrigidas += 1;
-        somaPontosDiscursivas += det.pontuacaoObtida || 0;
+        const max = Number(det.pontuacaoMaxima) || valorQ;
+        pontosDisc += ((Number(det.pontuacaoObtida) || 0) / max) * valorQ;
       }
-
       return det;
     });
 
-    const N = prova.questoes.length || 1;
-    const notaAutomatica = Number(resultado.notaAutomatica || 0);
+    const notaMC = (pontosMC / pesoTotal) * 10;
+    const notaDisc = (pontosDisc / pesoTotal) * 10;
 
-    let notaDiscursivasEscalada = 0;
-    (resultado.resultadoDetalhado || []).forEach((det) => {
-      if (det.tipo === 'discursiva' && det.corrigida) {
-        const max = det.pontuacaoMaxima || 10;
-        const obtido = det.pontuacaoObtida || 0;
-        notaDiscursivasEscalada += (obtido / max) * (10 / N);
-      }
-    });
-
-    const notaTotal = Math.min(10, notaAutomatica + notaDiscursivasEscalada);
-
-    resultado.nota = Number(notaTotal.toFixed(2));
-    resultado.notaDiscursivas = Number(notaDiscursivasEscalada.toFixed(2));
+    resultado.nota = Number(Math.min(10, notaMC + notaDisc).toFixed(2));
+    resultado.notaAutomatica = Number(notaMC.toFixed(2));
+    resultado.notaDiscursivas = Number(notaDisc.toFixed(2));
     resultado.discursivasTotal = discursivasTotal;
     resultado.discursivasCorrigidas = discursivasCorrigidas;
     resultado.tipoNota = 'mista';

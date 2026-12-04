@@ -1,4 +1,11 @@
-// frontend/js/professor/provas-lista.js (extraído de index.js)
+// frontend/js/professor/provas-lista.js
+
+// ============================================
+// GARANTIA GLOBAL (evita ReferenceError se outro script não definiu ainda)
+// ============================================
+if (typeof window.provasOriginais === 'undefined') {
+    window.provasOriginais = [];
+}
 
 // ============================================
 // APLICAR FILTROS DAS PROVAS
@@ -14,8 +21,10 @@ function aplicarFiltrosProvas() {
     const busca = document.getElementById('buscaProva')?.value.toLowerCase() || '';
     
     console.log('📊 Filtros selecionados:', { status, dificuldade, tipo, periodo, turma, busca });
+
+    const lista = window.provasOriginais || [];
     
-    if (!provasOriginais || provasOriginais.length === 0) {
+    if (!lista || lista.length === 0) {
         console.log('⚠️ Nenhuma prova cadastrada');
         
         const contador = document.getElementById('resultadosFiltrados');
@@ -149,7 +158,7 @@ function aplicarFiltrosProvas() {
         return;
     }
     
-    let provasFiltradas = [...provasOriginais];
+    let provasFiltradas = [...lista];
     
     if (status !== 'todos') {
         provasFiltradas = provasFiltradas.filter(p => {
@@ -347,11 +356,13 @@ function atualizarContadoresProvas() {
     const ativas = document.getElementById('ativasCount');
     const concluidas = document.getElementById('concluidasCount');
     const rascunhos = document.getElementById('rascunhosCount');
+
+    const lista = window.provasOriginais || [];
     
-    if (total) total.textContent = provasOriginais.length;
-    if (ativas) ativas.textContent = provasOriginais.filter(p => p.status === 'ativa' && p.publicada).length;
-    if (concluidas) concluidas.textContent = provasOriginais.filter(p => p.status === 'concluida' || p.cancelada).length;
-    if (rascunhos) rascunhos.textContent = provasOriginais.filter(p => !p.publicada).length;
+    if (total) total.textContent = lista.length;
+    if (ativas) ativas.textContent = lista.filter(p => p.status === 'ativa' && p.publicada).length;
+    if (concluidas) concluidas.textContent = lista.filter(p => p.status === 'concluida' || p.cancelada).length;
+    if (rascunhos) rascunhos.textContent = lista.filter(p => !p.publicada).length;
 }
 
 function limparFiltrosProvas() {
@@ -379,16 +390,16 @@ async function carregarProvasProfessor() {
         const data = await response.json();
         
         if (data.success) {
-            provasOriginais = data.provas || [];
+            window.provasOriginais = data.provas || [];
             
-            provasOriginais = provasOriginais.map(prova => ({
+            window.provasOriginais = window.provasOriginais.map(prova => ({
                 ...prova,
                 periodo: prova.periodo || '1'
             }));
             
-            console.log(`✅ ${provasOriginais.length} provas carregadas (incluindo rascunhos)`);
+            console.log(`✅ ${window.provasOriginais.length} provas carregadas (incluindo rascunhos)`);
             console.log('📊 Distribuição por período:', 
-                provasOriginais.reduce((acc, p) => {
+                window.provasOriginais.reduce((acc, p) => {
                     acc[p.periodo] = (acc[p.periodo] || 0) + 1;
                     return acc;
                 }, {})
@@ -401,7 +412,7 @@ async function carregarProvasProfessor() {
                 }
                 
                 const turmasMap = new Map();
-                provasOriginais.forEach(p => {
+                window.provasOriginais.forEach(p => {
                     if (p.turma?.id && p.turma?.nome && !turmasMap.has(p.turma.id)) {
                         turmasMap.set(p.turma.id, p.turma.nome);
                     }
@@ -890,7 +901,7 @@ function atualizarListaProvas(provas) {
                     ` : ''}
                     
                     ${prova.publicada === false ? `
-                    <button class="btn-publicar-prova" onclick="publicarProva('${prova.id}')" style="
+                    <button class="btn-publicar-prova" onclick="publicarProvaDaLista('${prova.id}')" style="
                         background: #10b981; 
                         color: white; 
                         border: none; 
@@ -988,6 +999,59 @@ window.compartilharProva = function(codigoProva) {
         });
 };
 
+// ============================================
+// PUBLICAR PROVA — versão da LISTA (nome ÚNICO para não colidir com nova-prova.js)
+// ============================================
+// 🔥 IMPORTANTE: NÃO renomeie para "publicarProva".
+// O nome "publicarProva" é dono em nova-prova.js (multi-turma, sem provaId).
+// Aqui é a versão para publicar UMA prova individual a partir da lista.
+window.publicarProvaDaLista = async function(provaId) {
+    if (!provaId) {
+        mostrarAlerta('mostrarAlertaGeralMinhasProvas', '❌ ID da prova não encontrado.', 'error');
+        return;
+    }
+
+    if (!confirm('Deseja realmente publicar esta prova? Após publicada, os alunos poderão acessá-la.')) {
+        return;
+    }
+
+    try {
+        const token = localStorage.getItem('auth_token');
+        
+        mostrarAlerta('mostrarAlertaGeralMinhasProvas', '🚀 Publicando prova...', 'info');
+
+        // 🔥 CORREÇÃO: Seu backend usa POST na rota /api/professor/provas/:provaId/publicar
+        const response = await fetch(`/api/professor/provas/${provaId}/publicar`, {
+            method: 'POST', 
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            }
+        });
+
+        // 🔥 CORREÇÃO: Tratamento para evitar erro se a resposta não for JSON
+        const contentType = response.headers.get("content-type");
+        if (!contentType || !contentType.includes("application/json")) {
+            throw new Error(`Erro no servidor (Status: ${response.status}). Verifique o console do backend.`);
+        }
+
+        const data = await response.json();
+
+        if (data.success) {
+            mostrarAlerta('mostrarAlertaGeralMinhasProvas', `✅ ${data.message || 'Prova publicada com sucesso!'}`, 'success');
+            
+            setTimeout(() => {
+                carregarProvasProfessor();
+            }, 1500);
+        } else {
+            throw new Error(data.error || 'Erro ao publicar prova');
+        }
+    } catch (error) {
+        console.error('❌ Erro ao publicar prova:', error);
+        mostrarAlerta('mostrarAlertaGeralMinhasProvas', `❌ Erro: ${error.message}`, 'error');
+    }
+};
+
 let mostrandoRascunhos = true; // 🔥 CORREÇÃO: Inicia como true para exibir rascunhos no início
 
 function alternarRascunhos() {
@@ -1015,280 +1079,339 @@ function alternarRascunhos() {
 // ============================================
 // ORGANIZAÇÃO DOS FILTROS - VERSÃO SIMPLES E FUNCIONAL
 // ============================================
+// 🔥 CORREÇÃO CRÍTICA: todo o IIFE foi embrulhado em try/catch E cada função
+// interna tem guardas. Se `#minhas-provas` ainda não existir (DOM não pronto ou
+// outra aba ativa), nada quebra — o arquivo NÃO aborta.
+// ============================================
 (function() {
-    let filtrosOrganizados = false;
-    
-    function isMobile() {
-        return window.innerWidth < 768;
-    }
-    
-    function organizarFiltrosMobile() {
-        if (!isMobile()) {
-            restaurarFiltrosOriginal();
-            return;
+    try {
+        let filtrosOrganizados = false;
+        
+        function isMobile() {
+            return window.innerWidth < 768;
+        }
+
+        function getAbaMinhasProvas() {
+            return document.getElementById('minhas-provas');
         }
         
-        if (filtrosOrganizados) return;
-        
-        console.log('📱 Criando filtros mobile...');
-        
-        let filtrosCard = null;
-        
-        const possiveisCards = document.querySelectorAll('#minhas-provas > div');
-        for (let card of possiveisCards) {
-            if (card.querySelector('#filtroStatus') || 
-                card.querySelector('#filtroDificuldade') ||
-                card.innerHTML.includes('Filtros Inteligentes')) {
-                filtrosCard = card;
-                break;
-            }
-        }
-        
-        if (!filtrosCard) {
-            console.log('⚠️ Card não encontrado, criando novo...');
-            filtrosCard = document.createElement('div');
-            filtrosCard.style.cssText = `
-                background: white;
-                border-radius: 24px;
-                padding: 20px;
-                margin: 20px;
-                box-shadow: 0 4px 6px rgba(0,0,0,0.05);
-            `;
-            
-            const heroSection = document.querySelector('#minhas-provas .provas-hero');
-            if (heroSection) {
-                heroSection.insertAdjacentElement('afterend', filtrosCard);
-            } else {
-                document.querySelector('#minhas-provas').insertBefore(filtrosCard, document.querySelector('#minhas-provas').firstChild);
-            }
-        }
-        
-        if (!window.originalFiltrosHTML) {
-            window.originalFiltrosHTML = filtrosCard.innerHTML;
-        }
-        
-        const filtroStatus = document.getElementById('filtroStatus');
-        const filtroDificuldade = document.getElementById('filtroDificuldade');
-        const filtroTipo = document.getElementById('filtroTipo');
-        const filtroPeriodo = document.getElementById('filtroPeriodoProvas');
-        const filtroTurma = document.getElementById('filtroTurmaProvas');
-        const buscaInput = document.getElementById('buscaProva');
-        
-        filtrosCard.innerHTML = '';
-        filtrosCard.style.padding = '16px';
-        
-        const contador = document.getElementById('resultadosFiltrados');
-        const contadorValor = contador ? contador.textContent : '0';
-        
-        filtrosCard.innerHTML = `
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 2px solid #e5e7eb;">
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <i class="fas fa-filter" style="color: #4f46e5;"></i>
-                    <span style="font-weight: 700;">Filtros</span>
-                    <span id="mobileContadorFiltros" style="background: #4f46e5; color: white; padding: 2px 10px; border-radius: 20px; font-size: 12px;">${contadorValor}</span>
-                </div>
-                <button id="refreshFiltrosBtn" style="background: none; border: none; color: #6b7280; cursor: pointer;">
-                    <i class="fas fa-sync-alt"></i>
-                </button>
-            </div>
-            
-            <div class="filtro-mobile-item" data-filtro="status" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
-                <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
-                    <div><i class="fas fa-circle" style="color: #3b82f6;"></i> <strong>Status da Prova</strong></div>
-                    <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
-                </div>
-                <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
-                    <div id="status-wrapper" style="padding: 12px 0;"></div>
-                </div>
-            </div>
-            
-            <div class="filtro-mobile-item" data-filtro="dificuldade" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
-                <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
-                    <div><i class="fas fa-chart-line" style="color: #f59e0b;"></i> <strong>Dificuldade</strong></div>
-                    <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
-                </div>
-                <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
-                    <div id="dificuldade-wrapper" style="padding: 12px 0;"></div>
-                </div>
-            </div>
-            
-            <div class="filtro-mobile-item" data-filtro="tipo" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
-                <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
-                    <div><i class="fas fa-file-alt" style="color: #10b981;"></i> <strong>Tipo de Prova</strong></div>
-                    <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
-                </div>
-                <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
-                    <div id="tipo-wrapper" style="padding: 12px 0;"></div>
-                </div>
-            </div>
-            
-            <div class="filtro-mobile-item" data-filtro="periodo" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
-                <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
-                    <div><i class="fas fa-calendar-week" style="color: #8b5cf6;"></i> <strong>Período</strong></div>
-                    <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
-                </div>
-                <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
-                    <div id="periodo-wrapper" style="padding: 12px 0;"></div>
-                </div>
-            </div>
-            
-            <div class="filtro-mobile-item" data-filtro="turma" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
-                <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
-                    <div><i class="fas fa-school" style="color: #ec4899;"></i> <strong>Turma</strong></div>
-                    <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
-                </div>
-                <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
-                    <div id="turma-wrapper" style="padding: 12px 0;"></div>
-                </div>
-            </div>
-            
-            <div class="filtro-mobile-item" data-filtro="busca" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
-                <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
-                    <div><i class="fas fa-search" style="color: #6b7280;"></i> <strong>Busca Rápida</strong></div>
-                    <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
-                </div>
-                <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
-                    <div id="busca-wrapper" style="padding: 12px 0;"></div>
-                </div>
-            </div>
-            
-            <div style="margin-top: 16px; display: flex; gap: 10px;">
-                <button id="limparFiltrosMobileBtn" style="flex: 1; padding: 12px; background: #f3f4f6; border: none; border-radius: 30px; font-weight: 600; cursor: pointer;">
-                    <i class="fas fa-eraser"></i> Limpar
-                </button>
-                <button id="exportarFiltrosMobileBtn" style="flex: 1; padding: 12px; background: linear-gradient(135deg, #10b981, #059669); color: white; border: none; border-radius: 30px; font-weight: 600; cursor: pointer;">
-                    <i class="fas fa-download"></i> Exportar
-                </button>
-            </div>
-        `;
-        
-        if (filtroStatus) document.getElementById('status-wrapper').appendChild(filtroStatus.cloneNode(true));
-        if (filtroDificuldade) document.getElementById('dificuldade-wrapper').appendChild(filtroDificuldade.cloneNode(true));
-        if (filtroTipo) document.getElementById('tipo-wrapper').appendChild(filtroTipo.cloneNode(true));
-        if (filtroPeriodo) document.getElementById('periodo-wrapper').appendChild(filtroPeriodo.cloneNode(true));
-        if (filtroTurma) document.getElementById('turma-wrapper').appendChild(filtroTurma.cloneNode(true));
-        if (buscaInput) {
-            const buscaClone = buscaInput.cloneNode(true);
-            buscaClone.style.width = '100%';
-            buscaClone.style.padding = '10px';
-            buscaClone.style.border = '2px solid #e5e7eb';
-            buscaClone.style.borderRadius = '8px';
-            document.getElementById('busca-wrapper').appendChild(buscaClone);
-        }
-        
-        document.querySelectorAll('.filtro-mobile-item').forEach(item => {
-            const header = item.querySelector('.filtro-mobile-header');
-            const body = item.querySelector('.filtro-mobile-body');
-            const icon = header.querySelector('.fa-chevron-down');
-            
-            header.addEventListener('click', () => {
-                const isOpen = body.style.maxHeight !== '0px';
-                if (isOpen) {
-                    body.style.maxHeight = '0px';
-                    body.style.padding = '0 12px';
-                    if (icon) icon.style.transform = 'rotate(0deg)';
-                } else {
-                    body.style.maxHeight = body.scrollHeight + 'px';
-                    body.style.padding = '12px';
-                    if (icon) icon.style.transform = 'rotate(180deg)';
+        function organizarFiltrosMobile() {
+            try {
+                if (!isMobile()) {
+                    restaurarFiltrosOriginal();
+                    return;
                 }
-            });
-        });
-        
-        const novosSelects = filtrosCard.querySelectorAll('select');
-        novosSelects.forEach(novoSelect => {
-            const nomeOriginal = novoSelect.id;
-            if (nomeOriginal) {
-                const original = document.getElementById(nomeOriginal);
-                if (original) {
-                    novoSelect.value = original.value;
-                    novoSelect.addEventListener('change', function() {
-                        original.value = this.value;
+                
+                if (filtrosOrganizados) return;
+
+                const aba = getAbaMinhasProvas();
+                if (!aba) return; // DOM ainda não tem a aba — não faz nada
+                
+                console.log('📱 Criando filtros mobile...');
+                
+                let filtrosCard = null;
+                
+                const possiveisCards = aba.querySelectorAll(':scope > div');
+                for (let card of possiveisCards) {
+                    if (card.querySelector('#filtroStatus') || 
+                        card.querySelector('#filtroDificuldade') ||
+                        card.innerHTML.includes('Filtros Inteligentes')) {
+                        filtrosCard = card;
+                        break;
+                    }
+                }
+                
+                if (!filtrosCard) {
+                    console.log('⚠️ Card não encontrado, criando novo...');
+                    filtrosCard = document.createElement('div');
+                    filtrosCard.style.cssText = `
+                        background: white;
+                        border-radius: 24px;
+                        padding: 20px;
+                        margin: 20px;
+                        box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+                    `;
+                    
+                    const heroSection = aba.querySelector('.provas-hero');
+                    if (heroSection) {
+                        heroSection.insertAdjacentElement('afterend', filtrosCard);
+                    } else {
+                        aba.insertBefore(filtrosCard, aba.firstChild);
+                    }
+                }
+                
+                if (!window.originalFiltrosHTML) {
+                    window.originalFiltrosHTML = filtrosCard.innerHTML;
+                }
+                
+                const filtroStatus = document.getElementById('filtroStatus');
+                const filtroDificuldade = document.getElementById('filtroDificuldade');
+                const filtroTipo = document.getElementById('filtroTipo');
+                const filtroPeriodo = document.getElementById('filtroPeriodoProvas');
+                const filtroTurma = document.getElementById('filtroTurmaProvas');
+                const buscaInput = document.getElementById('buscaProva');
+                
+                filtrosCard.innerHTML = '';
+                filtrosCard.style.padding = '16px';
+                
+                const contador = document.getElementById('resultadosFiltrados');
+                const contadorValor = contador ? contador.textContent : '0';
+                
+                filtrosCard.innerHTML = `
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 2px solid #e5e7eb;">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <i class="fas fa-filter" style="color: #4f46e5;"></i>
+                            <span style="font-weight: 700;">Filtros</span>
+                            <span id="mobileContadorFiltros" style="background: #4f46e5; color: white; padding: 2px 10px; border-radius: 20px; font-size: 12px;">${contadorValor}</span>
+                        </div>
+                        <button id="refreshFiltrosBtn" style="background: none; border: none; color: #6b7280; cursor: pointer;">
+                            <i class="fas fa-sync-alt"></i>
+                        </button>
+                    </div>
+                    
+                    <div class="filtro-mobile-item" data-filtro="status" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+                        <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
+                            <div><i class="fas fa-circle" style="color: #3b82f6;"></i> <strong>Status da Prova</strong></div>
+                            <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
+                        </div>
+                        <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
+                            <div id="status-wrapper" style="padding: 12px 0;"></div>
+                        </div>
+                    </div>
+                    
+                    <div class="filtro-mobile-item" data-filtro="dificuldade" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+                        <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
+                            <div><i class="fas fa-chart-line" style="color: #f59e0b;"></i> <strong>Dificuldade</strong></div>
+                            <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
+                        </div>
+                        <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
+                            <div id="dificuldade-wrapper" style="padding: 12px 0;"></div>
+                        </div>
+                    </div>
+                    
+                    <div class="filtro-mobile-item" data-filtro="tipo" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+                        <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
+                            <div><i class="fas fa-file-alt" style="color: #10b981;"></i> <strong>Tipo de Prova</strong></div>
+                            <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
+                        </div>
+                        <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
+                            <div id="tipo-wrapper" style="padding: 12px 0;"></div>
+                        </div>
+                    </div>
+                    
+                    <div class="filtro-mobile-item" data-filtro="periodo" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+                        <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
+                            <div><i class="fas fa-calendar-week" style="color: #8b5cf6;"></i> <strong>Período</strong></div>
+                            <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
+                        </div>
+                        <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
+                            <div id="periodo-wrapper" style="padding: 12px 0;"></div>
+                        </div>
+                    </div>
+                    
+                    <div class="filtro-mobile-item" data-filtro="turma" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+                        <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
+                            <div><i class="fas fa-school" style="color: #ec4899;"></i> <strong>Turma</strong></div>
+                            <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
+                        </div>
+                        <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
+                            <div id="turma-wrapper" style="padding: 12px 0;"></div>
+                        </div>
+                    </div>
+                    
+                    <div class="filtro-mobile-item" data-filtro="busca" style="margin-bottom: 12px; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
+                        <div class="filtro-mobile-header" style="display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #f8fafc; cursor: pointer;">
+                            <div><i class="fas fa-search" style="color: #6b7280;"></i> <strong>Busca Rápida</strong></div>
+                            <i class="fas fa-chevron-down" style="transition: transform 0.3s;"></i>
+                        </div>
+                        <div class="filtro-mobile-body" style="padding: 0 12px; max-height: 0; overflow: hidden; transition: max-height 0.3s;">
+                            <div id="busca-wrapper" style="padding: 12px 0;"></div>
+                        </div>
+                    </div>
+                    
+                    <div style="margin-top: 16px; display: flex; gap: 10px;">
+                        <button id="limparFiltrosMobileBtn" style="flex: 1; padding: 12px; background: #f3f4f6; border: none; border-radius: 30px; font-weight: 600; cursor: pointer;">
+                            <i class="fas fa-eraser"></i> Limpar
+                        </button>
+                        <button id="exportarFiltrosMobileBtn" style="flex: 1; padding: 12px; background: linear-gradient(135deg, #10b981, #059669); color: white; border: none; border-radius: 30px; font-weight: 600; cursor: pointer;">
+                            <i class="fas fa-download"></i> Exportar
+                        </button>
+                    </div>
+                `;
+                
+                if (filtroStatus && document.getElementById('status-wrapper')) document.getElementById('status-wrapper').appendChild(filtroStatus.cloneNode(true));
+                if (filtroDificuldade && document.getElementById('dificuldade-wrapper')) document.getElementById('dificuldade-wrapper').appendChild(filtroDificuldade.cloneNode(true));
+                if (filtroTipo && document.getElementById('tipo-wrapper')) document.getElementById('tipo-wrapper').appendChild(filtroTipo.cloneNode(true));
+                if (filtroPeriodo && document.getElementById('periodo-wrapper')) document.getElementById('periodo-wrapper').appendChild(filtroPeriodo.cloneNode(true));
+                if (filtroTurma && document.getElementById('turma-wrapper')) document.getElementById('turma-wrapper').appendChild(filtroTurma.cloneNode(true));
+                if (buscaInput && document.getElementById('busca-wrapper')) {
+                    const buscaClone = buscaInput.cloneNode(true);
+                    buscaClone.style.width = '100%';
+                    buscaClone.style.padding = '10px';
+                    buscaClone.style.border = '2px solid #e5e7eb';
+                    buscaClone.style.borderRadius = '8px';
+                    document.getElementById('busca-wrapper').appendChild(buscaClone);
+                }
+                
+                filtrosCard.querySelectorAll('.filtro-mobile-item').forEach(item => {
+                    const header = item.querySelector('.filtro-mobile-header');
+                    const body = item.querySelector('.filtro-mobile-body');
+                    if (!header || !body) return;
+                    const icon = header.querySelector('.fa-chevron-down');
+                    
+                    header.addEventListener('click', () => {
+                        const isOpen = body.style.maxHeight !== '0px' && body.style.maxHeight !== '';
+                        if (isOpen) {
+                            body.style.maxHeight = '0px';
+                            body.style.padding = '0 12px';
+                            if (icon) icon.style.transform = 'rotate(0deg)';
+                        } else {
+                            body.style.maxHeight = body.scrollHeight + 'px';
+                            body.style.padding = '12px';
+                            if (icon) icon.style.transform = 'rotate(180deg)';
+                        }
+                    });
+                });
+                
+                const novosSelects = filtrosCard.querySelectorAll('select');
+                novosSelects.forEach(novoSelect => {
+                    const nomeOriginal = novoSelect.id;
+                    if (nomeOriginal) {
+                        const original = document.getElementById(nomeOriginal);
+                        if (original) {
+                            novoSelect.value = original.value;
+                            novoSelect.addEventListener('change', function() {
+                                original.value = this.value;
+                                if (typeof aplicarFiltrosProvas === 'function') {
+                                    aplicarFiltrosProvas();
+                                }
+                            });
+                        }
+                    }
+                });
+                
+                const novaBusca = filtrosCard.querySelector('#buscaProva');
+                if (novaBusca && buscaInput) {
+                    novaBusca.value = buscaInput.value;
+                    novaBusca.addEventListener('input', function() {
+                        buscaInput.value = this.value;
                         if (typeof aplicarFiltrosProvas === 'function') {
                             aplicarFiltrosProvas();
                         }
                     });
                 }
-            }
-        });
-        
-        const novaBusca = filtrosCard.querySelector('#buscaProva');
-        if (novaBusca && buscaInput) {
-            novaBusca.value = buscaInput.value;
-            novaBusca.addEventListener('input', function() {
-                buscaInput.value = this.value;
-                if (typeof aplicarFiltrosProvas === 'function') {
-                    aplicarFiltrosProvas();
+                
+                document.getElementById('limparFiltrosMobileBtn')?.addEventListener('click', () => {
+                    if (typeof limparFiltrosProvas === 'function') {
+                        limparFiltrosProvas();
+                    }
+                });
+                
+                document.getElementById('exportarFiltrosMobileBtn')?.addEventListener('click', () => {
+                    if (typeof mostrarOpcoesExportacao === 'function') {
+                        mostrarOpcoesExportacao();
+                    }
+                });
+                
+                document.getElementById('refreshFiltrosBtn')?.addEventListener('click', () => {
+                    if (typeof carregarProvasProfessor === 'function') {
+                        carregarProvasProfessor();
+                    }
+                });
+                
+                function atualizarContador() {
+                    const contadorOriginal = document.getElementById('resultadosFiltrados');
+                    const mobileContador = document.getElementById('mobileContadorFiltros');
+                    if (contadorOriginal && mobileContador) {
+                        mobileContador.textContent = contadorOriginal.textContent;
+                    }
                 }
-            });
-        }
-        
-        document.getElementById('limparFiltrosMobileBtn')?.addEventListener('click', () => {
-            if (typeof limparFiltrosProvas === 'function') {
-                limparFiltrosProvas();
-            }
-        });
-        
-        document.getElementById('exportarFiltrosMobileBtn')?.addEventListener('click', () => {
-            if (typeof mostrarOpcoesExportacao === 'function') {
-                mostrarOpcoesExportacao();
-            }
-        });
-        
-        document.getElementById('refreshFiltrosBtn')?.addEventListener('click', () => {
-            if (typeof carregarProvasProfessor === 'function') {
-                carregarProvasProfessor();
-            }
-        });
-        
-        function atualizarContador() {
-            const contadorOriginal = document.getElementById('resultadosFiltrados');
-            const mobileContador = document.getElementById('mobileContadorFiltros');
-            if (contadorOriginal && mobileContador) {
-                mobileContador.textContent = contadorOriginal.textContent;
+                
+                const observer = new MutationObserver(atualizarContador);
+                const contadorElement = document.getElementById('resultadosFiltrados');
+                if (contadorElement) {
+                    observer.observe(contadorElement, { childList: true, subtree: true, characterData: true });
+                }
+                
+                filtrosOrganizados = true;
+                console.log('✅ Filtros mobile criados com sucesso!');
+            } catch (err) {
+                console.error('❌ [organizarFiltrosMobile] erro isolado:', err);
             }
         }
         
-        const observer = new MutationObserver(atualizarContador);
-        const contadorElement = document.getElementById('resultadosFiltrados');
-        if (contadorElement) {
-            observer.observe(contadorElement, { childList: true, subtree: true, characterData: true });
-        }
-        
-        filtrosOrganizados = true;
-        console.log('✅ Filtros mobile criados com sucesso!');
-    }
-    
-    function restaurarFiltrosOriginal() {
-        if (!isMobile() && window.originalFiltrosHTML) {
-            const aba = document.getElementById('minhas-provas');
-            if (aba) {
+        function restaurarFiltrosOriginal() {
+            try {
+                if (isMobile()) return;
+                if (!window.originalFiltrosHTML) return;
+                const aba = getAbaMinhasProvas();
+                if (!aba) return;
                 const card = aba.querySelector('.filtros-card, div[style*="border-radius: 24px"][style*="padding: 20px"]');
                 if (card && window.originalFiltrosHTML) {
                     card.innerHTML = window.originalFiltrosHTML;
                     filtrosOrganizados = false;
                     console.log('💻 Filtros restaurados para desktop');
                 }
+            } catch (err) {
+                console.error('❌ [restaurarFiltrosOriginal] erro isolado:', err);
             }
         }
-    }
-    
-    document.addEventListener('DOMContentLoaded', () => setTimeout(organizarFiltrosMobile, 1000));
-    window.addEventListener('resize', () => setTimeout(() => {
-        if (isMobile()) {
-            if (!filtrosOrganizados) organizarFiltrosMobile();
+        
+        // Registro seguro dos handlers (não depende de DOMContentLoaded síncrono)
+        function agendar() {
+            setTimeout(() => {
+                try { organizarFiltrosMobile(); } catch (e) { /* já tratado */ }
+            }, 1000);
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', agendar, { once: true });
         } else {
-            restaurarFiltrosOriginal();
+            agendar();
         }
-    }, 200));
-    
-    const observerAba = new MutationObserver(() => {
-        const aba = document.getElementById('minhas-provas');
-        if (aba && aba.classList.contains('active')) {
-            setTimeout(organizarFiltrosMobile, 500);
+        
+        window.addEventListener('resize', () => setTimeout(() => {
+            try {
+                if (isMobile()) {
+                    if (!filtrosOrganizados) organizarFiltrosMobile();
+                } else {
+                    restaurarFiltrosOriginal();
+                }
+            } catch (e) { /* silencioso */ }
+        }, 200));
+
+        // Observa quando a aba "minhas-provas" fica ativa
+        const aba = getAbaMinhasProvas();
+        if (aba) {
+            const observerAba = new MutationObserver(() => {
+                if (aba.classList.contains('active')) {
+                    setTimeout(() => {
+                        try { organizarFiltrosMobile(); } catch (e) { /* silencioso */ }
+                    }, 500);
+                }
+            });
+            observerAba.observe(aba, { attributes: true, attributeFilter: ['class'] });
         }
-    });
-    const aba = document.getElementById('minhas-provas');
-    if (aba) observerAba.observe(aba, { attributes: true });
-    
+    } catch (err) {
+        // Nunca deixa o IIFE derrubar o arquivo
+        console.error('❌ [organizador-filtros-mobile] erro fatal isolado:', err);
+    }
 })();
+
+// ============================================
+// Bootstrap dos listeners de filtro (seguro)
+// ============================================
+(function () {
+    try {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function () {
+                try { inicializarFiltrosCompletos(); } catch (e) { console.error('❌ inicializarFiltrosCompletos:', e); }
+            }, { once: true });
+        } else {
+            inicializarFiltrosCompletos();
+        }
+    } catch (e) {
+        console.error('❌ bootstrap provas-lista.js:', e);
+    }
+})();
+
+console.log('✅ provas-lista.js carregado');

@@ -61,6 +61,7 @@ window.gerarProvaCorrigida = async function(provaId, alunoId, alunoNome) {
         // Variáveis globais (presumindo que existam no escopo)
         window.provaParaCorrigir = provaId;
         window.alunoParaCorrigir = alunoId;
+        window.alunoNomeParaCorrigir = alunoNome;
         
         // ---- Carrega a prova (gabarito) ----
         const respostaProva = await fetch(`/api/provas/${provaId}`, {
@@ -77,16 +78,19 @@ window.gerarProvaCorrigida = async function(provaId, alunoId, alunoNome) {
             throw new Error(dadosProva.error || 'Erro ao carregar dados da prova');
         }
         
-        // ---- Monta gabarito respeitando tipo ----
+        // ---- Monta gabarito respeitando tipo (COM PESO/VALOR) ----
         window.gabaritoProva = {
             titulo: dadosProva.prova.titulo,
             temDiscursivas: !!dadosProva.prova.temDiscursivas || dadosProva.questoes.some(_pcIsDiscursiva),
             questoes: dadosProva.questoes.map((q, index) => {
+                const valor = Number(q.valor) || (q.tipo === 'discursiva' ? (q.pontuacaoMaxima || 10) : 1);
                 const base = {
+                    id: q.id,
                     numero: index + 1,
                     tipo: q.tipo || 'multipla_escolha',
                     pergunta: q.pergunta,
-                    explicacao: q.explicacao
+                    explicacao: q.explicacao,
+                    valor: valor
                 };
                 
                 if (_pcIsDiscursiva(q)) {
@@ -120,6 +124,8 @@ window.gerarProvaCorrigida = async function(provaId, alunoId, alunoNome) {
                 if (resultadoAluno && resultadoAluno.respostas) {
                     respostasEncontradas = resultadoAluno.respostas;
                     resultadoDetalhado = resultadoAluno.resultadoDetalhado || null;
+                    window.notaMetaCorrigida = resultadoAluno.nota != null ? Number(resultadoAluno.nota) : null;
+                    window.notaLiberadaCorrigida = resultadoAluno.notaLiberada || resultadoAluno.notaManualLiberada || false;
                 }
             }
         }
@@ -173,7 +179,7 @@ window.gerarProvaCorrigida = async function(provaId, alunoId, alunoNome) {
                     <button onclick="fecharModal('modalProvaCorrigida')" style="padding: 10px 20px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
                         Fechar
                     </button>
-                    <button onclick="gerarProvaCorrigida('${provaId}', '${alunoId}', '${alunoNome || 'Aluno'}')" style="padding: 10px 20px; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
+                    <button onclick="gerarProvaCorrigida('${provaId}', '${alunoId}', '${(alunoNome || 'Aluno').replace(/'/g, "\\'")}')" style="padding: 10px 20px; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
                         Tentar Novamente
                     </button>
                 </div>
@@ -194,9 +200,20 @@ function criarHTMLProvaCorrigida(gabarito, respostas, alunoNome, resultadoDetalh
     let totalDiscursivas = 0;
     let discursivasCorrigidas = 0;
     const questoesCorrigidas = [];
-    
+
+    // --- Soma dos pesos (para nota ponderada) ---
+    let pesoTotal = 0;
+    let pesoAcertosMC = 0;
+    let pesoDiscursivasObtido = 0;
+    let pesoDiscursivasTotal = 0;
+
+    gabarito.questoes.forEach(q => {
+        pesoTotal += Number(q.valor) || 0;
+    });
+
     gabarito.questoes.forEach((questao, index) => {
         const respostaAluno = respostas[index];
+        const pesoQuestao = Number(questao.valor) || 0;
         
         // ============ DISCURSIVA ============
         if (questao.tipo === 'discursiva') {
@@ -214,11 +231,14 @@ function criarHTMLProvaCorrigida(gabarito, respostas, alunoNome, resultadoDetalh
             if (corrigida) {
                 discursivasCorrigidas++;
                 somaNotaDiscursivas += (pontuacaoObtida / pontuacaoMaxima);
+                pesoDiscursivasObtido += (pontuacaoObtida / pontuacaoMaxima) * pesoQuestao;
             }
+            pesoDiscursivasTotal += pesoQuestao;
             
             questoesCorrigidas.push({
                 tipo: 'discursiva',
                 numero: questao.numero,
+                id: questao.id,
                 pergunta: questao.pergunta,
                 respostaTexto: typeof respostaAluno === 'string' ? respostaAluno : (respostaAluno || ''),
                 respostaEsperada: questao.respostaEsperada || '',
@@ -228,7 +248,8 @@ function criarHTMLProvaCorrigida(gabarito, respostas, alunoNome, resultadoDetalh
                 corrigida,
                 observacaoProfessor: det ? det.observacaoProfessor : '',
                 sugestaoIA: det ? det.sugestaoIA : null,
-                explicacao: questao.explicacao
+                explicacao: questao.explicacao,
+                valor: pesoQuestao
             });
             return;
         }
@@ -241,7 +262,10 @@ function criarHTMLProvaCorrigida(gabarito, respostas, alunoNome, resultadoDetalh
         const respostaCorretaLetra = questao.respostaCorretaLetra;
         const isCorreta = respostaAlunoLetra === respostaCorretaLetra;
         
-        if (isCorreta) acertosMC++;
+        if (isCorreta) {
+            acertosMC++;
+            pesoAcertosMC += pesoQuestao;
+        }
         
         let textoRespostaAluno = 'Não respondida';
         if (respostaAlunoLetra) {
@@ -258,33 +282,39 @@ function criarHTMLProvaCorrigida(gabarito, respostas, alunoNome, resultadoDetalh
         questoesCorrigidas.push({
             tipo: 'multipla_escolha',
             numero: questao.numero,
+            id: questao.id,
             pergunta: questao.pergunta,
             respostaAluno: respostaAlunoLetra,
             textoRespostaAluno,
             respostaCorreta: respostaCorretaLetra,
             textoRespostaCorreta,
             isCorreta,
-            explicacao: questao.explicacao
+            explicacao: questao.explicacao,
+            valor: pesoQuestao
         });
     });
     
-    // ---- Cálculo da nota ----
+    // ---- Cálculo da nota (ponderada por peso) ----
     const N = gabarito.questoes.length || 1;
-    let notaAutomatica = 0;
-    let notaDiscursivasEscalada = 0;
     let notaTotal = 0;
     let notaFinal = null;
     let podeCalcularNota = false;
     
-    if (totalMC === N) {
-        notaAutomatica = totalMC > 0 ? (acertosMC / totalMC) * 10 : 0;
-        notaTotal = notaAutomatica;
-        notaFinal = notaTotal;
-        podeCalcularNota = true;
+    if (pesoTotal > 0) {
+        // Nota ponderada: (soma dos pesos acertados + pesos proporcionais das discursivas) / peso total * 10
+        const pesoObtido = pesoAcertosMC + pesoDiscursivasObtido;
+        notaTotal = Math.min(10, (pesoObtido / pesoTotal) * 10);
+        
+        const todasCorrigidas = totalDiscursivas === 0 || discursivasCorrigidas === totalDiscursivas;
+        if (todasCorrigidas) {
+            notaFinal = notaTotal;
+            podeCalcularNota = true;
+        }
     } else {
+        // Fallback antigo (sem pesos definidos)
         const fatia = 10 / N;
-        notaAutomatica = acertosMC * fatia;
-        notaDiscursivasEscalada = somaNotaDiscursivas * fatia;
+        const notaAutomatica = acertosMC * fatia;
+        const notaDiscursivasEscalada = somaNotaDiscursivas * fatia;
         notaTotal = Math.min(10, notaAutomatica + notaDiscursivasEscalada);
         
         const todasCorrigidas = totalDiscursivas === 0 || discursivasCorrigidas === totalDiscursivas;
@@ -294,10 +324,16 @@ function criarHTMLProvaCorrigida(gabarito, respostas, alunoNome, resultadoDetalh
         }
     }
     
+    // Se já existe nota meta (liberada pelo backend), usa ela
+    if (window.notaMetaCorrigida != null && window.notaLiberadaCorrigida) {
+        notaFinal = window.notaMetaCorrigida;
+        podeCalcularNota = true;
+    }
+    
     const totalQuestoes = gabarito.questoes.length;
     const porcentagemAcertos = totalMC > 0 ? ((acertosMC / totalMC) * 100).toFixed(1) : '0.0';
     
-    // ============ HEADER COM ESTATÍSTICAS (AJUSTADO) ============
+    // ============ HEADER COM ESTATÍSTICAS ============
     let html = `
         <div class="correcao-stats">
             <div class="stat-item">
@@ -317,6 +353,10 @@ function criarHTMLProvaCorrigida(gabarito, respostas, alunoNome, resultadoDetalh
             <div class="stat-item">
                 <div class="stat-number">${porcentagemAcertos}%</div>
                 <div class="stat-label">Taxa MC</div>
+            </div>
+            <div class="stat-item" style="border-left: 3px solid #e5e7eb; padding-left: 12px;">
+                <div class="stat-number" style="font-size: 1rem; color: #6b7280;">${pesoTotal.toFixed(1)}</div>
+                <div class="stat-label">Soma dos pesos</div>
             </div>
             <div class="stat-item destaque">
                 <div class="stat-number">${podeCalcularNota ? notaFinal.toFixed(1) : '—'}</div>
@@ -341,8 +381,8 @@ function criarHTMLProvaCorrigida(gabarito, respostas, alunoNome, resultadoDetalh
             </h4>
             <p style="color: #6b7280; font-size: 0.9rem; margin-bottom: 20px;">
                 ${totalDiscursivas > 0
-                    ? `Questões MC: ${totalMC} · Discursivas: ${totalDiscursivas}`
-                    : 'Comparação entre as respostas do aluno e o gabarito oficial.'}
+                    ? `Questões MC: ${totalMC} · Discursivas: ${totalDiscursivas} · Peso total: ${pesoTotal.toFixed(1)}`
+                    : `Comparação entre as respostas do aluno e o gabarito oficial. Peso total: ${pesoTotal.toFixed(1)}`}
             </p>
         </div>
         
@@ -390,6 +430,9 @@ function _pcRenderMCCorrigida(q) {
             <div class="questao-numero">
                 <i class="fas ${q.isCorreta ? 'fa-check-circle' : 'fa-times-circle'}"></i>
                 Questão ${q.numero}
+                <span style="background: #e5e7eb; color: #374151; padding: 2px 8px; border-radius: 10px; font-size: 0.75rem; margin-left: 8px;">
+                    Peso: ${q.valor.toFixed(1)}
+                </span>
                 <span class="badge-correcao ${q.isCorreta ? 'badge-corrigido' : 'badge-erro'}" style="margin-left: auto;">
                     ${q.isCorreta ? 'Correta' : 'Incorreta'}
                 </span>
@@ -401,13 +444,13 @@ function _pcRenderMCCorrigida(q) {
                 <div class="resposta-info">
                     <h5><i class="fas fa-user-graduate"></i> Resposta do Aluno</h5>
                     <div class="resposta-texto aluno">${q.textoRespostaAluno}</div>
-                    <small style="color: #6b7280;">Opção selecionada: ${q.respostaAluno || 'Não respondida'}</small>
+                    <small style="color: #6b7280;">Resposta do aluno: <strong>${q.respostaAluno || 'Não respondida'}</strong> · Correta: <strong>${q.respostaCorreta}</strong></small>
                 </div>
                 
                 <div class="resposta-info">
                     <h5><i class="fas fa-check-circle"></i> Resposta Correta</h5>
                     <div class="resposta-texto ${q.isCorreta ? 'correta' : 'incorreta'}">${q.textoRespostaCorreta}</div>
-                    <small style="color: #6b7280;">Opção correta: ${q.respostaCorreta}</small>
+                    <small style="color: #6b7280;">Opção correta: ${q.respostaCorreta} ${q.isCorreta ? `· +${q.valor.toFixed(1)} pts ponderados` : `· 0 / ${q.valor.toFixed(1)} pts`}</small>
                 </div>
             </div>
             
@@ -439,12 +482,19 @@ function _pcRenderDiscursivaCorrigida(q) {
            </div>`
         : '';
     
+    const ptsPonderados = q.corrigida
+        ? `<span style="font-size: 0.75rem; color: #6b7280; margin-left: 8px;">+${((q.pontuacaoObtida / q.pontuacaoMaxima) * q.valor).toFixed(2)} pts ponderados</span>`
+        : '';
+    
     return `
         <div class="resposta-item discursiva ${q.corrigida ? 'correta' : 'pendente'}" style="border-left: 4px solid #f59e0b;">
             <div class="questao-numero">
                 <i class="fas fa-pen-fancy" style="color: #f59e0b;"></i>
                 Questão ${q.numero}
                 <span style="background: #f59e0b; color: white; padding: 2px 8px; border-radius: 10px; font-size: 0.75rem; margin-left: 8px;">DISCURSIVA</span>
+                <span style="background: #e5e7eb; color: #374151; padding: 2px 8px; border-radius: 10px; font-size: 0.75rem; margin-left: 4px;">
+                    Peso: ${q.valor.toFixed(1)}
+                </span>
                 ${statusBadge}
             </div>
             
@@ -471,8 +521,18 @@ function _pcRenderDiscursivaCorrigida(q) {
                 ${palavras}
             </div>
             
+            ${q.corrigida ? `
+                <div style="margin-top: 12px; padding: 10px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 6px; font-size: 0.85rem; color: #065f46; display: flex; justify-content: space-between; align-items: center;">
+                    <div>
+                        <strong><i class="fas fa-check-circle"></i> Pontuação:</strong>
+                        ${q.pontuacaoObtida.toFixed(1)} / ${q.pontuacaoMaxima.toFixed(1)}
+                        ${ptsPonderados}
+                    </div>
+                </div>
+            ` : ''}
+            
             ${q.corrigida && q.observacaoProfessor ? `
-                <div style="margin-top: 12px; padding: 10px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 6px; font-size: 0.85rem; color: #065f46;">
+                <div style="margin-top: 8px; padding: 10px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 6px; font-size: 0.85rem; color: #065f46;">
                     <strong><i class="fas fa-comment-dots"></i> Observação do professor:</strong>
                     ${q.observacaoProfessor}
                 </div>
@@ -522,6 +582,47 @@ window.abrirCorrecaoDiscursivas = async function(provaId, alunoId, alunoNome) {
             return;
         }
         
+        // ---- Carrega a prova para obter o peso real de cada questão ----
+        const provaResp = await fetch(`/api/provas/${provaId}`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (!provaResp.ok) throw new Error('Erro ao carregar dados da prova');
+        const provaData = await provaResp.json();
+        if (!provaData.success) throw new Error(provaData.error || 'Erro ao carregar prova');
+        
+        // Mapas por ID e por NÚMERO (fallback robusto)
+        const mapPesoPorId = {};
+        const mapPesoPorNumero = {};
+        const mapPontMaxPorId = {};
+        const mapPontMaxPorNumero = {};
+        
+        (provaData.questoes || []).forEach((q, idx) => {
+            const id = String(q.id);
+            const numero = Number(q.numero) || (idx + 1);
+            const ehDisc = q.tipo === 'discursiva';
+            
+            // Na opção B, o "valor" é o peso real (teto de pontos da discursiva)
+            const peso = Number(q.valor) || (ehDisc ? (q.pontuacaoMaxima || 10) : 1);
+            const pontMaxOriginal = ehDisc ? (q.pontuacaoMaxima || 10) : null;
+            
+            mapPesoPorId[id] = peso;
+            mapPontMaxPorId[id] = pontMaxOriginal;
+            
+            if (ehDisc) {
+                mapPesoPorNumero[numero] = peso;
+                mapPontMaxPorNumero[numero] = pontMaxOriginal;
+            }
+        });
+        
+        // Resolução do PESO (que agora será o TETO do input)
+        const resolverPeso = (d) => {
+            const byId = mapPesoPorId[String(d.questaoId)];
+            if (byId != null) return byId;
+            const byNum = mapPesoPorNumero[Number(d.questaoNumero)];
+            if (byNum != null) return byNum;
+            return d.pontuacaoMaxima || 10;
+        };
+        
         let modal = document.getElementById('modalCorrecaoDiscursivas');
         if (!modal) {
             modal = document.createElement('div');
@@ -532,19 +633,31 @@ window.abrirCorrecaoDiscursivas = async function(provaId, alunoId, alunoNome) {
         
         const questoesHTML = discursivas.map((d, i) => {
             const corrigida = d.corrigida;
-            const max = d.pontuacaoMaxima || 10;
+            
+            // OPÇÃO B: O teto (max) é o próprio peso da questão
+            const max = resolverPeso(d); 
+            const peso = max; 
+            
             const obtida = d.pontuacaoObtida != null ? d.pontuacaoObtida : '';
             
             return `
                 <div class="disc-correcao-item" data-questao-id="${d.questaoId}"
+                     data-questao-numero="${d.questaoNumero || (i + 1)}"
+                     data-pontuacao-maxima="${max}"
+                     data-peso="${peso}"
                      style="margin-bottom: 20px; padding: 16px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
                         <strong>
                             <i class="fas fa-pen-fancy"></i> Questão ${d.questaoNumero || i + 1}
                         </strong>
-                        ${corrigida
-                            ? '<span style="background:#d1fae5; color:#065f46; padding:3px 10px; border-radius:10px; font-size:0.8rem; font-weight:600;">✓ Corrigida</span>'
-                            : '<span style="background:#fef3c7; color:#92400e; padding:3px 10px; border-radius:10px; font-size:0.8rem; font-weight:600;">Pendente</span>'}
+                        <div style="display: flex; gap: 8px; align-items: center;">
+                            <span style="background:#e5e7eb; color:#374151; padding:3px 10px; border-radius:10px; font-size:0.75rem; font-weight:600;">
+                                Peso: ${peso.toFixed(1)}
+                            </span>
+                            ${corrigida
+                                ? '<span style="background:#d1fae5; color:#065f46; padding:3px 10px; border-radius:10px; font-size:0.8rem; font-weight:600;">✓ Corrigida</span>'
+                                : '<span style="background:#fef3c7; color:#92400e; padding:3px 10px; border-radius:10px; font-size:0.8rem; font-weight:600;">⏳ Pendente</span>'}
+                        </div>
                     </div>
                     
                     <div style="font-size: 0.9rem; margin-bottom: 10px; color: #4b5563;">
@@ -618,11 +731,11 @@ window.abrirCorrecaoDiscursivas = async function(provaId, alunoId, alunoNome) {
                     ${questoesHTML}
                     
                     <div style="display: flex; gap: 10px; margin-top: 20px; padding-top: 20px; border-top: 2px solid #e5e7eb;">
-                        <button onclick="salvarCorrecaoDiscursivas('${provaId}', '${alunoId}')"
+                        <button onclick="salvarCorrecaoDiscursivas('${provaId}', '${alunoId}', false, '${alunoNome.replace(/'/g, "\\'")}')"
                                 style="flex: 1; padding: 12px; background: #10b981; color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;">
                             <i class="fas fa-save"></i> Salvar Correção
                         </button>
-                        <button onclick="salvarCorrecaoDiscursivas('${provaId}', '${alunoId}', true)"
+                        <button onclick="salvarCorrecaoDiscursivas('${provaId}', '${alunoId}', true, '${alunoNome.replace(/'/g, "\\'")}')"
                                 style="flex: 1; padding: 12px; background: #4f46e5; color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;">
                             <i class="fas fa-paper-plane"></i> Salvar e Liberar Nota
                         </button>
@@ -643,7 +756,7 @@ window.abrirCorrecaoDiscursivas = async function(provaId, alunoId, alunoNome) {
     }
 };
 
-window.salvarCorrecaoDiscursivas = async function(provaId, alunoId, liberarNota = false) {
+window.salvarCorrecaoDiscursivas = async function(provaId, alunoId, liberarNota = false, alunoNome = 'Aluno') {
     try {
         const token = localStorage.getItem('auth_token');
         
@@ -652,17 +765,32 @@ window.salvarCorrecaoDiscursivas = async function(provaId, alunoId, liberarNota 
         
         itens.forEach(item => {
             const questaoId = item.dataset.questaoId;
+            const questaoNumero = item.dataset.questaoNumero ? Number(item.dataset.questaoNumero) : null;
             const pontosInput = item.querySelector('.disc-pontos');
             const obsInput = item.querySelector('.disc-obs');
             
-            const pontos = parseFloat(pontosInput.value);
+            // max vem do atributo data-pontuacao-maxima (resolvido com fallback ID→Número),
+            // senão cai no max do próprio input
+            const maxData = item.dataset.pontuacaoMaxima ? parseFloat(item.dataset.pontuacaoMaxima) : null;
+            const maxAttr = (maxData != null && !isNaN(maxData))
+                ? maxData
+                : (pontosInput ? parseFloat(pontosInput.getAttribute('max')) : 10);
+            
+            let pontos = parseFloat(pontosInput.value);
             if (pontosInput.value === '' || isNaN(pontos)) return;
             
-            correcoes.push({
+            // Sanitiza: 0 <= pontos <= max
+            pontos = Math.max(0, Math.min(maxAttr, pontos));
+            
+            const correcao = {
                 questaoId,
                 pontuacaoObtida: pontos,
+                pontuacaoMaxima: maxAttr,
                 observacaoProfessor: obsInput.value || ''
-            });
+            };
+            if (questaoNumero != null) correcao.questaoNumero = questaoNumero;
+            
+            correcoes.push(correcao);
         });
         
         if (correcoes.length === 0) {
@@ -694,7 +822,7 @@ window.salvarCorrecaoDiscursivas = async function(provaId, alunoId, liberarNota 
             const modalProvaCorrigida = document.getElementById('modalProvaCorrigida');
             if (modalProvaCorrigida && modalProvaCorrigida.style.display === 'flex') {
                 setTimeout(() => {
-                    gerarProvaCorrigida(provaId, alunoId, alunoNome || 'Aluno');
+                    gerarProvaCorrigida(provaId, alunoId, alunoNome);
                 }, 500);
             }
             
@@ -750,7 +878,7 @@ async function enviarProvaCorrigida() {
                 );
                 
                 if (irParaCorrecao) {
-                    abrirCorrecaoDiscursivas(window.provaParaCorrigir, window.alunoParaCorrigir, 'Aluno');
+                    abrirCorrecaoDiscursivas(window.provaParaCorrigir, window.alunoParaCorrigir, window.alunoNomeParaCorrigir || 'Aluno');
                     return;
                 }
             }
@@ -790,17 +918,18 @@ async function enviarProvaCorrigida() {
         
         let nota = 0;
         if (window.gabaritoProva && window.respostasAluno) {
-            let acertos = 0;
+            let pesoAcertos = 0;
+            let pesoTotal = 0;
             window.gabaritoProva.questoes.forEach((questao, index) => {
+                const peso = Number(questao.valor) || 1;
+                pesoTotal += peso;
                 const respostaAluno = window.respostasAluno[index];
-                const respostaCorretaLetra = String.fromCharCode(65 + questao.respostaCorreta);
-                
+                const respostaCorretaLetra = questao.respostaCorretaLetra || String.fromCharCode(65 + questao.respostaCorreta);
                 if (respostaAluno && respostaAluno.toUpperCase().trim() === respostaCorretaLetra) {
-                    acertos++;
+                    pesoAcertos += peso;
                 }
             });
-            
-            nota = (acertos / window.gabaritoProva.questoes.length) * 10;
+            nota = pesoTotal > 0 ? (pesoAcertos / pesoTotal) * 10 : 0;
         }
         
         const resposta = await fetch(`/api/professor/provas/${window.provaParaCorrigir}/corrigir`, {
@@ -857,7 +986,7 @@ function imprimirProvaCorrigida() {
                     body { margin: 0; padding: 20px; font-family: Arial, sans-serif; font-size: 12px; }
                     .no-print { display: none !important; }
                     .correcao-stats, .stat-item, .stat-number, .stat-label {
-                        display: none !important; /* Esconde o dashboard roxo/branco na impressão */
+                        display: none !important;
                     }
                     .resposta-item {
                         page-break-inside: avoid; border: 1px solid #ddd !important;
@@ -999,12 +1128,12 @@ async function abrirProvaCorrigida(provaId) {
                         </div>
                     </div>
                     <div style="display: flex; gap: 8px; flex-direction: column;">
-                        <button onclick="gerarProvaCorrigida('${provaId}', '${aluno.alunoId}', '${aluno.alunoNome.replace(/'/g, "\\'")}')" 
+                        <button onclick="gerarProvaCorrigida('${provaId}', '${aluno.alunoId}', '${(aluno.alunoNome || 'Aluno').replace(/'/g, "\\'")}')" 
                                 style="padding: 8px 16px; background: #f59e0b; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 5px; font-size: 0.9rem;">
                             <i class="fas fa-file-check"></i> Ver Correção
                         </button>
                         ${temDiscursivas ? `
-                            <button onclick="abrirCorrecaoDiscursivas('${provaId}', '${aluno.alunoId}', '${aluno.alunoNome.replace(/'/g, "\\'")}')" 
+                            <button onclick="abrirCorrecaoDiscursivas('${provaId}', '${aluno.alunoId}', '${(aluno.alunoNome || 'Aluno').replace(/'/g, "\\'")}')" 
                                     style="padding: 6px 12px; background: #4f46e5; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.85rem; display: flex; align-items: center; gap: 5px;">
                                 <i class="fas fa-pen-fancy"></i> Corrigir Discursivas
                             </button>
@@ -1016,7 +1145,6 @@ async function abrirProvaCorrigida(provaId) {
         
         document.getElementById('listaAlunosCorrecao').innerHTML = listaHTML || '<p style="text-align: center; color: #6b7280; padding: 40px;">Nenhum aluno encontrado</p>';
         
-        // mostrarModal('modalSelecionarAluno'); -> usar display flex
         modal.style.display = 'flex';
         
     } catch (error) {
