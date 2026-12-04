@@ -1,10 +1,26 @@
 // frontend/js/aee/provas-impressao-modais.js (extraído de aee-module.js)
 // Requer js/aee-module.js carregado antes.
+// Mesma lógica de impressão do admin e do professor:
+//  - seleção de um ou vários alunos (checkboxes)
+//  - opção de impressão frente e verso
+//  - opções de adaptação (fonte, caixa alta, negrito, alto contraste, layout)
 
 Object.assign(window.AeeModule, {
 
     // ============================================================================
-    // 🔥 BAIXAR / IMPRIMIR PROVA - Idêntico ao admin-simples (com fallback de QR Code)
+    // UTIL: escape de HTML (independe de outros helpers do módulo)
+    // ============================================================================
+    _escAee(valor) {
+        return String(valor ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    },
+
+    // ============================================================================
+    // 🔥 BAIXAR / IMPRIMIR PROVA - Idêntico ao admin (com fallback de QR Code)
     // ============================================================================
     async baixarImprimirProva(provaId) {
         console.log('🖨️ Baixando/Imprimindo prova:', provaId);
@@ -87,7 +103,7 @@ Object.assign(window.AeeModule, {
             // Carrega alunos da turma
             await this._carregarAlunosParaImpressao();
 
-            // 🔥 Mostra o MESMO modal do admin-simples
+            // Mostra o modal inicial
             this._mostrarModalPerguntaAdaptacao();
 
         } catch (error) {
@@ -97,9 +113,27 @@ Object.assign(window.AeeModule, {
     },
 
     // ============================================================================
-    // CARREGAR ALUNOS DA TURMA PARA IMPRESSÃO (com fallback)
+    // CARREGAR ALUNOS DA TURMA PARA IMPRESSÃO (com fallbacks)
     // ============================================================================
     async _carregarAlunosParaImpressao() {
+        // Remove duplicatas por ID e normaliza o formato
+        const normalizar = (lista) => {
+            const unicos = new Map();
+            for (const aluno of lista) {
+                const alunoId = aluno._id || aluno.id || aluno.alunoId;
+                if (alunoId && !unicos.has(alunoId.toString())) {
+                    unicos.set(alunoId.toString(), {
+                        id: alunoId,
+                        nome: aluno.nome || aluno.alunoNome || 'Aluno',
+                        email: aluno.email || aluno.alunoEmail || '',
+                        matricula: aluno.matricula || ''
+                    });
+                }
+            }
+            return Array.from(unicos.values())
+                .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+        };
+
         try {
             const { prova } = window.provaParaImpressao || {};
             if (!prova) {
@@ -131,20 +165,7 @@ Object.assign(window.AeeModule, {
                     else if (data.alunos) alunosRaw = data.alunos;
 
                     if (alunosRaw.length > 0) {
-                        const alunosUnicos = new Map();
-                        for (const aluno of alunosRaw) {
-                            const alunoId = aluno._id || aluno.id || aluno.alunoId;
-                            if (alunoId && !alunosUnicos.has(alunoId.toString())) {
-                                alunosUnicos.set(alunoId.toString(), {
-                                    id: alunoId,
-                                    nome: aluno.nome || aluno.alunoNome || 'Aluno',
-                                    email: aluno.email || aluno.alunoEmail || '',
-                                    matricula: aluno.matricula || ''
-                                });
-                            }
-                        }
-
-                        window.alunosDaTurma = Array.from(alunosUnicos.values());
+                        window.alunosDaTurma = normalizar(alunosRaw);
                         console.log(`✅ ${window.alunosDaTurma.length} alunos carregados via /api/turmas`);
                         return;
                     }
@@ -153,7 +174,14 @@ Object.assign(window.AeeModule, {
                 console.warn('⚠️ Erro em /api/turmas:', e.message);
             }
 
-            // 🔥 Fallback 2: buscar via /api/aee/alunos filtrando por turma
+            // 🔥 Fallback 2: alunos já populados na própria prova
+            if (prova.turma && Array.isArray(prova.turma.alunos) && prova.turma.alunos.length > 0) {
+                window.alunosDaTurma = normalizar(prova.turma.alunos);
+                console.log(`✅ ${window.alunosDaTurma.length} alunos via prova.turma.alunos`);
+                return;
+            }
+
+            // 🔥 Fallback 3: buscar via /api/aee/alunos filtrando por turma
             try {
                 const turmaNome = prova.turma?.nome;
                 if (turmaNome) {
@@ -162,13 +190,8 @@ Object.assign(window.AeeModule, {
                     });
                     if (response.ok) {
                         const data = await response.json();
-                        if (data.success && data.alunos) {
-                            window.alunosDaTurma = data.alunos.map(a => ({
-                                id: a.id,
-                                nome: a.nome,
-                                email: a.email,
-                                matricula: a.matricula
-                            }));
+                        if (data.success && data.alunos && data.alunos.length > 0) {
+                            window.alunosDaTurma = normalizar(data.alunos);
                             console.log(`✅ ${window.alunosDaTurma.length} alunos (fallback AEE)`);
                             return;
                         }
@@ -189,7 +212,7 @@ Object.assign(window.AeeModule, {
     },
 
     // ============================================================================
-    // MODAL: PERGUNTAR SE DESEJA ADAPTAR (idêntico ao admin-simples)
+    // MODAL: PERGUNTAR SE DESEJA ADAPTAR (mesma lógica do admin/professor)
     // ============================================================================
     _mostrarModalPerguntaAdaptacao() {
         if (!window.provaParaImpressao || !window.provaParaImpressao.prova) {
@@ -216,24 +239,30 @@ Object.assign(window.AeeModule, {
         const alunos = window.alunosDaTurma || [];
         const temAlunos = alunos.length > 0;
 
-        let selectOptions = '<option value="">Selecione um aluno...</option>';
-        if (temAlunos) {
-            selectOptions += alunos.map(aluno => `
-                <option value="${aluno.id}">
-                    ${aluno.nome} ${aluno.matricula ? `(${aluno.matricula})` : ''}
-                </option>
-            `).join('');
-        } else {
-            selectOptions = '<option value="" disabled>Nenhum aluno encontrado</option>';
-        }
+        const listaHTML = temAlunos
+            ? alunos.map(aluno => `
+                <label style="display: flex; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; border-radius: 6px; transition: background 0.15s;"
+                       onmouseover="this.style.background='#f3f4f6'"
+                       onmouseout="this.style.background='transparent'">
+                    <input type="checkbox" class="aee-checkbox-aluno" value="${this._escAee(aluno.id)}"
+                           data-nome="${this._escAee(aluno.nome)}"
+                           onchange="AeeModule._atualizarContadorSelecionadosAEE()"
+                           style="width: 18px; height: 18px; cursor: pointer; accent-color: #4f46e5;">
+                    <span style="flex: 1; font-size: 0.9rem;">
+                        <strong>${this._escAee(aluno.nome)}</strong>
+                        ${aluno.matricula ? `<span style="color: #6b7280; font-size: 0.8rem;"> (${this._escAee(aluno.matricula)})</span>` : ''}
+                    </span>
+                </label>
+            `).join('')
+            : `<div style="padding: 10px; color: #dc2626; text-align: center; font-size: 0.9rem;">Nenhum aluno encontrado nesta turma</div>`;
 
         modal.innerHTML = `
-            <div class="modal-content" style="max-width: 500px; width: 90%; background: white; border-radius: 24px; padding: 0; box-shadow: 0 20px 40px rgba(0,0,0,0.2);">
+            <div class="modal-content" style="max-width: 560px; width: 90%; background: white; border-radius: 24px; padding: 0; box-shadow: 0 20px 40px rgba(0,0,0,0.2); max-height: 92vh; overflow-y: auto;">
                 <div class="modal-header" style="background: linear-gradient(135deg, #4f46e5, #7c3aed); color: white; padding: 20px 25px; border-radius: 24px 24px 0 0; display: flex; justify-content: space-between; align-items: center;">
                     <h3 style="margin: 0; display: flex; align-items: center; gap: 10px;">
                         <i class="fas fa-print"></i> Imprimir Prova
                     </h3>
-                    <button onclick="AeeModule._fecharModaisImpressaoAEE()" style="background: none; border: none; color: white; font-size: 28px; cursor: pointer;">&times;</button>
+                    <button onclick="AeeModule._fecharModaisImpressaoAEE()" style="color: white; background: rgba(255,255,255,0.2); border: none; width: 36px; height: 36px; border-radius: 50%; font-size: 22px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center;">&times;</button>
                 </div>
 
                 <div style="padding: 25px;">
@@ -244,7 +273,7 @@ Object.assign(window.AeeModule, {
                     <div style="margin-bottom: 20px; padding: 15px; background: #f8fafc; border-radius: 16px;">
                         <label style="display: flex; align-items: center; gap: 12px; cursor: pointer; margin-bottom: 12px;">
                             <input type="radio" name="aeeTipoImpressao" value="individual" ${temAlunos ? 'checked' : 'disabled'} onchange="AeeModule._toggleOpcaoAlunosAEE()">
-                            <span><strong>👤 Imprimir para um aluno específico</strong></span>
+                            <span><strong>👤 Imprimir para aluno(s) específico(s)</strong></span>
                         </label>
 
                         <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
@@ -253,18 +282,34 @@ Object.assign(window.AeeModule, {
                         </label>
 
                         <div id="aeeSelectAlunosContainer" style="margin-top: 15px; ${temAlunos ? 'display: block;' : 'display: none;'}">
-                            <label style="display: block; margin-bottom: 8px; font-weight: 500;">
-                                <i class="fas fa-user-graduate"></i> Selecione o aluno:
+                            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: #374151;">
+                                <i class="fas fa-user-graduate"></i> Selecione o(s) aluno(s):
                             </label>
-                            <select id="aeeSelectAlunoImpressao" style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #ddd;">
-                                ${selectOptions}
-                            </select>
+                            <div id="aeeListaAlunosCheckbox" style="max-height: 220px; overflow-y: auto; background: white; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px;">
+                                ${listaHTML}
+                            </div>
+                            <div style="margin-top: 8px; display: flex; gap: 8px; align-items: center;">
+                                <button type="button" onclick="AeeModule._selecionarTodosAlunosAEE(true)" style="padding: 5px 10px; background: #e5e7eb; border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem;">Selecionar todos</button>
+                                <button type="button" onclick="AeeModule._selecionarTodosAlunosAEE(false)" style="padding: 5px 10px; background: #e5e7eb; border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem;">Desmarcar todos</button>
+                                <span id="aeeContadorSelecionados" style="margin-left: auto; padding: 5px; font-size: 0.8rem; color: #6b7280;">0 selecionado(s)</span>
+                            </div>
                         </div>
 
-                        <div style="margin-top: 12px; padding: 10px; background: #e0f2fe; border-radius: 8px; font-size: 0.85rem;">
+                        <div style="margin-top: 12px; padding: 10px; background: #e0f2fe; border-radius: 8px; font-size: 0.85rem; color: #0369a1;">
                             <i class="fas fa-info-circle"></i>
-                            <span id="aeeInfoImpressao">${temAlunos ? 'Selecione um aluno ou imprima para todos.' : 'Nenhum aluno encontrado nesta turma.'}</span>
+                            <span id="aeeInfoImpressao">${temAlunos
+                                ? 'Marque um ou mais alunos. Será gerada uma prova para cada aluno selecionado, com seu QR Code individual.'
+                                : 'Nenhum aluno encontrado nesta turma. A prova será impressa sem identificação de aluno.'}</span>
                         </div>
+
+                        <!-- FRENTE E VERSO -->
+                        <label style="display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; padding: 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; cursor: pointer;">
+                            <input type="checkbox" id="aeeOptFrenteVerso" checked style="width: 18px; height: 18px; margin-top: 2px; accent-color: #4f46e5;">
+                            <span style="font-size: 0.85rem; color: #92400e;">
+                                <strong>🖨️ Impressão frente e verso</strong><br>
+                                <span style="font-size: 0.78rem;">Cada aluno sempre começa numa folha nova. Se a prova tiver um número ímpar de páginas, uma página em branco é inserida para a prova do próximo aluno não sair no verso. Vale ao imprimir vários alunos.</span>
+                            </span>
+                        </label>
                     </div>
 
                     <div style="display: flex; gap: 15px;">
@@ -280,8 +325,12 @@ Object.assign(window.AeeModule, {
         `;
 
         document.body.appendChild(modal);
+        this._atualizarContadorSelecionadosAEE();
     },
 
+    // ============================================================================
+    // ALTERNAR ENTRE ALUNO(S) ESPECÍFICO(S) E TODOS
+    // ============================================================================
     _toggleOpcaoAlunosAEE() {
         const tipoImpressao = document.querySelector('input[name="aeeTipoImpressao"]:checked')?.value;
         const selectContainer = document.getElementById('aeeSelectAlunosContainer');
@@ -289,11 +338,47 @@ Object.assign(window.AeeModule, {
 
         if (tipoImpressao === 'individual') {
             if (selectContainer) selectContainer.style.display = 'block';
-            if (infoSpan) infoSpan.innerHTML = 'Será gerada uma prova com QR Code específico para o aluno selecionado.';
+            if (infoSpan) infoSpan.innerHTML = 'Marque um ou mais alunos. Será gerada uma prova para cada aluno selecionado, com seu QR Code individual.';
         } else {
             if (selectContainer) selectContainer.style.display = 'none';
-            if (infoSpan) infoSpan.innerHTML = 'Será gerado um documento único com todos os alunos da turma.';
+            if (infoSpan) infoSpan.innerHTML = 'Será gerado um documento único com todos os alunos da turma. Cada aluno terá seu próprio QR Code e haverá quebra de página entre eles.';
         }
+    },
+
+    // ============================================================================
+    // SELEÇÃO DE ALUNOS (CHECKBOXES)
+    // ============================================================================
+    _atualizarContadorSelecionadosAEE() {
+        const marcados = document.querySelectorAll('.aee-checkbox-aluno:checked');
+        const contador = document.getElementById('aeeContadorSelecionados');
+        if (contador) {
+            contador.textContent = `${marcados.length} selecionado(s)`;
+            contador.style.color = marcados.length > 0 ? '#059669' : '#6b7280';
+            contador.style.fontWeight = marcados.length > 0 ? 'bold' : 'normal';
+        }
+    },
+
+    _selecionarTodosAlunosAEE(marcar) {
+        document.querySelectorAll('.aee-checkbox-aluno').forEach(cb => { cb.checked = marcar; });
+        this._atualizarContadorSelecionadosAEE();
+    },
+
+    _getAlunosSelecionadosAEE() {
+        return Array.from(document.querySelectorAll('.aee-checkbox-aluno:checked')).map(cb => ({
+            id: cb.value,
+            nome: cb.dataset.nome
+        }));
+    },
+
+    // ============================================================================
+    // FRENTE E VERSO
+    // Lê o checkbox do modal e guarda o valor. Só atualiza se o checkbox existir
+    // (o modal pode já ter sido fechado numa chamada posterior).
+    // ============================================================================
+    _lerOpcaoFrenteVersoAEE() {
+        const el = document.getElementById('aeeOptFrenteVerso');
+        if (el) window.__frenteVersoAEE = el.checked;
+        return window.__frenteVersoAEE !== false; // padrão: ligado
     },
 
     // ============================================================================
@@ -338,6 +423,7 @@ Object.assign(window.AeeModule, {
                     ${isAdaptada ? `<div style="background: #dbeafe; padding: 10px; margin-bottom: 15px; border-radius: 8px;"><i class="fas fa-info-circle"></i> Prova originalmente adaptada - 3 alternativas</div>` : ''}
 
                     <div style="display: flex; flex-direction: column; gap: 15px;">
+                        <!-- FONTE DINÂMICA -->
                         <div style="background: #f8fafc; padding: 15px; border-radius: 16px; border: 2px solid #e5e7eb;">
                             <label style="display: flex; align-items: center; gap: 12px; cursor: pointer; margin-bottom: 10px;">
                                 <input type="checkbox" id="aeeOptFonteDinamica" style="width: 20px; height: 20px;">
@@ -367,6 +453,7 @@ Object.assign(window.AeeModule, {
                             </div>
                         </div>
 
+                        <!-- CAIXA ALTA -->
                         <div style="background: #f8fafc; padding: 15px; border-radius: 16px; border: 2px solid #e5e7eb;">
                             <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
                                 <input type="checkbox" id="aeeOptCaixaAlta" style="width: 20px; height: 20px;">
@@ -380,6 +467,7 @@ Object.assign(window.AeeModule, {
                             </div>
                         </div>
 
+                        <!-- NEGRITO -->
                         <div style="background: #f8fafc; padding: 15px; border-radius: 16px; border: 2px solid #e5e7eb;">
                             <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
                                 <input type="checkbox" id="aeeOptNegrito" style="width: 20px; height: 20px;">
@@ -390,6 +478,7 @@ Object.assign(window.AeeModule, {
                             </label>
                         </div>
 
+                        <!-- ALTO CONTRASTE -->
                         <div style="background: #f8fafc; padding: 15px; border-radius: 16px; border: 2px solid #e5e7eb;">
                             <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
                                 <input type="checkbox" id="aeeOptAltoContraste" style="width: 20px; height: 20px;">
@@ -400,6 +489,7 @@ Object.assign(window.AeeModule, {
                             </label>
                         </div>
 
+                        <!-- LAYOUT SIMPLIFICADO -->
                         <div style="background: #f8fafc; padding: 15px; border-radius: 16px; border: 2px solid #e5e7eb;">
                             <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
                                 <input type="checkbox" id="aeeOptLayoutSimplificado" style="width: 20px; height: 20px;">
@@ -474,8 +564,8 @@ Object.assign(window.AeeModule, {
 
         if (slider) {
             slider.value = tamanho;
-            tamanhoAtual.textContent = tamanho + 'pt';
-            previewFonte.style.fontSize = tamanho + 'pt';
+            if (tamanhoAtual) tamanhoAtual.textContent = tamanho + 'pt';
+            if (previewFonte) previewFonte.style.fontSize = tamanho + 'pt';
 
             const checkbox = document.getElementById('aeeOptFonteDinamica');
             if (checkbox && !checkbox.checked) {
@@ -496,6 +586,7 @@ Object.assign(window.AeeModule, {
         });
     },
 
+    // Fecha só o modal de opções e reexibe o modal inicial (com os checkboxes)
     _fecharModalOpcoesAdaptacaoAEE() {
         const modal = document.getElementById('aeeModalOpcoesAdaptacao');
         if (modal) modal.remove();

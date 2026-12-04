@@ -310,6 +310,15 @@ window.__adminSimplesMixins['provas-impressao'] = {
                                 ? 'Marque um ou mais alunos. Será gerada uma prova para cada aluno selecionado, com seu QR Code individual.'
                                 : 'Nenhum aluno encontrado nesta turma.'}</span>
                         </div>
+ 
+                        <!-- FRENTE E VERSO -->
+                        <label style="display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; padding: 10px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; cursor: pointer;">
+                            <input type="checkbox" id="optFrenteVerso" checked style="width: 18px; height: 18px; margin-top: 2px; accent-color: #4f46e5;">
+                            <span style="font-size: 0.85rem; color: #92400e;">
+                                <strong>🖨️ Impressão frente e verso</strong><br>
+                                <span style="font-size: 0.78rem;">Cada aluno sempre começa numa folha nova. Se a prova tiver um número ímpar de páginas, uma página em branco é inserida para a prova do próximo aluno não sair no verso. Vale ao imprimir vários alunos.</span>
+                            </span>
+                        </label>
                     </div>
  
                     <div style="display: flex; gap: 15px; margin-top: 20px;">
@@ -399,6 +408,11 @@ window.__adminSimplesMixins['provas-impressao'] = {
     },
 
     _lerSelecaoImpressao() {
+        // Guarda a opção "frente e verso" agora, porque fechar o modal remove o checkbox.
+        // Só atualiza se o checkbox existir (chamadas seguintes podem ocorrer sem o modal).
+        const fv = document.getElementById('optFrenteVerso');
+        if (fv) window.__frenteVerso = fv.checked;
+
         const tipo = document.querySelector('input[name="tipoImpressao"]:checked')?.value || 'individual';
         if (tipo === 'todos') {
             return { tipo, alunos: window.alunosDaTurma || [] };
@@ -709,8 +723,69 @@ window.__adminSimplesMixins['provas-impressao'] = {
         await this._despacharImpressao(prova, questoes, qrCodeDataUrl, opcoes, selecao);
     },
 
+    // ============ MONTAR DOCUMENTO ÚNICO COM VÁRIOS ALUNOS ============
+    /**
+     * Junta o HTML de vários alunos em UM único documento.
+     *
+     * Cada aluno vira uma <section>. A partir do 2º, a section começa em página nova:
+     *  - frenteVerso = true  -> "break-before: right": a prova só pode começar numa
+     *    página da direita (frente da folha). Se a anterior terminou numa página
+     *    ímpar, o navegador insere sozinho uma página em branco para completar a
+     *    folha. Assim nenhuma prova cai no verso da folha de outro aluno.
+     *  - frenteVerso = false -> "break-before: page": só quebra de página normal.
+     */
+    montarDocumentoVariosAlunos(htmls, frenteVerso) {
+        const parser = new DOMParser();
+        let estilos = '';
+        let titulo = 'Provas';
+
+        const secoes = htmls.map((html, i) => {
+            const doc = parser.parseFromString(html, 'text/html');
+
+            if (i === 0) {
+                estilos = Array.from(doc.querySelectorAll('style')).map(s => s.textContent).join('\n');
+                titulo = doc.title || titulo;
+            }
+
+            // Remove o quebra-página solto no final de cada prova
+            // (ele gerava uma página em branco extra entre os alunos)
+            doc.body.querySelectorAll(':scope > div[style*="page-break-after"]').forEach(el => el.remove());
+
+            const classes = 'prova-aluno' + (i > 0 ? (frenteVerso ? ' nova-prova-fv' : ' nova-prova') : '');
+            return `<section class="${classes}">${doc.body.innerHTML}</section>`;
+        });
+
+        return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${titulo}</title>
+<style>
+${estilos}
+
+/* ===== Separação entre provas de alunos diferentes ===== */
+.prova-aluno { display: block; }
+.prova-aluno.nova-prova {
+    page-break-before: always;
+    break-before: page;
+}
+.prova-aluno.nova-prova-fv {
+    page-break-before: right;
+    break-before: right;
+}
+</style>
+</head>
+<body>
+${secoes.join('\n')}
+</body>
+</html>`;
+    },
+
     async gerarImpressaoTodosAlunos(prova, questoes, qrCodeDataUrl, opcoesAdaptacao, alunos) {
-        this.showToast(`🖨️ Gerando prova para ${alunos.length} aluno(s)...`, 'info');
+        const frenteVerso = window.__frenteVerso !== false; // padrão: ligado
+
+        this.showToast(`🖨️ Gerando prova para ${alunos.length} aluno(s)${frenteVerso ? ' (frente e verso)' : ''}...`, 'info');
  
         try {
             // Busca os QR Codes de todos os alunos em paralelo
@@ -727,8 +802,8 @@ window.__adminSimplesMixins['provas-impressao'] = {
                 this.showToast(`⚠️ Sem QR Code: ${semQR.slice(0, 3).join(', ')}${semQR.length > 3 ? ` e mais ${semQR.length - 3}` : ''}`, 'warning');
             }
  
-            // Monta o documento completo com quebra de página entre os alunos
-            let htmlCompleto = '';
+            // Gera o HTML de cada aluno (um documento por aluno)
+            const htmls = [];
  
             for (let i = 0; i < alunosComQRCode.length; i++) {
                 const aluno = alunosComQRCode[i];
@@ -736,14 +811,14 @@ window.__adminSimplesMixins['provas-impressao'] = {
  
                 window.alunoSelecionadoNome = aluno.nome;
  
-                htmlCompleto += this.gerarHTMLProvaCompleta(
+                htmls.push(this.gerarHTMLProvaCompleta(
                     prova, questoes, qrCodeDataUrl, opcoesAdaptacao, aluno.qrCodeDataUrl, aluno.nome
-                );
- 
-                if (i < alunosComQRCode.length - 1) {
-                    htmlCompleto += `<div style="page-break-before: always; break-before: page;"></div>`;
-                }
+                ));
             }
+ 
+            // Junta tudo em UM documento; cada aluno começa numa folha nova
+            // (com página em branco automática se precisar, no modo frente e verso)
+            const htmlCompleto = this.montarDocumentoVariosAlunos(htmls, frenteVerso);
  
             const printWindow = window.open('', '_blank');
             if (!printWindow) {
