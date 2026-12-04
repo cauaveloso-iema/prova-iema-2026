@@ -307,7 +307,7 @@ Object.assign(window.AeeModule, {
                             <input type="checkbox" id="aeeOptFrenteVerso" checked style="width: 18px; height: 18px; margin-top: 2px; accent-color: #4f46e5;">
                             <span style="font-size: 0.85rem; color: #92400e;">
                                 <strong>🖨️ Impressão frente e verso</strong><br>
-                                <span style="font-size: 0.78rem;">Cada aluno sempre começa numa folha nova. Se a prova tiver um número ímpar de páginas, uma página em branco é inserida para a prova do próximo aluno não sair no verso. Vale ao imprimir vários alunos.</span>
+                                <span style="font-size: 0.78rem;">Cada aluno sempre começa numa folha nova. O sistema conta as páginas da prova e, se o número for ímpar, insere uma página em branco para a prova do próximo aluno não sair no verso. Vale ao imprimir vários alunos.</span>
                             </span>
                         </label>
                     </div>

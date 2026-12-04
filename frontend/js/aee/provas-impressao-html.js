@@ -2,214 +2,330 @@
 // Requer js/aee-module.js e js/aee/provas-impressao-modais.js carregados antes.
 // Mesma lógica de impressão do admin e do professor:
 //  - um ou vários alunos (documento único, cada aluno em folha nova)
-//  - frente e verso (página em branco automática quando a prova tem páginas ímpares)
+//  - frente e verso: o sistema CONTA as páginas de cada prova e, se forem ímpares,
+//    insere uma página em branco explícita (não depende de break-before: right)
 //  - questões objetivas e discursivas
 //  - adaptações de acessibilidade
 
-Object.assign(window.AeeModule, {
+(function () {
+    'use strict';
 
     // ============================================================================
-    // LER / VALIDAR A SELEÇÃO DE ALUNOS
+    // PAGINAÇÃO PARA FRENTE E VERSO
+    // A margem precisa ser a mesma do @page do documento montado abaixo.
     // ============================================================================
-    _lerSelecaoImpressaoAEE() {
-        const alunosTurma = window.alunosDaTurma || [];
+    const MARGEM_PAGINA_MM = 10;
+    const ALTURA_UTIL_PX = (297 - 2 * MARGEM_PAGINA_MM) * (96 / 25.4) - 1; // A4, -1px de folga
 
-        // Sem alunos na turma: imprime só a prova (sem QR Code de aluno)
-        if (alunosTurma.length === 0) {
-            return { tipo: 'semAlunos', alunos: [] };
+    // Simula a paginação de uma prova: cada ".bloco-impressao" é indivisível
+    // (break-inside: avoid) e as questões começam em página nova.
+    function contarPaginasSecao(secao) {
+        const topoSecao = secao.getBoundingClientRect().top;
+        const blocos = Array.from(secao.querySelectorAll('.bloco-impressao'));
+
+        if (blocos.length === 0) {
+            return Math.max(1, Math.ceil(secao.getBoundingClientRect().height / ALTURA_UTIL_PX));
         }
 
-        const tipo = document.querySelector('input[name="aeeTipoImpressao"]:checked')?.value || 'individual';
-        if (tipo === 'todos') {
-            return { tipo, alunos: alunosTurma };
-        }
-        return { tipo, alunos: this._getAlunosSelecionadosAEE() };
-    },
+        let paginas = 1;
+        let usado = 0;
+        let fimAnterior = 0;
+        let anteriorNoContainer = false;
 
-    _validarSelecaoImpressaoAEE(selecao) {
-        if (selecao.tipo === 'semAlunos') return true;
-        if (selecao.alunos.length > 0) return true;
+        for (const el of blocos) {
+            const r = el.getBoundingClientRect();
+            const top = r.top - topoSecao;
+            const altura = r.height;
 
-        if (selecao.tipo === 'todos') {
-            this.mostrarToast('⚠️ Nenhum aluno encontrado nesta turma', 'info');
-        } else {
-            this.mostrarToast('⚠️ Selecione pelo menos um aluno', 'info');
-        }
-        return false;
-    },
+            const noContainer = !!el.closest('.questoes-container');
+            const quebraForcada = noContainer && !anteriorNoContainer; // .questoes-container: page-break-before
+            anteriorNoContainer = noContainer;
 
-    // ============================================================================
-    // BUSCAR QR CODE DO ALUNO (SALVO NO BANCO) - silencioso se falhar
-    // ============================================================================
-    async _buscarQRCodeAlunoAEE(alunoId, alunoNome = 'Aluno') {
-        try {
-            const token = this.getToken();
-            console.log(`📱 Buscando QR Code do aluno ${alunoNome}...`);
+            let espaco = Math.max(0, top - fimAnterior);
+            fimAnterior = top + altura;
 
-            const response = await fetch(`/api/aluno/qrcode/${alunoId}`, {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
+            if (quebraForcada && usado > 0) { paginas++; usado = 0; }
+            if (usado === 0) espaco = 0; // margens somem no topo da página
 
-            if (!response.ok) return '';
-
-            const contentType = response.headers.get('content-type');
-            if (!contentType || !contentType.includes('application/json')) return '';
-
-            const data = await response.json();
-            if (data.success && data.qrCode) {
-                console.log(`✅ QR Code do aluno ${alunoNome} obtido`);
-                return data.qrCode;
+            if (usado + espaco + altura <= ALTURA_UTIL_PX) {
+                usado += espaco + altura;
+                continue;
             }
 
-            console.warn(`⚠️ QR Code não encontrado para ${alunoNome}`);
-            return '';
-        } catch (error) {
-            console.log(`ℹ️ Sem QR Code do aluno ${alunoNome}`);
-            return '';
-        }
-    },
+            if (usado > 0) { paginas++; usado = 0; }
 
-    // ============================================================================
-    // DECIDE: SEM ALUNOS, INDIVIDUAL OU DOCUMENTO ÚNICO COM VÁRIOS
-    // ============================================================================
-    async _despacharImpressaoAEE(prova, questoes, qrCodeDataUrl, opcoes, selecao) {
-        const { tipo, alunos } = selecao;
-
-        // Turma sem alunos: só a prova
-        if (tipo === 'semAlunos') {
-            console.log('ℹ️ Sem alunos - imprimindo prova sem QR Code de aluno');
-            await this._gerarHTMLImpressaoAEE(prova, questoes, qrCodeDataUrl, opcoes, null, null);
-            return;
-        }
-
-        // Um único aluno selecionado: fluxo individual
-        if (tipo === 'individual' && alunos.length === 1) {
-            const { id, nome } = alunos[0];
-            const qrCodeAlunoUrl = await this._buscarQRCodeAlunoAEE(id, nome);
-
-            if (!qrCodeAlunoUrl) {
-                this.mostrarToast('⚠️ QR Code do aluno não encontrado. Peça para o aluno atualizar o cadastro.', 'warning');
+            if (altura <= ALTURA_UTIL_PX) {
+                usado = altura;
+            } else {
+                // bloco maior que uma página (ex.: fonte muito grande)
+                const n = Math.ceil(altura / ALTURA_UTIL_PX);
+                paginas += n - 1;
+                usado = altura - (n - 1) * ALTURA_UTIL_PX;
             }
-
-            window.alunoSelecionadoNome = nome;
-            await this._gerarHTMLImpressaoAEE(prova, questoes, qrCodeDataUrl, opcoes, qrCodeAlunoUrl || null, nome);
-            return;
         }
 
-        // Vários alunos (ou todos): documento único, cada aluno em folha nova
-        await this._gerarImpressaoTodosAlunosAEE(prova, questoes, qrCodeDataUrl, opcoes, alunos);
-    },
+        return paginas;
+    }
 
-    // ============================================================================
-    // IMPRESSÃO NORMAL (sem adaptação)
-    // ============================================================================
-    async _gerarImpressaoNormalAEE() {
-        console.log('🖨️ Gerando impressão normal...');
+    // Insere uma página em branco depois de toda prova com número ímpar de páginas
+    // (exceto a última), para a prova seguinte começar sempre na frente da folha.
+    function inserirPaginasEmBranco(doc) {
+        const secoes = Array.from(doc.querySelectorAll('.prova-aluno'));
+        const paginas = secoes.map(contarPaginasSecao); // mede tudo antes de mexer no DOM
 
-        const { prova, questoes, qrCodeDataUrl } = window.provaParaImpressao || {};
-        if (!prova) {
-            this.mostrarToast('❌ Erro: dados da prova não encontrados', 'error');
-            return;
-        }
-
-        // Lê a seleção e a opção de frente e verso ANTES de fechar o modal
-        // (fechar remove os checkboxes)
-        const selecao = this._lerSelecaoImpressaoAEE();
-        if (!this._validarSelecaoImpressaoAEE(selecao)) return; // modal continua aberto
-        this._lerOpcaoFrenteVersoAEE();
-
-        this._fecharModaisImpressaoAEE();
-
-        await this._despacharImpressaoAEE(prova, questoes, qrCodeDataUrl, {}, selecao);
-    },
-
-    // ============================================================================
-    // IMPRESSÃO COM OPÇÕES DE ADAPTAÇÃO
-    // ============================================================================
-    async _gerarImpressaoComOpcoesAEE() {
-        console.log('🎨 Gerando impressão com opções...');
-
-        const { prova, questoes, qrCodeDataUrl } = window.provaParaImpressao || {};
-        if (!prova) {
-            this.mostrarToast('❌ Dados da prova não encontrados', 'error');
-            return;
-        }
-
-        // Lê a opção de frente e verso antes de qualquer fechamento de modal
-        this._lerOpcaoFrenteVersoAEE();
-
-        const fonteDinamicaHabilitada = document.getElementById('aeeOptFonteDinamica')?.checked || false;
-        const tamanhoFonte = fonteDinamicaHabilitada ? (document.getElementById('aeeFonteSlider')?.value || 12) : 12;
-
-        const opcoes = {
-            fonteAmpliada: fonteDinamicaHabilitada ? tamanhoFonte : false,
-            fontePersonalizada: fonteDinamicaHabilitada ? tamanhoFonte : false,
-            negrito: document.getElementById('aeeOptNegrito')?.checked || false,
-            altoContraste: document.getElementById('aeeOptAltoContraste')?.checked || false,
-            layoutSimplificado: document.getElementById('aeeOptLayoutSimplificado')?.checked || false,
-            tamanhoFonte: parseInt(tamanhoFonte),
-            caixaAlta: document.getElementById('aeeOptCaixaAlta')?.checked || false
-        };
-
-        console.log('🎨 Opções selecionadas:', opcoes);
-
-        // Lê a seleção de alunos (checkboxes ficam na tela anterior, só escondida)
-        const selecao = this._lerSelecaoImpressaoAEE();
-        if (!this._validarSelecaoImpressaoAEE(selecao)) {
-            // Volta para a tela anterior para o usuário marcar os alunos
-            this._fecharModalOpcoesAdaptacaoAEE();
-            return;
-        }
-
-        const nenhumaOpcao = !opcoes.fontePersonalizada && !opcoes.negrito &&
-                            !opcoes.altoContraste && !opcoes.layoutSimplificado && !opcoes.caixaAlta;
-
-        if (nenhumaOpcao) {
-            const confirmar = confirm('Nenhuma opção de adaptação foi selecionada.\n\nDeseja imprimir a prova normalmente?');
-            if (confirmar) {
-                this._fecharModalOpcoesAdaptacaoAEE(); // reexibe o modal com os checkboxes
-                await this._gerarImpressaoNormalAEE();
+        secoes.forEach((secao, i) => {
+            if (i < secoes.length - 1 && paginas[i] % 2 === 1) {
+                const branca = doc.createElement('div');
+                branca.className = 'pagina-branca';
+                branca.innerHTML = '&nbsp;';
+                secao.after(branca);
             }
-            return;
-        }
-
-        this._fecharModaisImpressaoAEE();
-
-        await this._despacharImpressaoAEE(prova, questoes, qrCodeDataUrl, opcoes, selecao);
-    },
-
-    // ============================================================================
-    // JUNTA O HTML DE VÁRIOS ALUNOS EM UM ÚNICO DOCUMENTO
-    //
-    // Cada aluno vira uma <section>. A partir do 2º, a section começa em página nova:
-    //  - frenteVerso = true  -> "break-before: right": a prova só pode começar numa
-    //    página da direita (frente da folha). Se a anterior terminou numa página
-    //    ímpar, o navegador insere sozinho uma página em branco para completar a
-    //    folha. Assim nenhuma prova cai no verso da folha de outro aluno.
-    //  - frenteVerso = false -> "break-before: page": só quebra de página normal.
-    // ============================================================================
-    _montarDocumentoVariosAlunosAEE(htmls, frenteVerso) {
-        const parser = new DOMParser();
-        let estilos = '';
-        let titulo = 'Provas';
-
-        const secoes = htmls.map((html, i) => {
-            const doc = parser.parseFromString(html, 'text/html');
-
-            if (i === 0) {
-                estilos = Array.from(doc.querySelectorAll('style')).map(s => s.textContent).join('\n');
-                titulo = doc.title || titulo;
-            }
-
-            // Remove o quebra-página solto no final de cada prova
-            // (ele gerava uma página em branco extra entre os alunos)
-            doc.body.querySelectorAll(':scope > div[style*="page-break-after"]').forEach(el => el.remove());
-
-            const classes = 'prova-aluno' + (i > 0 ? (frenteVerso ? ' nova-prova-fv' : ' nova-prova') : '');
-            return `<section class="${classes}">${doc.body.innerHTML}</section>`;
         });
 
-        return `<!DOCTYPE html>
+        console.log('📄 Páginas por prova:', paginas.join(', '),
+            '| páginas em branco inseridas:', paginas.slice(0, -1).filter(p => p % 2 === 1).length);
+        return paginas;
+    }
+
+    // Espera tudo carregar, (opcionalmente) insere as páginas em branco e abre o diálogo de impressão
+    async function finalizarJanelaImpressao(printWindow, frenteVerso) {
+        try {
+            const doc = printWindow.document;
+
+            if (doc.readyState !== 'complete') {
+                await new Promise(res => {
+                    printWindow.addEventListener('load', res, { once: true });
+                    setTimeout(res, 5000);
+                });
+            }
+
+            await Promise.all(Array.from(doc.images).map(img => img.complete ? null : new Promise(res => {
+                img.addEventListener('load', res, { once: true });
+                img.addEventListener('error', res, { once: true });
+                setTimeout(res, 3000);
+            })));
+
+            if (doc.fonts && doc.fonts.ready) await doc.fonts.ready;
+
+            if (frenteVerso) inserirPaginasEmBranco(doc);
+        } catch (e) {
+            console.warn('⚠️ Não foi possível calcular as páginas; imprimindo sem páginas em branco:', e);
+        }
+
+        setTimeout(() => {
+            if (printWindow.closed) return;
+            printWindow.onafterprint = () => printWindow.close();
+            printWindow.focus();
+            printWindow.print();
+        }, 300);
+    }
+
+    Object.assign(window.AeeModule, {
+
+        // ========================================================================
+        // LER / VALIDAR A SELEÇÃO DE ALUNOS
+        // ========================================================================
+        _lerSelecaoImpressaoAEE() {
+            const alunosTurma = window.alunosDaTurma || [];
+
+            // Sem alunos na turma: imprime só a prova (sem QR Code de aluno)
+            if (alunosTurma.length === 0) {
+                return { tipo: 'semAlunos', alunos: [] };
+            }
+
+            const tipo = document.querySelector('input[name="aeeTipoImpressao"]:checked')?.value || 'individual';
+            if (tipo === 'todos') {
+                return { tipo, alunos: alunosTurma };
+            }
+            return { tipo, alunos: this._getAlunosSelecionadosAEE() };
+        },
+
+        _validarSelecaoImpressaoAEE(selecao) {
+            if (selecao.tipo === 'semAlunos') return true;
+            if (selecao.alunos.length > 0) return true;
+
+            if (selecao.tipo === 'todos') {
+                this.mostrarToast('⚠️ Nenhum aluno encontrado nesta turma', 'info');
+            } else {
+                this.mostrarToast('⚠️ Selecione pelo menos um aluno', 'info');
+            }
+            return false;
+        },
+
+        // ========================================================================
+        // BUSCAR QR CODE DO ALUNO (SALVO NO BANCO) - silencioso se falhar
+        // ========================================================================
+        async _buscarQRCodeAlunoAEE(alunoId, alunoNome = 'Aluno') {
+            try {
+                const token = this.getToken();
+                console.log(`📱 Buscando QR Code do aluno ${alunoNome}...`);
+
+                const response = await fetch(`/api/aluno/qrcode/${alunoId}`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+
+                if (!response.ok) return '';
+
+                const contentType = response.headers.get('content-type');
+                if (!contentType || !contentType.includes('application/json')) return '';
+
+                const data = await response.json();
+                if (data.success && data.qrCode) {
+                    console.log(`✅ QR Code do aluno ${alunoNome} obtido`);
+                    return data.qrCode;
+                }
+
+                console.warn(`⚠️ QR Code não encontrado para ${alunoNome}`);
+                return '';
+            } catch (error) {
+                console.log(`ℹ️ Sem QR Code do aluno ${alunoNome}`);
+                return '';
+            }
+        },
+
+        // ========================================================================
+        // DECIDE: SEM ALUNOS, INDIVIDUAL OU DOCUMENTO ÚNICO COM VÁRIOS
+        // ========================================================================
+        async _despacharImpressaoAEE(prova, questoes, qrCodeDataUrl, opcoes, selecao) {
+            const { tipo, alunos } = selecao;
+
+            // Turma sem alunos: só a prova
+            if (tipo === 'semAlunos') {
+                console.log('ℹ️ Sem alunos - imprimindo prova sem QR Code de aluno');
+                window.alunoSelecionadoNome = '';
+                await this._gerarHTMLImpressaoAEE(prova, questoes, qrCodeDataUrl, opcoes, null, null);
+                return;
+            }
+
+            // Um único aluno selecionado: fluxo individual
+            if (tipo === 'individual' && alunos.length === 1) {
+                const { id, nome } = alunos[0];
+                const qrCodeAlunoUrl = await this._buscarQRCodeAlunoAEE(id, nome);
+
+                if (!qrCodeAlunoUrl) {
+                    this.mostrarToast('⚠️ QR Code do aluno não encontrado. Peça para o aluno atualizar o cadastro.', 'warning');
+                }
+
+                window.alunoSelecionadoNome = nome;
+                await this._gerarHTMLImpressaoAEE(prova, questoes, qrCodeDataUrl, opcoes, qrCodeAlunoUrl || null, nome);
+                return;
+            }
+
+            // Vários alunos (ou todos): documento único, cada aluno em folha nova
+            await this._gerarImpressaoTodosAlunosAEE(prova, questoes, qrCodeDataUrl, opcoes, alunos);
+        },
+
+        // ========================================================================
+        // IMPRESSÃO NORMAL (sem adaptação)
+        // ========================================================================
+        async _gerarImpressaoNormalAEE() {
+            console.log('🖨️ Gerando impressão normal...');
+
+            const { prova, questoes, qrCodeDataUrl } = window.provaParaImpressao || {};
+            if (!prova) {
+                this.mostrarToast('❌ Erro: dados da prova não encontrados', 'error');
+                return;
+            }
+
+            // Lê a seleção e a opção de frente e verso ANTES de fechar o modal
+            // (fechar remove os checkboxes)
+            const selecao = this._lerSelecaoImpressaoAEE();
+            if (!this._validarSelecaoImpressaoAEE(selecao)) return; // modal continua aberto
+            this._lerOpcaoFrenteVersoAEE();
+
+            this._fecharModaisImpressaoAEE();
+
+            await this._despacharImpressaoAEE(prova, questoes, qrCodeDataUrl, {}, selecao);
+        },
+
+        // ========================================================================
+        // IMPRESSÃO COM OPÇÕES DE ADAPTAÇÃO
+        // ========================================================================
+        async _gerarImpressaoComOpcoesAEE() {
+            console.log('🎨 Gerando impressão com opções...');
+
+            const { prova, questoes, qrCodeDataUrl } = window.provaParaImpressao || {};
+            if (!prova) {
+                this.mostrarToast('❌ Dados da prova não encontrados', 'error');
+                return;
+            }
+
+            // Lê a opção de frente e verso antes de qualquer fechamento de modal
+            this._lerOpcaoFrenteVersoAEE();
+
+            const fonteDinamicaHabilitada = document.getElementById('aeeOptFonteDinamica')?.checked || false;
+            const tamanhoFonte = fonteDinamicaHabilitada ? (document.getElementById('aeeFonteSlider')?.value || 12) : 12;
+
+            const opcoes = {
+                fonteAmpliada: fonteDinamicaHabilitada ? tamanhoFonte : false,
+                fontePersonalizada: fonteDinamicaHabilitada ? tamanhoFonte : false,
+                negrito: document.getElementById('aeeOptNegrito')?.checked || false,
+                altoContraste: document.getElementById('aeeOptAltoContraste')?.checked || false,
+                layoutSimplificado: document.getElementById('aeeOptLayoutSimplificado')?.checked || false,
+                tamanhoFonte: parseInt(tamanhoFonte),
+                caixaAlta: document.getElementById('aeeOptCaixaAlta')?.checked || false
+            };
+
+            console.log('🎨 Opções selecionadas:', opcoes);
+
+            // Lê a seleção de alunos (checkboxes ficam na tela anterior, só escondida)
+            const selecao = this._lerSelecaoImpressaoAEE();
+            if (!this._validarSelecaoImpressaoAEE(selecao)) {
+                // Volta para a tela anterior para o usuário marcar os alunos
+                this._fecharModalOpcoesAdaptacaoAEE();
+                return;
+            }
+
+            const nenhumaOpcao = !opcoes.fontePersonalizada && !opcoes.negrito &&
+                                !opcoes.altoContraste && !opcoes.layoutSimplificado && !opcoes.caixaAlta;
+
+            if (nenhumaOpcao) {
+                const confirmar = confirm('Nenhuma opção de adaptação foi selecionada.\n\nDeseja imprimir a prova normalmente?');
+                if (confirmar) {
+                    this._fecharModalOpcoesAdaptacaoAEE(); // reexibe o modal com os checkboxes
+                    await this._gerarImpressaoNormalAEE();
+                }
+                return;
+            }
+
+            this._fecharModaisImpressaoAEE();
+
+            await this._despacharImpressaoAEE(prova, questoes, qrCodeDataUrl, opcoes, selecao);
+        },
+
+        // ========================================================================
+        // JUNTA O HTML DE VÁRIOS ALUNOS EM UM ÚNICO DOCUMENTO
+        //
+        // Cada aluno vira uma <section> e, a partir do 2º, começa em página nova
+        // (break-before: page, suportado por todos os navegadores).
+        // A página em branco para fechar a folha frente e verso NÃO é feita por CSS:
+        // ela é inserida por inserirPaginasEmBranco() depois de contar as páginas.
+        //
+        // @page fixa A4 e a margem, para a contagem de páginas ser a mesma da impressão.
+        // Na tela, o body usa a mesma largura útil da página (190mm) para medir certo.
+        // ========================================================================
+        _montarDocumentoVariosAlunosAEE(htmls) {
+            const parser = new DOMParser();
+            let estilos = '';
+            let titulo = 'Provas';
+
+            const secoes = htmls.map((html, i) => {
+                const doc = parser.parseFromString(html, 'text/html');
+
+                if (i === 0) {
+                    estilos = Array.from(doc.querySelectorAll('style')).map(s => s.textContent).join('\n');
+                    titulo = doc.title || titulo;
+                }
+
+                // Remove o quebra-página solto no final de cada prova
+                // (ele gerava uma página em branco extra entre os alunos)
+                doc.body.querySelectorAll(':scope > div[style*="page-break-after"]').forEach(el => el.remove());
+
+                const classes = 'prova-aluno' + (i > 0 ? ' nova-prova' : '');
+                return `<section class="${classes}">${doc.body.innerHTML}</section>`;
+            });
+
+            return `<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -218,211 +334,204 @@ Object.assign(window.AeeModule, {
 <style>
 ${estilos}
 
+/* ===== Geometria fixa da página (precisa bater com MARGEM_PAGINA_MM no JS) ===== */
+@page { size: A4; margin: ${MARGEM_PAGINA_MM}mm; }
+@media screen { body { margin: 0 auto; padding: 0; width: ${210 - 2 * MARGEM_PAGINA_MM}mm; } }
+@media print  { body { margin: 0; padding: 0; } }
+
 /* ===== Separação entre provas de alunos diferentes ===== */
 .prova-aluno { display: block; }
-.prova-aluno.nova-prova {
-    page-break-before: always;
-    break-before: page;
-}
-.prova-aluno.nova-prova-fv {
-    page-break-before: right;
-    break-before: right;
-}
+.prova-aluno.nova-prova { page-break-before: always; break-before: page; }
+
+/* Página em branco inserida quando a prova anterior tem número ímpar de páginas */
+.pagina-branca { page-break-before: always; break-before: page; height: 1mm; overflow: hidden; font-size: 1mm; line-height: 1mm; }
 </style>
 </head>
 <body>
 ${secoes.join('\n')}
 </body>
 </html>`;
-    },
+        },
 
-    // ============================================================================
-    // IMPRESSÃO PARA VÁRIOS ALUNOS (DOCUMENTO ÚNICO)
-    // ============================================================================
-    async _gerarImpressaoTodosAlunosAEE(prova, questoes, qrCodeDataUrl, opcoesAdaptacao, alunos) {
-        const frenteVerso = window.__frenteVersoAEE !== false; // padrão: ligado
+        // ========================================================================
+        // IMPRESSÃO PARA VÁRIOS ALUNOS (DOCUMENTO ÚNICO)
+        // ========================================================================
+        async _gerarImpressaoTodosAlunosAEE(prova, questoes, qrCodeDataUrl, opcoesAdaptacao, alunos) {
+            const frenteVerso = window.__frenteVersoAEE !== false; // padrão: ligado
 
-        this.mostrarToast(
-            `🖨️ Gerando prova para ${alunos.length} aluno(s)${frenteVerso ? ' (frente e verso)' : ''}...`,
-            'info'
-        );
+            this.mostrarToast(
+                `🖨️ Gerando prova para ${alunos.length} aluno(s)${frenteVerso ? ' (frente e verso)' : ''}...`,
+                'info'
+            );
 
-        try {
-            // Busca os QR Codes de todos os alunos em paralelo
-            const alunosComQRCode = await Promise.all(alunos.map(async (aluno) => {
-                const alunoId = aluno.id || aluno._id;
-                const alunoNome = aluno.nome || aluno.alunoNome || 'Aluno';
-                const qrCodeAluno = await this._buscarQRCodeAlunoAEE(alunoId, alunoNome);
+            try {
+                // Busca os QR Codes de todos os alunos em paralelo
+                const alunosComQRCode = await Promise.all(alunos.map(async (aluno) => {
+                    const alunoId = aluno.id || aluno._id;
+                    const alunoNome = aluno.nome || aluno.alunoNome || 'Aluno';
+                    const qrCodeAluno = await this._buscarQRCodeAlunoAEE(alunoId, alunoNome);
 
-                return { ...aluno, id: alunoId, nome: alunoNome, qrCodeDataUrl: qrCodeAluno };
-            }));
+                    return { ...aluno, id: alunoId, nome: alunoNome, qrCodeDataUrl: qrCodeAluno };
+                }));
 
-            const semQR = alunosComQRCode.filter(a => !a.qrCodeDataUrl).map(a => a.nome);
-            if (semQR.length > 0) {
-                this.mostrarToast(`⚠️ Sem QR Code: ${semQR.slice(0, 3).join(', ')}${semQR.length > 3 ? ` e mais ${semQR.length - 3}` : ''}`, 'warning');
-            }
-
-            // Gera o HTML de cada aluno (um documento por aluno)
-            const htmls = [];
-            for (let i = 0; i < alunosComQRCode.length; i++) {
-                const aluno = alunosComQRCode[i];
-                console.log(`📄 Gerando prova para: ${aluno.nome} (${i + 1}/${alunosComQRCode.length})`);
-
-                window.alunoSelecionadoNome = aluno.nome;
-
-                htmls.push(this._gerarHTMLProvaCompletaAEE(
-                    prova, questoes, qrCodeDataUrl, opcoesAdaptacao, aluno.qrCodeDataUrl, aluno.nome
-                ));
-            }
-
-            // Junta tudo em UM documento; cada aluno começa numa folha nova
-            // (com página em branco automática se precisar, no modo frente e verso)
-            const htmlCompleto = this._montarDocumentoVariosAlunosAEE(htmls, frenteVerso);
-
-            const printWindow = window.open('', '_blank');
-            if (!printWindow) {
-                this.mostrarToast('⚠️ Permita pop-ups para abrir a impressão', 'warning');
-                return;
-            }
-
-            printWindow.document.write(htmlCompleto);
-            printWindow.document.close();
-
-            printWindow.onload = function() {
-                setTimeout(() => {
-                    printWindow.print();
-                    printWindow.onafterprint = function() {
-                        printWindow.close();
-                    };
-                }, 500);
-            };
-
-            this.mostrarToast(`✅ Impressão preparada para ${alunosComQRCode.length} aluno(s)!`, 'success');
-
-        } catch (error) {
-            console.error('❌ Erro:', error);
-            this.mostrarToast(`❌ Erro: ${error.message}`, 'error');
-        }
-    },
-
-    // ============================================================================
-    // GERAR HTML E IMPRIMIR (um aluno ou sem aluno)
-    // ============================================================================
-    async _gerarHTMLImpressaoAEE(prova, questoes, qrCodeDataUrl, opcoesAdaptacao = {}, qrCodeAlunoUrl = null, alunoNome = null) {
-        this.mostrarToast('🖨️ Preparando impressão...', 'info');
-
-        try {
-            const printHTML = this._gerarHTMLProvaCompletaAEE(prova, questoes, qrCodeDataUrl, opcoesAdaptacao, qrCodeAlunoUrl, alunoNome);
-
-            const printWindow = window.open('', '_blank');
-            if (!printWindow) {
-                this.mostrarToast('⚠️ Permita pop-ups para abrir a impressão', 'warning');
-                return;
-            }
-
-            printWindow.document.write(printHTML);
-            printWindow.document.close();
-
-            printWindow.onload = () => {
-                printWindow.print();
-                printWindow.onafterprint = () => printWindow.close();
-            };
-
-            this.mostrarToast('✅ Impressão preparada!', 'success');
-        } catch (error) {
-            console.error('❌ Erro:', error);
-            this.mostrarToast(`❌ Erro: ${error.message}`, 'error');
-        }
-    },
-
-    // ============================================================================
-    // 🔥 GERAR HTML COMPLETO DA PROVA (idêntico ao admin/professor)
-    // ============================================================================
-    _gerarHTMLProvaCompletaAEE(prova, questoes, qrCodeDataUrl, opcoesAdaptacao = {}, qrCodeAlunoUrl = null, alunoNome = null) {
-        const provaTitulo = prova.titulo || 'Prova sem título';
-        const logoIema = '/uploads/logo-iema.png';
-        const dataFormatada = new Date().toLocaleDateString('pt-BR', {
-            day: '2-digit',
-            month: '2-digit',
-            year: 'numeric'
-        });
-
-        const totalQuestoes = questoes.length;
-        const turmaNome = prova.turma?.nome || 'Turma não especificada';
-        const disciplina = prova.turma?.disciplina || 'Disciplina não especificada';
-        const professorNome = prova.professor?.nome || prova.professor || 'Professor';
-        const periodo = prova.periodo ? `${prova.periodo}º Período` : '1º Período';
-
-        const isAdaptada = prova.tipoProva === 'adaptada' || prova.adaptada === true || prova.tipo === 'adaptada';
-        const letrasUsadas = isAdaptada ? ['A', 'B', 'C'] : ['A', 'B', 'C', 'D', 'E'];
-
-        // 🔥 LIMPA PREFIXOS DUPLICADOS: A), a), A., A -, (A), etc
-        const limparPrefixoOpcao = (texto, letra) => {
-            if (!texto) return 'Opção não disponível';
-            let textoLimpo = String(texto).trim();
-            const letraUpper = letra.toUpperCase();
-
-            const padroes = [
-                new RegExp(`^\\(${letraUpper}\\)\\s*`, 'i'),
-                new RegExp(`^${letraUpper}\\)\\s*`, 'i'),
-                new RegExp(`^${letraUpper}\\.\\s*`, 'i'),
-                new RegExp(`^${letraUpper}\\s*-\\s*`, 'i'),
-                new RegExp(`^${letraUpper}:\\s*`, 'i'),
-                new RegExp(`^${letraUpper}\\s+`, 'i'),
-            ];
-
-            for (const padrao of padroes) {
-                if (padrao.test(textoLimpo)) {
-                    textoLimpo = textoLimpo.replace(padrao, '').trim();
-                    break;
+                const semQR = alunosComQRCode.filter(a => !a.qrCodeDataUrl).map(a => a.nome);
+                if (semQR.length > 0) {
+                    this.mostrarToast(`⚠️ Sem QR Code: ${semQR.slice(0, 3).join(', ')}${semQR.length > 3 ? ` e mais ${semQR.length - 3}` : ''}`, 'warning');
                 }
+
+                // Gera o HTML de cada aluno (um documento por aluno)
+                const htmls = [];
+                for (let i = 0; i < alunosComQRCode.length; i++) {
+                    const aluno = alunosComQRCode[i];
+                    console.log(`📄 Gerando prova para: ${aluno.nome} (${i + 1}/${alunosComQRCode.length})`);
+
+                    window.alunoSelecionadoNome = aluno.nome;
+
+                    htmls.push(this._gerarHTMLProvaCompletaAEE(
+                        prova, questoes, qrCodeDataUrl, opcoesAdaptacao, aluno.qrCodeDataUrl, aluno.nome
+                    ));
+                }
+
+                // Junta tudo em UM documento; cada aluno começa numa folha nova
+                const htmlCompleto = this._montarDocumentoVariosAlunosAEE(htmls);
+
+                const printWindow = window.open('', '_blank');
+                if (!printWindow) {
+                    this.mostrarToast('⚠️ Permita pop-ups para abrir a impressão', 'warning');
+                    return;
+                }
+
+                printWindow.document.write(htmlCompleto);
+                printWindow.document.close();
+
+                // Conta as páginas, insere páginas em branco (se frente e verso) e imprime
+                finalizarJanelaImpressao(printWindow, frenteVerso);
+
+                this.mostrarToast(`✅ Impressão preparada para ${alunosComQRCode.length} aluno(s)!`, 'success');
+
+            } catch (error) {
+                console.error('❌ Erro:', error);
+                this.mostrarToast(`❌ Erro: ${error.message}`, 'error');
             }
-            return textoLimpo || 'Opção não disponível';
-        };
+        },
 
-        // Nome do aluno usado nas folhas de resposta e no rodapé
-        const nomeAluno = alunoNome || window.alunoSelecionadoNome || '';
+        // ========================================================================
+        // GERAR HTML E IMPRIMIR (um aluno ou sem aluno)
+        // ========================================================================
+        async _gerarHTMLImpressaoAEE(prova, questoes, qrCodeDataUrl, opcoesAdaptacao = {}, qrCodeAlunoUrl = null, alunoNome = null) {
+            this.mostrarToast('🖨️ Preparando impressão...', 'info');
 
-        let adaptacoesTexto = '';
-        const temAdaptacoes = opcoesAdaptacao.fonteAmpliada || opcoesAdaptacao.negrito ||
-                            opcoesAdaptacao.altoContraste || opcoesAdaptacao.layoutSimplificado || opcoesAdaptacao.caixaAlta;
+            try {
+                const printHTML = this._gerarHTMLProvaCompletaAEE(prova, questoes, qrCodeDataUrl, opcoesAdaptacao, qrCodeAlunoUrl, alunoNome);
 
-        if (temAdaptacoes) {
-            const adaptacoesSelecionadas = [];
-            if (opcoesAdaptacao.fonteAmpliada) adaptacoesSelecionadas.push('Fonte Ampliada');
-            if (opcoesAdaptacao.negrito) adaptacoesSelecionadas.push('Texto em Negrito');
-            if (opcoesAdaptacao.altoContraste) adaptacoesSelecionadas.push('Alto Contraste');
-            if (opcoesAdaptacao.layoutSimplificado) adaptacoesSelecionadas.push('Layout Simplificado');
-            if (opcoesAdaptacao.caixaAlta) adaptacoesSelecionadas.push('Caixa Alta');
+                const printWindow = window.open('', '_blank');
+                if (!printWindow) {
+                    this.mostrarToast('⚠️ Permita pop-ups para abrir a impressão', 'warning');
+                    return;
+                }
 
-            adaptacoesTexto = `
-                <div style="background: #fef3c7; border-left: 4px solid #f59e0b; padding: 8px 12px; margin: 10px 0; border-radius: 8px;">
+                printWindow.document.write(printHTML);
+                printWindow.document.close();
+
+                // Um aluno só: não precisa de página em branco
+                finalizarJanelaImpressao(printWindow, false);
+
+                this.mostrarToast('✅ Impressão preparada!', 'success');
+            } catch (error) {
+                console.error('❌ Erro:', error);
+                this.mostrarToast(`❌ Erro: ${error.message}`, 'error');
+            }
+        },
+
+        // ========================================================================
+        // 🔥 GERAR HTML COMPLETO DA PROVA (idêntico ao admin/professor)
+        // Blocos indivisíveis levam a classe "bloco-impressao" (usada na contagem de páginas).
+        // ========================================================================
+        _gerarHTMLProvaCompletaAEE(prova, questoes, qrCodeDataUrl, opcoesAdaptacao = {}, qrCodeAlunoUrl = null, alunoNome = null) {
+            const provaTitulo = prova.titulo || 'Prova sem título';
+            const logoIema = '/uploads/logo-iema.png';
+            const dataFormatada = new Date().toLocaleDateString('pt-BR', {
+                day: '2-digit',
+                month: '2-digit',
+                year: 'numeric'
+            });
+
+            const totalQuestoes = questoes.length;
+            const turmaNome = prova.turma?.nome || 'Turma não especificada';
+            const disciplina = prova.turma?.disciplina || 'Disciplina não especificada';
+            const professorNome = prova.professor?.nome || prova.professor || 'Professor';
+            const periodo = prova.periodo ? `${prova.periodo}º Período` : '1º Período';
+
+            const isAdaptada = prova.tipoProva === 'adaptada' || prova.adaptada === true || prova.tipo === 'adaptada';
+            const letrasUsadas = isAdaptada ? ['A', 'B', 'C'] : ['A', 'B', 'C', 'D', 'E'];
+
+            // 🔥 LIMPA PREFIXOS DUPLICADOS: A), (A), A., A -, A:
+            // (não remove "A " sozinho, para não cortar textos que começam com o artigo "A")
+            const limparPrefixoOpcao = (texto, letra) => {
+                if (!texto) return 'Opção não disponível';
+                let textoLimpo = String(texto).trim();
+                const letraUpper = letra.toUpperCase();
+
+                const padroes = [
+                    new RegExp(`^\\(${letraUpper}\\)\\s*`, 'i'),
+                    new RegExp(`^${letraUpper}\\)\\s*`, 'i'),
+                    new RegExp(`^${letraUpper}\\.\\s*`, 'i'),
+                    new RegExp(`^${letraUpper}\\s*-\\s*`, 'i'),
+                    new RegExp(`^${letraUpper}:\\s*`, 'i'),
+                ];
+
+                for (const padrao of padroes) {
+                    if (padrao.test(textoLimpo)) {
+                        textoLimpo = textoLimpo.replace(padrao, '').trim();
+                        break;
+                    }
+                }
+                return textoLimpo || 'Opção não disponível';
+            };
+
+            // Nome do aluno usado nas folhas de resposta e no rodapé
+            const nomeAluno = alunoNome || window.alunoSelecionadoNome || '';
+
+            let adaptacoesTexto = '';
+            const temAdaptacoes = opcoesAdaptacao.fonteAmpliada || opcoesAdaptacao.negrito ||
+                                opcoesAdaptacao.altoContraste || opcoesAdaptacao.layoutSimplificado || opcoesAdaptacao.caixaAlta;
+
+            if (temAdaptacoes) {
+                const adaptacoesSelecionadas = [];
+                if (opcoesAdaptacao.fonteAmpliada) adaptacoesSelecionadas.push('Fonte Ampliada');
+                if (opcoesAdaptacao.negrito) adaptacoesSelecionadas.push('Texto em Negrito');
+                if (opcoesAdaptacao.altoContraste) adaptacoesSelecionadas.push('Alto Contraste');
+                if (opcoesAdaptacao.layoutSimplificado) adaptacoesSelecionadas.push('Layout Simplificado');
+                if (opcoesAdaptacao.caixaAlta) adaptacoesSelecionadas.push('Caixa Alta');
+
+                adaptacoesTexto = `
+                <div class="bloco-impressao" style="background: #fef3c7; border-left: 4px solid #f59e0b; padding: 8px 12px; margin: 10px 0; border-radius: 8px;">
                     <p style="margin: 0; font-size: 0.85rem; color: #92400e;">
                         <i class="fas fa-universal-access"></i> <strong>Prova Adaptada</strong> - Esta impressão inclui as seguintes adaptações: ${adaptacoesSelecionadas.join(', ')}.
                     </p>
                 </div>
             `;
-        }
+            }
 
-        // ============================================
-        // GERAÇÃO DAS QUESTÕES (OBJETIVAS + DISCURSIVAS)
-        // ============================================
-        let questoesHTML = '';
+            // ============================================
+            // GERAÇÃO DAS QUESTÕES (OBJETIVAS + DISCURSIVAS)
+            // ============================================
+            let questoesHTML = '';
 
-        questoes.forEach((questao, index) => {
-            const opcoes = questao.opcoes || [];
+            questoes.forEach((questao, index) => {
+                const opcoes = questao.opcoes || [];
 
-            // Detecção flexível de questão discursiva (igual ao admin/professor)
-            const tipoQuestao = (questao.tipo || questao.tipoQuestao || '').toString().toLowerCase();
-            const isDiscursiva = tipoQuestao === 'discursiva' ||
-                                tipoQuestao === 'dissertativa' ||
-                                tipoQuestao === 'aberta' ||
-                                (opcoes.length === 0 && !questao.alternativas);
+                // Detecção flexível de questão discursiva (igual ao admin/professor)
+                const tipoQuestao = (questao.tipo || questao.tipoQuestao || '').toString().toLowerCase();
+                const isDiscursiva = tipoQuestao === 'discursiva' ||
+                                    tipoQuestao === 'dissertativa' ||
+                                    tipoQuestao === 'aberta' ||
+                                    (opcoes.length === 0 && !questao.alternativas);
 
-            if (isDiscursiva) {
-                // ===== QUESTÃO DISCURSIVA =====
-                questoesHTML += `
-                    <div class="questao-discursiva-container">
+                if (isDiscursiva) {
+                    // ===== QUESTÃO DISCURSIVA =====
+                    questoesHTML += `
+                    <div class="questao-discursiva-container bloco-impressao">
                         <div class="questao-print questao-discursiva">
                             <div class="questao-numero">
                                 Questão ${index + 1} (Discursiva)
@@ -447,17 +556,17 @@ ${secoes.join('\n')}
                         </div>
                     </div>
                 `;
-                return;
-            }
+                    return;
+                }
 
-            // ===== QUESTÃO OBJETIVA =====
-            const opcoesFormatadas = opcoes.map((opcao, optIndex) => {
-                const letra = letrasUsadas[optIndex];
-                return { letra, texto: limparPrefixoOpcao(opcao, letra) };
-            });
+                // ===== QUESTÃO OBJETIVA =====
+                const opcoesFormatadas = opcoes.map((opcao, optIndex) => {
+                    const letra = letrasUsadas[optIndex];
+                    return { letra, texto: limparPrefixoOpcao(opcao, letra) };
+                });
 
-            questoesHTML += `
-                <div class="questao-print">
+                questoesHTML += `
+                <div class="questao-print bloco-impressao">
                     <div class="questao-numero">
                         Questão ${index + 1} ${isAdaptada ? '(Prova Adaptada - 3 alternativas)' : ''}
                     </div>
@@ -478,13 +587,13 @@ ${secoes.join('\n')}
                     </div>
                 </div>
             `;
-        });
+            });
 
-        // ============================================
-        // CARTÃO-RESPOSTA
-        // ============================================
-        const gerarCartaoResposta = () => {
-            const qrCodeArea = qrCodeDataUrl ? `
+            // ============================================
+            // CARTÃO-RESPOSTA
+            // ============================================
+            const gerarCartaoResposta = () => {
+                const qrCodeArea = qrCodeDataUrl ? `
                 <div style="text-align: center; margin-top: 10px; padding: 8px; background: #f9f9f9; border: 1px solid #ddd; border-radius: 8px; display: inline-block; width: auto;">
                     <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;">
                         <img src="${qrCodeDataUrl}" style="width: 85px; height: auto; border: 1px solid #ccc; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1);" alt="QR Code">
@@ -496,7 +605,7 @@ ${secoes.join('\n')}
                 </div>
             ` : '';
 
-            const qrCodeAlunoArea = qrCodeAlunoUrl ? `
+                const qrCodeAlunoArea = qrCodeAlunoUrl ? `
                 <div style="text-align: center; margin-top: 10px; padding: 8px; background: #f9f9f9; border: 1px solid #ddd; border-radius: 8px; display: inline-block; width: auto;">
                     <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;">
                         <img src="${qrCodeAlunoUrl}" style="width: 85px; height: auto; border: 1px solid #ccc; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1);" alt="QR Code do Aluno">
@@ -508,9 +617,9 @@ ${secoes.join('\n')}
                 </div>
             ` : '';
 
-            return `
+                return `
                 <div style="text-align: center;">
-                    <div class="cartao-header" style="margin-bottom: 8px;">
+                    <div class="cartao-header bloco-impressao" style="margin-bottom: 8px;">
                         <h4 style="margin: 0 0 5px 0; font-size: 11pt; font-weight: bold; text-align: center;">📝 CARTÃO-RESPOSTA</h4>
                         <div class="instrucoes-cartao" style="font-size: 8pt; color: #333; text-align: center; padding: 8px; background: #fef3c7; border-radius: 6px;">
                             <p style="margin: 0;"><strong>INSTRUÇÕES PARA PREENCHIMENTO DO CARTÃO-RESPOSTA</strong></p>
@@ -518,7 +627,7 @@ ${secoes.join('\n')}
                         </div>
                     </div>
 
-                    <div class="cartao-resposta" style="position: relative; margin: 8px auto; border: 2px solid #000; padding: 15px 12px 12px 12px; background: #fff; display: inline-block; width: 85%; box-sizing: border-box; max-width: 650px;">
+                    <div class="cartao-resposta bloco-impressao" style="position: relative; margin: 8px auto; border: 2px solid #000; padding: 15px 12px 12px 12px; background: #fff; display: inline-block; width: 85%; box-sizing: border-box; max-width: 650px;">
                         <div style="position: absolute; top: 5px; left: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
                         <div style="position: absolute; top: 5px; right: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
                         <div style="position: absolute; bottom: 5px; left: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
@@ -546,21 +655,21 @@ ${secoes.join('\n')}
                         </table>
                     </div>
 
-                    <div style="display: flex; justify-content: center; align-items: center; gap: 40px; margin-top: 15px; flex-wrap: wrap;">
+                    <div class="bloco-impressao" style="display: flex; justify-content: center; align-items: center; gap: 40px; margin-top: 15px; flex-wrap: wrap;">
                         ${qrCodeArea}
                         ${qrCodeAlunoArea}
                     </div>
                 </div>
             `;
-        };
+            };
 
-        // ============================================
-        // CSS DE ADAPTAÇÕES
-        // ============================================
-        let cssAdaptacoes = '';
+            // ============================================
+            // CSS DE ADAPTAÇÕES
+            // ============================================
+            let cssAdaptacoes = '';
 
-        if (opcoesAdaptacao.caixaAlta) {
-            cssAdaptacoes += `
+            if (opcoesAdaptacao.caixaAlta) {
+                cssAdaptacoes += `
                 body, .questao-texto, .opcao-linha, .instrucoes-cartao, .questao-numero,
                 .cartao-header h4, .print-header h1, .print-prova-info h3, .label, .campo-label,
                 .instrucoes-box h4, .info-label, .info-linha, .instrucoes-box li, .print-footer,
@@ -573,11 +682,11 @@ ${secoes.join('\n')}
                     text-transform: uppercase !important;
                 }
             `;
-        }
+            }
 
-        if (opcoesAdaptacao.fontePersonalizada && opcoesAdaptacao.tamanhoFonte) {
-            const t = opcoesAdaptacao.tamanhoFonte;
-            cssAdaptacoes += `
+            if (opcoesAdaptacao.fontePersonalizada && opcoesAdaptacao.tamanhoFonte) {
+                const t = opcoesAdaptacao.tamanhoFonte;
+                cssAdaptacoes += `
                 body { font-size: ${t}pt !important; }
                 .questao-texto { font-size: ${t}pt !important; }
                 .opcao-linha { font-size: ${t - 2}pt !important; }
@@ -592,8 +701,8 @@ ${secoes.join('\n')}
                 .instrucoes-cartao p { font-size: ${t - 4}pt !important; }
                 .print-footer { font-size: ${t - 4.5}pt !important; }
             `;
-        } else if (opcoesAdaptacao.fonteAmpliada && !opcoesAdaptacao.fontePersonalizada) {
-            cssAdaptacoes += `
+            } else if (opcoesAdaptacao.fonteAmpliada && !opcoesAdaptacao.fontePersonalizada) {
+                cssAdaptacoes += `
                 body { font-size: 16pt !important; }
                 .questao-texto { font-size: 16pt !important; }
                 .opcao-linha { font-size: 14pt !important; }
@@ -605,20 +714,20 @@ ${secoes.join('\n')}
                 .campos-box .campo-label, .student-item .label { font-size: 12pt !important; }
                 .instrucoes-box li, .instrucoes-box h4, .info-linha, .info-item { font-size: 11pt !important; }
             `;
-        }
+            }
 
-        if (opcoesAdaptacao.negrito) {
-            cssAdaptacoes += `
+            if (opcoesAdaptacao.negrito) {
+                cssAdaptacoes += `
                 body, .questao-texto, .opcao-linha, .instrucoes-cartao, .questao-numero,
                 .cartao-header h4, .print-header h1, .print-prova-info h3, .label, .campo-label,
                 .instrucoes-box h4, .info-label, .info-linha, .instrucoes-box li, .print-footer {
                     font-weight: bold !important;
                 }
             `;
-        }
+            }
 
-        if (opcoesAdaptacao.altoContraste) {
-            cssAdaptacoes += `
+            if (opcoesAdaptacao.altoContraste) {
+                cssAdaptacoes += `
                 body { background: #000000 !important; color: #ffffff !important; }
                 .print-header, .campos-box, .instrucoes-box, .print-prova-info,
                 .cartao-resposta, .questao-print, .rascunho-area, .info-linha,
@@ -630,21 +739,21 @@ ${secoes.join('\n')}
                 .underline, .campo-underline { border-bottom-color: #ffffff !important; }
                 .rascunho-linhas { background: repeating-linear-gradient(transparent, transparent 16px, #ffffff 16px, #ffffff 18px) !important; }
             `;
-        }
+            }
 
-        if (opcoesAdaptacao.layoutSimplificado) {
-            cssAdaptacoes += `
+            if (opcoesAdaptacao.layoutSimplificado) {
+                cssAdaptacoes += `
                 .print-logo, .logo-iema { display: none !important; }
                 .campos-box { border: 1px solid #000 !important; }
                 .instrucoes-box { border: 1px solid #000 !important; background: #fefefe !important; }
                 .print-header { border-bottom: 1px solid #000 !important; }
             `;
-        }
+            }
 
-        // ============================================
-        // HTML FINAL
-        // ============================================
-        return `
+            // ============================================
+            // HTML FINAL
+            // ============================================
+            return `
             <!DOCTYPE html>
             <html lang="pt-BR">
             <head>
@@ -658,6 +767,10 @@ ${secoes.join('\n')}
                         .questoes-container { page-break-before: always; margin-top: 0; }
                         .questao-discursiva-container { page-break-inside: avoid; }
                     }
+
+                    /* Blocos indivisíveis: nunca são cortados entre duas páginas
+                       (assim a contagem de páginas para frente e verso é previsível) */
+                    .bloco-impressao { break-inside: avoid; page-break-inside: avoid; }
 
                     body { font-family: 'Times New Roman', Times, serif; font-size: 12pt; line-height: 1.3; margin: 0; padding: 0.4in; background: white; color: black; }
                     .print-header { text-align: center; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 2px solid #000; }
@@ -706,7 +819,7 @@ ${secoes.join('\n')}
                 </style>
             </head>
             <body>
-                <div class="print-header">
+                <div class="print-header bloco-impressao">
                     <img src="${logoIema}" class="print-logo" alt="IEMA" onerror="this.style.display='none'">
                     <h1>IEMA PLENO: SÃO LUÍS - CENTRO</h1>
 
@@ -720,13 +833,13 @@ ${secoes.join('\n')}
                     </div>
                 </div>
 
-                <div class="campos-box">
+                <div class="campos-box bloco-impressao">
                     <div class="campo-item"><span class="campo-label">Nota:</span><span class="campo-underline"></span></div>
                     <div class="campo-item"><span class="campo-label">Ass.:</span><span class="campo-underline"></span></div>
                     <div class="campo-item"><span class="campo-label">Data:</span><span class="campo-underline"></span></div>
                 </div>
 
-                <div class="instrucoes-box">
+                <div class="instrucoes-box bloco-impressao">
                     <h4>📋 INSTRUÇÕES GERAIS</h4>
                     <ul>
                         <li>Escreva seu nome de registro legível e não esqueça de assinar a lista de frequência.</li>
@@ -739,7 +852,7 @@ ${secoes.join('\n')}
 
                 ${adaptacoesTexto}
 
-                <div class="print-prova-info">
+                <div class="print-prova-info bloco-impressao">
                     <h3>${provaTitulo}</h3>
                     <div class="info-linha">
                         <span class="info-item">Período: ${periodo}</span>
@@ -756,7 +869,7 @@ ${secoes.join('\n')}
                     ${questoesHTML}
                 </div>
 
-                <div class="print-footer">
+                <div class="print-footer bloco-impressao">
                     <p>EducaPleno - ${dataFormatada}</p>
                     <p>📱 Escaneie o QR Code para correção automática</p>
                     <p style="font-size: 6pt;">Aluno: ${nomeAluno || '_________________'} | Turma: ${turmaNome} | Código: ${prova.codigo || 'N/A'}</p>
@@ -766,17 +879,17 @@ ${secoes.join('\n')}
             </body>
             </html>
         `;
-    },
+        },
 
-    // ============================================================================
-    // FALLBACK SIMPLES (mantido)
-    // ============================================================================
-    _gerarHTMLProvaFallback(prova, questoes) {
-        const esc = (s) => this._escAee ? this._escAee(s) : String(s ?? '');
+        // ========================================================================
+        // FALLBACK SIMPLES (mantido)
+        // ========================================================================
+        _gerarHTMLProvaFallback(prova, questoes) {
+            const esc = (s) => this._escAee ? this._escAee(s) : String(s ?? '');
 
-        let questoesHtml = '';
-        questoes.forEach((q, idx) => {
-            questoesHtml += `
+            let questoesHtml = '';
+            questoes.forEach((q, idx) => {
+                questoesHtml += `
                 <div style="margin-bottom: 22px;">
                     <div style="font-weight: bold; border-bottom: 1px solid #ccc; padding-bottom: 4px; margin-bottom: 8px;">
                         Questão ${idx + 1}
@@ -792,9 +905,9 @@ ${secoes.join('\n')}
                     </div>
                 </div>
             `;
-        });
+            });
 
-        const html = `<!DOCTYPE html>
+            const html = `<!DOCTYPE html>
             <html>
             <head>
                 <meta charset="UTF-8">
@@ -817,14 +930,15 @@ ${secoes.join('\n')}
             </body>
             </html>`;
 
-        const win = window.open('', '_blank');
-        if (!win) {
-            this.mostrarToast('⚠️ Permita pop-ups para abrir a impressão', 'warning');
-            return;
-        }
-        win.document.write(html);
-        win.document.close();
-        win.onload = () => setTimeout(() => win.print(), 500);
-    },
+            const win = window.open('', '_blank');
+            if (!win) {
+                this.mostrarToast('⚠️ Permita pop-ups para abrir a impressão', 'warning');
+                return;
+            }
+            win.document.write(html);
+            win.document.close();
+            win.onload = () => setTimeout(() => win.print(), 500);
+        },
 
-});
+    });
+})();
