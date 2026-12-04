@@ -98,14 +98,22 @@ function ehRoleAdmin(role) {
 }
 
 function obterRpId(req) {
-    return process.env.WEBAUTHN_RP_ID
-        || req.headers.host?.split(':')[0]
-        || 'localhost';
+    const host = (req.headers['x-forwarded-host'] || req.headers.host || 'localhost')
+        .split(',')[0].split(':')[0].trim();
+    const configurado = process.env.WEBAUTHN_RP_ID;
+    // Só usa o valor configurado se ele for o próprio host ou um sufixo dele
+    if (configurado && (host === configurado || host.endsWith('.' + configurado))) {
+        return configurado;
+    }
+    return host;
 }
 
 function obterOrigin(req) {
-    return process.env.WEBAUTHN_ORIGIN
-        || `${req.protocol}://${req.headers.host}`;
+    const host = (req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0].trim();
+    const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'https')
+        .split(',')[0].trim();
+    return `${proto}://${host}`;
 }
 
 function obterRpName() {
