@@ -1,16 +1,10 @@
-// frontend/js/admin-simples/provas-lista.js (extraído de admin-simples.js)
+// frontend/js/admin-simples/provas-lista.js
 // Métodos da classe AdminSimples. São acoplados à classe pelo admin-simples.js,
 // por isso este arquivo precisa ser carregado ANTES dele.
 'use strict';
 
 window.__adminSimplesMixins = window.__adminSimplesMixins || {};
 window.__adminSimplesMixins['provas-lista'] = {
-    // ============================================================================
-    // PROVAS
-    // ============================================================================
-    // ============ PROVAS (adminSimples) - FILTROS NO BANCO + ATUALIZAÇÃO SILENCIOSA ============
-
-    // Estado dos filtros (criado sob demanda, então não precisa mexer no constructor)
     obterFiltrosProvas() {
         if (!this.filtrosProvas) {
             this.filtrosProvas = {
@@ -24,7 +18,6 @@ window.__adminSimplesMixins['provas-lista'] = {
         return this.filtrosProvas;
     },
 
-    // ============ OPÇÕES DOS SELECTS (PROFESSORES E TURMAS) ============
     async carregarOpcoesFiltrosProvas(force = false) {
         if (this._provasOpcoes && !force) return this._provasOpcoes;
 
@@ -55,7 +48,6 @@ window.__adminSimplesMixins['provas-lista'] = {
         }
     },
 
-    // ============ CARREGAR PROVAS ============
     async carregarProvas(silent = false) {
         console.log('📚 CARREGANDO PROVAS...');
         const contentArea = document.getElementById('contentArea');
@@ -176,7 +168,6 @@ window.__adminSimplesMixins['provas-lista'] = {
         }
     },
 
-    // ============ ATUALIZA SÓ OS RESULTADOS (SEM RECRIAR OS FILTROS) ============
     atualizarResultadosProvas({ provas, pagination, stats, total }) {
         const set = (id, valor) => {
             const el = document.getElementById(id);
@@ -201,7 +192,6 @@ window.__adminSimplesMixins['provas-lista'] = {
         if (pag) pag.innerHTML = this.gerarPaginacaoProvas(pagination);
     },
 
-    // ============ RENDERIZAR PÁGINA ============
     renderizarPaginaProvas(dados) {
         const contentArea = document.getElementById('contentArea');
         if (!contentArea) return;
@@ -396,12 +386,12 @@ window.__adminSimplesMixins['provas-lista'] = {
                         <table style="width:100%;border-collapse:collapse;">
                             <thead>
                                 <tr style="background:#f9fafb;">
-                                    <th style="padding:15px 20px;text-align:left;font-size:13px;font-weight:600;color:#4b5563;border-bottom:2px solid #e5e7eb;">Título</th>
-                                    <th style="padding:15px 20px;text-align:left;font-size:13px;font-weight:600;color:#4b5563;border-bottom:2px solid #e5e7eb;">Professor</th>
-                                    <th style="padding:15px 20px;text-align:left;font-size:13px;font-weight:600;color:#4b5563;border-bottom:2px solid #e5e7eb;">Turma</th>
+                                    <th class="sortable" onclick="adminSimples.ordenarProvasPor('titulo')" style="padding:15px 20px;text-align:left;font-size:13px;font-weight:600;color:#4b5563;border-bottom:2px solid #e5e7eb;cursor:pointer;">Título <i class="fas fa-sort" id="sort-titulo"></i></th>
+                                    <th class="sortable" onclick="adminSimples.ordenarProvasPor('professor')" style="padding:15px 20px;text-align:left;font-size:13px;font-weight:600;color:#4b5563;border-bottom:2px solid #e5e7eb;cursor:pointer;">Professor <i class="fas fa-sort" id="sort-professor"></i></th>
+                                    <th class="sortable" onclick="adminSimples.ordenarProvasPor('turma')" style="padding:15px 20px;text-align:left;font-size:13px;font-weight:600;color:#4b5563;border-bottom:2px solid #e5e7eb;cursor:pointer;">Turma <i class="fas fa-sort" id="sort-turma"></i></th>
                                     <th style="padding:15px 20px;text-align:left;font-size:13px;font-weight:600;color:#4b5563;border-bottom:2px solid #e5e7eb;">Tipo</th>
                                     <th style="padding:15px 20px;text-align:left;font-size:13px;font-weight:600;color:#4b5563;border-bottom:2px solid #e5e7eb;">Status</th>
-                                    <th style="padding:15px 20px;text-align:left;font-size:13px;font-weight:600;color:#4b5563;border-bottom:2px solid #e5e7eb;">Questões</th>
+                                    <th class="sortable" onclick="adminSimples.ordenarProvasPor('questoes')" style="padding:15px 20px;text-align:left;font-size:13px;font-weight:600;color:#4b5563;border-bottom:2px solid #e5e7eb;cursor:pointer;">Questões <i class="fas fa-sort" id="sort-questoes"></i></th>
                                     <th style="padding:15px 20px;text-align:left;font-size:13px;font-weight:600;color:#4b5563;border-bottom:2px solid #e5e7eb;">Ações</th>
                                 </tr>
                             </thead>
@@ -502,7 +492,6 @@ window.__adminSimplesMixins['provas-lista'] = {
             </style>`;
     },
 
-    // ============ PAGINAÇÃO ============
     gerarPaginacaoProvas(pagination) {
         if (!pagination || !pagination.pages || pagination.pages <= 1) return '';
 
@@ -541,7 +530,6 @@ window.__adminSimplesMixins['provas-lista'] = {
             ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     },
 
-    // ============ EVENTOS DOS FILTROS ============
     configurarEventosFiltrosProvas() {
         // Texto/número: busca enquanto digita (debounce), sem recarregar a tela
         ['searchProvas', 'filtroQuestoesMin', 'filtroQuestoesMax'].forEach(id => {
@@ -589,7 +577,6 @@ window.__adminSimplesMixins['provas-lista'] = {
         this.carregarProvas(silent);
     },
 
-    // Compatibilidade: se algum outro trecho ainda chamar o nome antigo
     filtrarProvasLista() {
         this.aplicarFiltrosProvas(true);
     },
@@ -632,7 +619,6 @@ window.__adminSimplesMixins['provas-lista'] = {
         this.showToast('✅ Provas atualizadas!', 'success');
     },
 
-    // Mantida por compatibilidade (agora a lista vem pronta do banco)
     extrairProfessores(provas) {
         const professores = new Map();
         (provas || []).forEach(p => {
@@ -659,7 +645,6 @@ window.__adminSimplesMixins['provas-lista'] = {
         return 'Não informado';
     },
 
-    // ============ LINHAS DA TABELA ============
     gerarLinhasProvas(provas) {
         if (!provas || provas.length === 0) {
             return '<tr><td colspan="7" class="empty-state"><i class="fas fa-file-alt"></i>Nenhuma prova encontrada</td></tr>';
@@ -730,6 +715,11 @@ window.__adminSimplesMixins['provas-lista'] = {
                                 onclick="adminSimples.publicarProva('${provaId}')" title="Publicar">
                                 <i class="fas fa-paper-plane"></i>
                             </button>` : ''}
+                            ${p.publicada ? `
+                            <button class="btn-icon" style="background:#16a085;"
+                                onclick="adminSimples.abrirModalLiberarNotas('${provaId}', '${esc(p.titulo || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;')}')" title="Notas (liberar, revogar, corrigir)">
+                                <i class="fas fa-award"></i>
+                            </button>` : ''}
                             <button class="btn-icon" style="background:#f1c40f;"
                                 onclick="adminSimples.editarProvaSimples('${provaId}')" title="Editar">
                                 <i class="fas fa-edit"></i>
@@ -783,5 +773,5 @@ window.__adminSimplesMixins['provas-lista'] = {
         if (rascunhosEl) {
             rascunhosEl.textContent = this.provas.filter(p => !p.publicada && !p.cancelada).length;
         }
-    },
+    }
 };

@@ -8,6 +8,11 @@ window.__adminSimplesMixins['notificacoes-massa'] = {
     // ============================================================================
     // 📢 ENVIO DE NOTIFICAÇÕES EM MASSA
     // ============================================================================
+    // Chamado pelo onclick do admin-simples.html
+    abrirMenuEnvioNotificacao() {
+        return this.abrirModalEnvioNotificacao();
+    },
+
     async abrirModalEnvioNotificacao() {
         console.log('📢 Abrindo modal de envio de notificação...');
 
@@ -259,7 +264,7 @@ window.__adminSimplesMixins['notificacoes-massa'] = {
                             <div style="font-weight:700;color:#0891b2;font-size:0.9rem;">🛎️ Recepção</div>
                             <div style="font-size:0.75rem;color:#6b7280;margin-top:3px;">${c.recepcao} usuários</div>
                         </button>
-                        <button type="button" class="perfil-notif-btn" data-role="gestao-adm" onclick="admin.filtrarNotificacaoPorRole('gestao-adm')"
+                        <button type="button" class="perfil-notif-btn" data-role="gestao-adm" onclick="adminSimples.filtrarNotificacaoPorRole('gestao-adm')"
                             style="padding: 12px; border: 2px solid #e5e7eb; border-radius: 10px; background: white; cursor: pointer; text-align: left; transition: all 0.2s;">
                             <div style="font-weight: 700; color: #4f46e5; font-size: 0.9rem;">🧑‍💼 Gestão ADM</div>
                             <div style="font-size: 0.75rem; color: #6b7280; margin-top: 3px;">${c['gestao-adm']} usuários</div>
@@ -438,7 +443,7 @@ window.__adminSimplesMixins['notificacoes-massa'] = {
         let html = '';
         resultados.forEach(usuario => {
             const iniciais = (usuario.nome || 'U').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
-            const roleLabel = this.getRoleLabelVincular(usuario.role);
+            const roleLabel = this.getRoleLabelVincular?.(usuario.role) || usuario.role;
             const roleIcon = this.getRoleIconNotificacao(usuario.role);
 
             html += `
@@ -490,7 +495,7 @@ window.__adminSimplesMixins['notificacoes-massa'] = {
         if (selecionadoDiv) selecionadoDiv.style.display = 'block';
 
         const iniciais = (usuario.nome || 'U').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
-        const roleLabel = this.getRoleLabelVincular(usuario.role);
+        const roleLabel = this.getRoleLabelVincular?.(usuario.role) || usuario.role;
         const roleIcon = this.getRoleIconNotificacao(usuario.role);
 
         const set = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
@@ -810,3 +815,185 @@ window.__adminSimplesMixins['notificacoes-massa'] = {
         }
     },
 };
+
+// Envio de push (igual ao admin.js). Só é adicionado se o notificacoes.js
+// ainda não tiver essas funções, para não substituir as que já existem.
+(function () {
+    const push = {
+        async enviarPushParaUsuario(usuarioId, titulo, mensagem, dados = {}) {
+                try {
+                    const token = localStorage.getItem('auth_token');
+
+                    if (!token) {
+                        console.error('❌ Token não encontrado');
+                        return false;
+                    }
+
+                    console.log(`📱 Enviando push para usuário ${usuarioId}: ${titulo}`);
+
+                    const response = await fetch('/api/usuario/enviar-push', {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${token}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            usuarioId,
+                            titulo,
+                            mensagem,
+                            dados: {
+                                ...dados,
+                                timestamp: Date.now(),
+                                origem: 'admin'
+                            }
+                        })
+                    });
+
+                    const data = await response.json();
+
+                    if (data.success) {
+                        console.log('✅ Push enviado com sucesso! ID:', data.notificationId);
+                        return true;
+                    } else {
+                        console.log('⚠️ Push não enviado:', data.error);
+                        return false;
+                    }
+                } catch (error) {
+                    console.error('❌ Erro ao enviar push:', error);
+                    return false;
+                }
+            },
+
+        getRoleIconNotificacao(role) {
+                const icons = {
+                    'aluno': '👨‍🎓',
+                    'professor': '👨‍🏫',
+                    'admin': '👑',
+                    'super_admin': '⭐',
+                    'setor_pedagogico': '👩‍🏫',
+                    'coordenacao_patio': '🏃',
+                    'cozinha': '🍽️',
+                    'gestao_geral': '📊',
+                    'enfermaria': '🏥',
+                    'supervisao': '🛡️',
+                    'psicologia': '🧠',
+                    'assistente-social': '🤝',
+                    'protagonismo': '⭐',
+                    'biblioteca': '📚',
+                    'secretaria': '🎓',
+                    'gestao-adm': '🧑‍💼',
+                    'recepcao': '🛎️'
+                };
+                return icons[role] || '👤';
+        },
+
+        async enviarPushDiretoParaPlayerIds(playerIds, titulo, mensagem, dados = {}) {
+                try {
+                    console.log(`📤 Enviando push direto para ${playerIds.length} playerIds...`);
+
+                    this.showToast(`📤 Enviando push para ${playerIds.length} dispositivo(s)...`, 'info');
+
+                    const token = localStorage.getItem('auth_token');
+                    const response = await fetch('/api/admin/onesignal/enviar-massa', {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${token}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            playerIds,
+                            titulo,
+                            mensagem,
+                            dados
+                        })
+                    });
+
+                    const data = await response.json();
+
+                    if (data.success) {
+                        this.showToast(
+                            `✅ Push enviado para ${data.enviados} dispositivo(s)!${data.erros > 0 ? ` (${data.erros} erros)` : ''}`,
+                            'success'
+                        );
+
+                        if (typeof this.mostrarNotificacaoSistema === 'function') {
+                            this.mostrarNotificacaoSistema(
+                                'success',
+                                '📢 Push Enviado',
+                                `<strong>${data.enviados}</strong> dispositivo(s) notificado(s)!<br>
+                                ${data.erros > 0 ? `⚠️ <strong>${data.erros}</strong> falhas` : ''}`,
+                                6000
+                            );
+                        }
+                    } else {
+                        throw new Error(data.error || 'Erro ao enviar');
+                    }
+
+                } catch (error) {
+                    console.error('❌ Erro:', error);
+                    this.showToast('❌ ' + error.message, 'error');
+                }
+            },
+
+        mostrarNotificacaoSistema(tipo, titulo, mensagem, duracao = 5000) {
+            const toast = document.createElement('div');
+            toast.style.cssText = `
+                position: fixed;
+                top: 20px;
+                right: 20px;
+                padding: 15px 20px;
+                border-radius: 12px;
+                background: ${tipo === 'success' ? '#10b981' : tipo === 'warning' ? '#f59e0b' : tipo === 'error' ? '#ef4444' : '#3b82f6'};
+                color: white;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+                z-index: 9999;
+                display: flex;
+                align-items: center;
+                gap: 12px;
+                max-width: 400px;
+                animation: slideIn 0.3s ease;
+            `;
+
+            toast.innerHTML = `
+                <div style="background: rgba(255,255,255,0.2); width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 20px;">
+                    ${tipo === 'success' ? '✅' : tipo === 'warning' ? '⚠️' : tipo === 'error' ? '❌' : 'ℹ️'}
+                </div>
+                <div style="flex: 1;">
+                    <strong style="display: block; margin-bottom: 3px;">${titulo}</strong>
+                    <p style="margin: 0; font-size: 13px; opacity: 0.9;">${mensagem}</p>
+                </div>
+                <button onclick="this.parentElement.remove()" style="background: none; border: none; color: white; font-size: 18px; cursor: pointer; opacity: 0.7;">&times;</button>
+            `;
+
+            document.body.appendChild(toast);
+
+            setTimeout(() => {
+                if (toast.parentNode) {
+                    toast.style.animation = 'slideOut 0.3s ease';
+                    setTimeout(() => toast.remove(), 300);
+                }
+            }, duracao);
+
+            // Adicionar animações se não existirem
+            if (!document.querySelector('#notificacaoAnimations')) {
+                const style = document.createElement('style');
+                style.id = 'notificacaoAnimations';
+                style.textContent = `
+                    @keyframes slideIn {
+                        from { transform: translateX(100%); opacity: 0; }
+                        to { transform: translateX(0); opacity: 1; }
+                    }
+                    @keyframes slideOut {
+                        from { transform: translateX(0); opacity: 1; }
+                        to { transform: translateX(100%); opacity: 0; }
+                    }
+                `;
+                document.head.appendChild(style);
+            }
+        },
+    };
+    const existentes = window.__adminSimplesMixins['notificacoes'] || {};
+    Object.keys(push).forEach(function (nome) {
+        if (!existentes[nome]) window.__adminSimplesMixins['notificacoes-massa'][nome] = push[nome];
+    });
+})();

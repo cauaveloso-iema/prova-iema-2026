@@ -1,41 +1,57 @@
-// frontend/js/admin-simples/provas-impressao.js (extraído de admin-simples.js)
+// frontend/js/admin-simples/provas-impressao.js
 // Métodos da classe AdminSimples. São acoplados à classe pelo admin-simples.js,
 // por isso este arquivo precisa ser carregado ANTES dele.
 'use strict';
 
 window.__adminSimplesMixins = window.__adminSimplesMixins || {};
 window.__adminSimplesMixins['provas-impressao'] = {
-    // ============================================================================
-    // IMPRESSÃO DE PROVAS
-    // ============================================================================
     async baixarImprimirProva(provaId) {
-        console.log('🖨️ Preparando impressão:', provaId);
-
+        console.log('🖨️ Baixando/Imprimindo prova:', provaId);
+        
         try {
             const token = localStorage.getItem('auth_token');
+            
+            // Fechar qualquer modal aberto primeiro
             this.closeAllModals();
-
-            const IS_LOCALHOST = window.location.hostname === 'localhost' ||
+            
+            // ========== DETECTAR AMBIENTE ==========
+            const IS_LOCALHOST = window.location.hostname === 'localhost' || 
                                 window.location.hostname === '127.0.0.1';
-            const API_BASE_URL = IS_LOCALHOST ? 'http://localhost:3000/api' : '/api';
-
-            this.showToast('📄 Preparando prova...', 'info');
-
+            const IS_RENDER = window.location.hostname.includes('render.com') || 
+                            window.location.hostname.includes('sistema-avaliativo');
+            
+            let API_BASE_URL;
+            if (IS_LOCALHOST) {
+                API_BASE_URL = 'http://localhost:3000/api';
+                console.log('🔧 Modo: DESENVOLVIMENTO LOCAL');
+            } else if (IS_RENDER) {
+                API_BASE_URL = window.location.origin + '/api';
+                console.log('🚀 Modo: PRODUÇÃO (Render)');
+            } else {
+                API_BASE_URL = '/api';
+                console.log('⚙️ Modo: FALLBACK');
+            }
+            
+            this.showToast('📄 Preparando prova para impressão...', 'info');
+            
+            // ========== BUSCAR DADOS DA PROVA ==========
             const response = await fetch(`${API_BASE_URL}/provas/${provaId}`, {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
-            if (!response.ok) throw new Error('Erro ao carregar prova');
-
+            
+            if (!response.ok) throw new Error('Erro ao carregar dados da prova');
+            
             const data = await response.json();
-            if (!data.success) throw new Error(data.error || 'Erro');
-
+            if (!data.success) throw new Error(data.error || 'Erro ao carregar prova');
+            
             const prova = data.prova;
             const questoes = data.questoes || [];
-
-            // QR Code (com fallback)
+            
+            // ========== BUSCAR QR CODE ==========
             let qrCodeDataUrl = '';
             try {
                 const correcaoUrl = `${window.location.origin}/corrigir-prova.html?prova=${provaId}`;
+                
                 const qrResponse = await fetch(`${API_BASE_URL}/qrcode/gerar`, {
                     method: 'POST',
                     headers: {
@@ -44,21 +60,28 @@ window.__adminSimplesMixins['provas-impressao'] = {
                     },
                     body: JSON.stringify({ url: correcaoUrl })
                 });
-
-                const ct = qrResponse.headers.get('content-type');
-                if (qrResponse.ok && ct && ct.includes('application/json')) {
-                    const qrData = await qrResponse.json();
-                    if (qrData.success && qrData.qrCode) qrCodeDataUrl = qrData.qrCode;
+                
+                const qrData = await qrResponse.json();
+                if (qrData.success && qrData.qrCode) {
+                    qrCodeDataUrl = qrData.qrCode;
+                    console.log('✅ QR Code gerado com sucesso');
                 }
             } catch (qrError) {
-                console.warn('⚠️ QR Code não gerado:', qrError.message);
+                console.error('❌ Erro ao buscar QR Code:', qrError);
+                qrCodeDataUrl = '';
             }
-
+            
+            // Armazenar dados para uso posterior
             window.provaParaImpressao = { prova, questoes, qrCodeDataUrl, API_BASE_URL, token };
+            
+            // Carregar alunos da turma
             await this.carregarAlunosParaImpressao();
+            
+            // Mostrar modal de pergunta inicial
             this.mostrarModalPerguntaAdaptacao();
+            
         } catch (error) {
-            console.error('❌ Erro:', error);
+            console.error('❌ Erro ao preparar impressão:', error);
             this.showToast(`❌ Erro: ${error.message}`, 'error');
         }
     },
@@ -66,26 +89,117 @@ window.__adminSimplesMixins['provas-impressao'] = {
     async carregarAlunosParaImpressao() {
         try {
             const { prova } = window.provaParaImpressao || {};
-            if (!prova) { window.alunosDaTurma = []; return; }
-
-            const turmaId = prova.turmaId || prova.turma?.id || prova.turma;
-            if (!turmaId) { window.alunosDaTurma = []; return; }
-
-            const token = localStorage.getItem('auth_token');
-            const response = await fetch(`/api/turmas/${turmaId}`, {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-            if (!response.ok) throw new Error(`Erro ${response.status}`);
-
-            const data = await response.json();
-            let alunosRaw = [];
-            if (data.success && data.turma && data.turma.alunos) alunosRaw = data.turma.alunos;
-            else if (data.turma && data.turma.alunos) alunosRaw = data.turma.alunos;
-            else if (data.alunos) alunosRaw = data.alunos;
-
+            
+            if (!prova) {
+                window.alunosDaTurma = [];
+                return;
+            }
+            
+            let turmaId = prova.turmaId || prova.turma?.id || prova.turma;
+            
+            if (!turmaId) {
+                console.log('⚠️ Nenhuma turma associada à prova');
+                window.alunosDaTurma = [];
+                return;
+            }
+            
+            const tokenLocal = localStorage.getItem('auth_token');
+            
+            console.log('📚 Carregando turma ID:', turmaId);
+            
+            // TENTAR DIFERENTES ROTAS PARA ADMIN
+            let alunosEncontrados = [];
+            
+            // Tentativa 1: Rota principal de turmas
+            try {
+                const response = await fetch(`/api/turmas/${turmaId}`, {
+                    headers: { 'Authorization': `Bearer ${tokenLocal}` }
+                });
+                
+                console.log('📡 Resposta /api/turmas/:id:', response.status);
+                
+                if (response.ok) {
+                    const data = await response.json();
+                    console.log('📦 Dados da turma:', data);
+                    
+                    // Extrair alunos de diferentes formatos
+                    if (data.turma && data.turma.alunos) {
+                        alunosEncontrados = data.turma.alunos;
+                    } else if (data.alunos) {
+                        alunosEncontrados = data.alunos;
+                    } else if (data.success && data.turma && data.turma.alunos) {
+                        alunosEncontrados = data.turma.alunos;
+                    }
+                    
+                    console.log(`✅ Alunos via /api/turmas/: ${alunosEncontrados.length}`);
+                } else {
+                    console.log('⚠️ Rota /api/turmas/:id retornou erro:', response.status);
+                }
+            } catch (error) {
+                console.warn('⚠️ Erro na rota /api/turmas/:', error.message);
+            }
+            
+            // Tentativa 2: Buscar da própria prova (se já tiver os alunos populados)
+            if (alunosEncontrados.length === 0 && prova.turma && prova.turma.alunos) {
+                alunosEncontrados = prova.turma.alunos;
+                console.log(`✅ Alunos via prova.turma.alunos: ${alunosEncontrados.length}`);
+            }
+            
+            // Tentativa 3: Rota do professor (admin também pode acessar)
+            if (alunosEncontrados.length === 0) {
+                try {
+                    const response = await fetch(`/api/professor/turmas/${turmaId}/alunos`, {
+                        headers: { 'Authorization': `Bearer ${tokenLocal}` }
+                    });
+                    
+                    console.log('📡 Resposta /api/professor/turmas/:id/alunos:', response.status);
+                    
+                    if (response.ok) {
+                        const data = await response.json();
+                        if (data.success && data.alunos) {
+                            alunosEncontrados = data.alunos;
+                            console.log(`✅ Alunos via /api/professor/turmas/: ${alunosEncontrados.length}`);
+                        }
+                    }
+                } catch (error) {
+                    console.warn('⚠️ Erro na rota /api/professor/turmas/:', error.message);
+                }
+            }
+            
+            // Tentativa 4: Rota admin específica
+            if (alunosEncontrados.length === 0) {
+                try {
+                    const response = await fetch(`/api/admin/turmas/${turmaId}/alunos`, {
+                        headers: { 'Authorization': `Bearer ${tokenLocal}` }
+                    });
+                    
+                    console.log('📡 Resposta /api/admin/turmas/:id/alunos:', response.status);
+                    
+                    if (response.ok) {
+                        const data = await response.json();
+                        if (data.success && data.alunos) {
+                            alunosEncontrados = data.alunos;
+                            console.log(`✅ Alunos via /api/admin/turmas/: ${alunosEncontrados.length}`);
+                        }
+                    }
+                } catch (error) {
+                    console.warn('⚠️ Erro na rota /api/admin/turmas/:', error.message);
+                }
+            }
+            
+            // Se não encontrou alunos, continuar sem eles
+            if (alunosEncontrados.length === 0) {
+                console.log('⚠️ Nenhum aluno encontrado para esta turma. A impressão será sem identificação de aluno.');
+                window.alunosDaTurma = [];
+                return;
+            }
+            
+            // Remover duplicatas por ID
             const alunosUnicos = new Map();
-            for (const aluno of alunosRaw) {
+            
+            for (const aluno of alunosEncontrados) {
                 const alunoId = aluno._id || aluno.id || aluno.alunoId;
+                
                 if (alunoId && !alunosUnicos.has(alunoId.toString())) {
                     alunosUnicos.set(alunoId.toString(), {
                         id: alunoId,
@@ -95,7 +209,11 @@ window.__adminSimplesMixins['provas-impressao'] = {
                     });
                 }
             }
+            
             window.alunosDaTurma = Array.from(alunosUnicos.values());
+            
+            console.log(`✅ Total de alunos únicos carregados: ${window.alunosDaTurma.length}`);
+            
         } catch (error) {
             console.error('❌ Erro ao carregar alunos:', error);
             window.alunosDaTurma = [];
@@ -104,262 +222,390 @@ window.__adminSimplesMixins['provas-impressao'] = {
 
     mostrarModalPerguntaAdaptacao() {
         if (!window.provaParaImpressao || !window.provaParaImpressao.prova) {
-            this.showToast('❌ Dados não encontrados', 'error');
+            this.showToast('❌ Dados da prova não encontrados.', 'error');
             return;
         }
-
+ 
         this.closeAllModals();
-
+ 
         const modal = document.createElement('div');
         modal.className = 'modal';
         modal.id = 'modalPerguntaAdaptacao';
-        modal.style.cssText = `position:fixed;top:0;left:0;width:100%;height:100%;
-            background:rgba(0,0,0,0.5);z-index:10001;display:flex;align-items:center;justify-content:center;`;
-
-        const alunos = window.alunosDaTurma || [];
+        modal.style.display = 'flex';
+        modal.style.position = 'fixed';
+        modal.style.top = '0';
+        modal.style.left = '0';
+        modal.style.width = '100%';
+        modal.style.height = '100%';
+        modal.style.backgroundColor = 'rgba(0, 0, 0, 0.5)';
+        modal.style.zIndex = '10001';
+        modal.style.alignItems = 'center';
+        modal.style.justifyContent = 'center';
+ 
+        // Ordena por nome para facilitar a escolha
+        const alunos = [...(window.alunosDaTurma || [])]
+            .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+        window.alunosDaTurma = alunos;
         const temAlunos = alunos.length > 0;
-
-        let selectOptions = '<option value="">Selecione um aluno...</option>';
-        if (temAlunos) {
-            selectOptions += alunos.map(a => `
-                <option value="${a.id}">${a.nome} ${a.matricula ? `(${a.matricula})` : ''}</option>
-            `).join('');
-        } else {
-            selectOptions = '<option value="" disabled>Nenhum aluno encontrado</option>';
-        }
-
+ 
+        const listaHTML = temAlunos
+            ? alunos.map(aluno => `
+                <label style="display: flex; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; border-radius: 6px; transition: background 0.15s;"
+                       onmouseover="this.style.background='#f3f4f6'"
+                       onmouseout="this.style.background='transparent'">
+                    <input type="checkbox" class="checkbox-aluno" value="${this.escAdmin(aluno.id)}"
+                           data-nome="${this.escAdmin(aluno.nome)}"
+                           onchange="adminSimples.atualizarContadorSelecionados()"
+                           style="width: 18px; height: 18px; cursor: pointer; accent-color: #4f46e5;">
+                    <span style="flex: 1; font-size: 0.9rem;">
+                        <strong>${this.escAdmin(aluno.nome)}</strong>
+                        ${aluno.matricula ? `<span style="color: #6b7280; font-size: 0.8rem;"> (${this.escAdmin(aluno.matricula)})</span>` : ''}
+                    </span>
+                </label>
+            `).join('')
+            : `<div style="padding: 10px; color: #dc2626; text-align: center; font-size: 0.9rem;">Nenhum aluno encontrado nesta turma</div>`;
+ 
         modal.innerHTML = `
-            <div style="max-width:500px;width:90%;background:white;border-radius:24px;
-                padding:0;box-shadow:0 20px 40px rgba(0,0,0,0.2);">
-                <div style="background:linear-gradient(135deg,#4f46e5,#7c3aed);color:white;
-                    padding:20px 25px;border-radius:24px 24px 0 0;display:flex;
-                    justify-content:space-between;align-items:center;">
-                    <h3 style="margin:0;display:flex;align-items:center;gap:10px;">
+            <div class="modal-content" style="max-width: 560px; width: 90%; background: white; border-radius: 24px; padding: 0; box-shadow: 0 20px 40px rgba(0,0,0,0.2); max-height: 92vh; overflow-y: auto;">
+                <div class="modal-header" style="background: linear-gradient(135deg, #4f46e5, #7c3aed); color: white; padding: 20px 25px; border-radius: 24px 24px 0 0; display: flex; justify-content: space-between; align-items: center;">
+                    <h3 style="margin: 0; display: flex; align-items: center; gap: 10px;">
                         <i class="fas fa-print"></i> Imprimir Prova
                     </h3>
-                    <button onclick="adminSimples.fecharModalImpressao()"
-                        style="background:none;border:none;color:white;font-size:28px;cursor:pointer;">&times;</button>
+                    <button onclick="adminSimples.fecharModalImpressao()" style="color: white; background: rgba(255,255,255,0.2); border: none; width: 36px; height: 36px; border-radius: 50%; font-size: 22px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center;">&times;</button>
                 </div>
-                <div style="padding:25px;">
-                    <p style="color:#4b5563;margin-bottom:20px;text-align:center;font-size:1rem;">
+ 
+                <div style="padding: 25px;">
+                    <p style="color: #4b5563; margin-bottom: 20px; text-align: center; font-size: 1rem;">
                         Deseja adaptar esta prova para acessibilidade?
                     </p>
-                    <div style="margin-bottom:20px;padding:15px;background:#f8fafc;border-radius:16px;">
-                        <label style="display:flex;align-items:center;gap:12px;cursor:pointer;margin-bottom:12px;">
-                            <input type="radio" name="tipoImpressao" value="individual"
-                                ${temAlunos ? 'checked' : 'disabled'}
-                                onchange="adminSimples.toggleOpcaoAlunos()">
-                            <span><strong>👤 Imprimir para um aluno específico</strong></span>
+ 
+                    <div style="margin-bottom: 20px; padding: 15px; background: #f8fafc; border-radius: 16px;">
+                        <label style="display: flex; align-items: center; gap: 12px; cursor: pointer; margin-bottom: 12px;">
+                            <input type="radio" name="tipoImpressao" value="individual" ${temAlunos ? 'checked' : 'disabled'} onchange="adminSimples.toggleOpcaoAlunos()">
+                            <span><strong>👤 Imprimir para aluno(s) específico(s)</strong></span>
                         </label>
-                        <label style="display:flex;align-items:center;gap:12px;cursor:pointer;">
-                            <input type="radio" name="tipoImpressao" value="todos"
-                                ${temAlunos ? '' : 'checked disabled'}
-                                onchange="adminSimples.toggleOpcaoAlunos()">
-                            <span><strong>👥 Imprimir para todos os alunos</strong></span>
+ 
+                        <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
+                            <input type="radio" name="tipoImpressao" value="todos" ${temAlunos ? '' : 'checked disabled'} onchange="adminSimples.toggleOpcaoAlunos()">
+                            <span><strong>👥 Imprimir para todos os alunos da turma</strong></span>
                         </label>
-                        <div id="selectAlunosContainer" style="margin-top:15px;${temAlunos ? 'display:block;' : 'display:none;'}">
-                            <label style="display:block;margin-bottom:8px;font-weight:500;">
-                                <i class="fas fa-user-graduate"></i> Selecione o aluno:
+ 
+                        <div id="selectAlunosContainer" style="margin-top: 15px; ${temAlunos ? 'display: block;' : 'display: none;'}">
+                            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: #374151;">
+                                <i class="fas fa-user-graduate"></i> Selecione o(s) aluno(s):
                             </label>
-                            <select id="selectAlunoImpressao"
-                                style="width:100%;padding:10px;border-radius:8px;border:1px solid #ddd;">
-                                ${selectOptions}
-                            </select>
+                            <div id="listaAlunosCheckbox" style="max-height: 220px; overflow-y: auto; background: white; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px;">
+                                ${listaHTML}
+                            </div>
+                            <div style="margin-top: 8px; display: flex; gap: 8px; align-items: center;">
+                                <button type="button" onclick="adminSimples.selecionarTodosAlunos(true)" style="padding: 5px 10px; background: #e5e7eb; border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem;">Selecionar todos</button>
+                                <button type="button" onclick="adminSimples.selecionarTodosAlunos(false)" style="padding: 5px 10px; background: #e5e7eb; border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem;">Desmarcar todos</button>
+                                <span id="contadorSelecionados" style="margin-left: auto; padding: 5px; font-size: 0.8rem; color: #6b7280;">0 selecionado(s)</span>
+                            </div>
                         </div>
-                        <div style="margin-top:12px;padding:10px;background:#e0f2fe;
-                            border-radius:8px;font-size:0.85rem;">
+ 
+                        <div style="margin-top: 12px; padding: 10px; background: #e0f2fe; border-radius: 8px; font-size: 0.85rem; color: #0369a1;">
                             <i class="fas fa-info-circle"></i>
-                            <span id="infoImpressao">
-                                ${temAlunos ? 'Selecione um aluno ou imprima para todos.' : 'Nenhum aluno encontrado.'}
-                            </span>
+                            <span id="infoImpressao">${temAlunos
+                                ? 'Marque um ou mais alunos. Será gerada uma prova para cada aluno selecionado, com seu QR Code individual.'
+                                : 'Nenhum aluno encontrado nesta turma.'}</span>
                         </div>
                     </div>
-                    <div style="display:flex;gap:15px;">
-                        <button onclick="adminSimples.gerarImpressaoNormal()"
-                            style="flex:1;padding:14px;background:#6b7280;color:white;border:none;
-                                   border-radius:12px;font-weight:600;cursor:pointer;">
+ 
+                    <div style="display: flex; gap: 15px; margin-top: 20px;">
+                        <button onclick="adminSimples.gerarImpressaoNormal()" style="flex: 1; padding: 14px; background: #6b7280; color: white; border: none; border-radius: 12px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
                             <i class="fas fa-times"></i> Não, imprimir normal
                         </button>
-                        <button onclick="adminSimples.mostrarModalOpcoesAdaptacao()"
-                            style="flex:1;padding:14px;background:linear-gradient(135deg,#10b981,#059669);
-                                   color:white;border:none;border-radius:12px;font-weight:600;cursor:pointer;">
+                        <button onclick="adminSimples.mostrarModalOpcoesAdaptacao()" style="flex: 1; padding: 14px; background: linear-gradient(135deg, #10b981, #059669); color: white; border: none; border-radius: 12px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
                             <i class="fas fa-universal-access"></i> Sim, adaptar
                         </button>
                     </div>
                 </div>
-            </div>`;
-
+            </div>
+        `;
+ 
         document.body.appendChild(modal);
+        this.atualizarContadorSelecionados();
     },
 
     toggleOpcaoAlunos() {
-        const tipo = document.querySelector('input[name="tipoImpressao"]:checked')?.value;
+        const tipoImpressao = document.querySelector('input[name="tipoImpressao"]:checked')?.value;
         const selectContainer = document.getElementById('selectAlunosContainer');
         const infoSpan = document.getElementById('infoImpressao');
-
-        if (tipo === 'individual') {
+ 
+        if (tipoImpressao === 'individual') {
             if (selectContainer) selectContainer.style.display = 'block';
-            if (infoSpan) infoSpan.innerHTML = 'Será gerada uma prova com QR Code específico para o aluno.';
+            if (infoSpan) {
+                infoSpan.innerHTML = 'Marque um ou mais alunos. Será gerada uma prova para cada aluno selecionado, com seu QR Code individual.';
+            }
         } else {
             if (selectContainer) selectContainer.style.display = 'none';
-            if (infoSpan) infoSpan.innerHTML = 'Será gerado um documento único com todos os alunos.';
+            if (infoSpan) {
+                infoSpan.innerHTML = 'Será gerado um documento único com todos os alunos da turma. Cada aluno terá seu próprio QR Code e haverá quebra de página entre eles.';
+            }
         }
+ 
+        console.log(`🔄 Tipo de impressão alterado para: ${tipoImpressao === 'individual' ? 'Aluno(s) específico(s)' : 'Todos os alunos'}`);
+    },
+
+    atualizarContadorSelecionados() {
+        const marcados = document.querySelectorAll('.checkbox-aluno:checked');
+        const contador = document.getElementById('contadorSelecionados');
+        if (contador) {
+            contador.textContent = `${marcados.length} selecionado(s)`;
+            contador.style.color = marcados.length > 0 ? '#059669' : '#6b7280';
+            contador.style.fontWeight = marcados.length > 0 ? 'bold' : 'normal';
+        }
+    },
+
+    selecionarTodosAlunos(marcar) {
+        document.querySelectorAll('.checkbox-aluno').forEach(cb => { cb.checked = marcar; });
+        this.atualizarContadorSelecionados();
+    },
+
+    getAlunosSelecionados() {
+        return Array.from(document.querySelectorAll('.checkbox-aluno:checked')).map(cb => ({
+            id: cb.value,
+            nome: cb.dataset.nome
+        }));
+    },
+
+    async buscarQRCodeAluno(alunoId, alunoNome = 'Aluno') {
+        try {
+            const token = localStorage.getItem('auth_token');
+            console.log(`📱 Buscando QR Code do aluno ${alunoNome} no banco...`);
+ 
+            const response = await fetch(`/api/aluno/qrcode/${alunoId}`, {
+                method: 'GET',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                }
+            });
+ 
+            const data = await response.json();
+ 
+            if (data.success && data.qrCode) {
+                console.log(`✅ QR Code do aluno ${alunoNome} obtido do banco`);
+                return data.qrCode;
+            }
+ 
+            console.warn(`⚠️ QR Code não encontrado para ${alunoNome}`);
+            return '';
+        } catch (error) {
+            console.error(`❌ Erro ao buscar QR Code para ${alunoNome}:`, error);
+            return '';
+        }
+    },
+
+    _lerSelecaoImpressao() {
+        const tipo = document.querySelector('input[name="tipoImpressao"]:checked')?.value || 'individual';
+        if (tipo === 'todos') {
+            return { tipo, alunos: window.alunosDaTurma || [] };
+        }
+        return { tipo, alunos: this.getAlunosSelecionados() };
+    },
+
+    _validarSelecaoImpressao(selecao) {
+        if (selecao.alunos.length > 0) return true;
+ 
+        if (selecao.tipo === 'todos') {
+            this.showToast('⚠️ Nenhum aluno encontrado nesta turma', 'info');
+        } else {
+            this.showToast('⚠️ Selecione pelo menos um aluno', 'info');
+        }
+        return false;
+    },
+
+    async _despacharImpressao(prova, questoes, qrCodeDataUrl, opcoes, selecao) {
+        const { tipo, alunos } = selecao;
+ 
+        // Um único aluno selecionado: fluxo individual
+        if (tipo === 'individual' && alunos.length === 1) {
+            const { id, nome } = alunos[0];
+            const qrCodeAlunoUrl = await this.buscarQRCodeAluno(id, nome);
+ 
+            if (!qrCodeAlunoUrl) {
+                this.showToast('⚠️ QR Code do aluno não encontrado. Peça para o aluno atualizar o cadastro.', 'warning');
+            }
+ 
+            window.alunoSelecionadoNome = nome;
+            await this.gerarHTMLImpressao(prova, questoes, qrCodeDataUrl, opcoes, qrCodeAlunoUrl || null, nome);
+            return;
+        }
+ 
+        // Vários alunos (ou todos): documento único com quebra de página
+        await this.gerarImpressaoTodosAlunos(prova, questoes, qrCodeDataUrl, opcoes, alunos);
     },
 
     mostrarModalOpcoesAdaptacao() {
         if (!window.provaParaImpressao || !window.provaParaImpressao.prova) {
-            this.showToast('❌ Dados não encontrados', 'error');
+            this.showToast('❌ Dados da prova não encontrados.', 'error');
             return;
         }
-
+        
         const modalPergunta = document.getElementById('modalPerguntaAdaptacao');
         if (modalPergunta) modalPergunta.style.display = 'none';
-
-        const existing = document.getElementById('modalOpcoesAdaptacao');
-        if (existing) existing.remove();
-
+        
+        let modalOpcoes = document.getElementById('modalOpcoesAdaptacao');
+        if (modalOpcoes) modalOpcoes.remove();
+        
         const modal = document.createElement('div');
         modal.className = 'modal';
         modal.id = 'modalOpcoesAdaptacao';
-        modal.style.cssText = `position:fixed;top:0;left:0;width:100%;height:100%;
-            background:rgba(0,0,0,0.5);z-index:10002;display:flex;align-items:center;justify-content:center;`;
-
+        modal.style.display = 'flex';
+        modal.style.position = 'fixed';
+        modal.style.top = '0';
+        modal.style.left = '0';
+        modal.style.width = '100%';
+        modal.style.height = '100%';
+        modal.style.backgroundColor = 'rgba(0, 0, 0, 0.5)';
+        modal.style.zIndex = '10002';
+        modal.style.alignItems = 'center';
+        modal.style.justifyContent = 'center';
+        
         const { prova } = window.provaParaImpressao;
         const isAdaptada = prova?.tipoProva === 'adaptada' || prova?.adaptada === true;
-
+        
         modal.innerHTML = `
-            <div style="max-width:580px;width:90%;background:white;border-radius:24px;
-                max-height:90vh;overflow-y:auto;">
-                <div style="background:linear-gradient(135deg,#10b981,#059669);color:white;
-                    padding:20px 25px;border-radius:24px 24px 0 0;display:flex;
-                    justify-content:space-between;position:sticky;top:0;z-index:10;">
-                    <h3 style="margin:0;"><i class="fas fa-universal-access"></i> Opções de Adaptação</h3>
-                    <button onclick="adminSimples.fecharModalOpcoesAdaptacao()"
-                        style="background:none;border:none;color:white;font-size:28px;cursor:pointer;">&times;</button>
+            <div class="modal-content" style="max-width: 580px; width: 90%; background: white; border-radius: 24px; padding: 0; max-height: 90vh; overflow-y: auto;">
+                <div class="modal-header" style="background: linear-gradient(135deg, #10b981, #059669); color: white; padding: 20px 25px; border-radius: 24px 24px 0 0; display: flex; justify-content: space-between; position: sticky; top: 0; z-index: 10;">
+                    <h3 style="margin: 0;"><i class="fas fa-universal-access"></i> Opções de Adaptação</h3>
+                    <button onclick="adminSimples.fecharModalOpcoesAdaptacao()" style="background: none; border: none; color: white; font-size: 28px; cursor: pointer;">&times;</button>
                 </div>
-                <div style="padding:25px;">
-                    ${isAdaptada ? `<div style="background:#dbeafe;padding:10px;margin-bottom:15px;border-radius:8px;">
-                        <i class="fas fa-info-circle"></i> Prova adaptada - 3 alternativas
-                    </div>` : ''}
-
-                    <div style="display:flex;flex-direction:column;gap:15px;">
-                        <div style="background:#f8fafc;padding:15px;border-radius:16px;border:2px solid #e5e7eb;">
-                            <label style="display:flex;align-items:center;gap:12px;cursor:pointer;margin-bottom:10px;">
-                                <input type="checkbox" id="optFonteDinamica" style="width:20px;height:20px;">
+                <div style="padding: 25px;">
+                    ${isAdaptada ? `<div style="background: #dbeafe; padding: 10px; margin-bottom: 15px; border-radius: 8px;"><i class="fas fa-info-circle"></i> Prova originalmente adaptada - 3 alternativas</div>` : ''}
+                    
+                    <div style="display: flex; flex-direction: column; gap: 15px;">
+                        <!-- FONTE DINÂMICA -->
+                        <div style="background: #f8fafc; padding: 15px; border-radius: 16px; border: 2px solid #e5e7eb;">
+                            <label style="display: flex; align-items: center; gap: 12px; cursor: pointer; margin-bottom: 10px;">
+                                <input type="checkbox" id="optFonteDinamica" style="width: 20px; height: 20px;">
                                 <div>
-                                    <strong>🔍 Fonte Dinâmica</strong>
-                                    <p style="margin:5px 0 0;font-size:0.85rem;color:#6b7280;">
-                                        Amplie o tamanho da fonte
-                                    </p>
+                                    <strong style="font-size: 1rem;">🔍 Fonte Dinâmica</strong>
+                                    <p style="margin: 5px 0 0; font-size: 0.85rem; color: #6b7280;">Amplie o tamanho da fonte conforme sua necessidade</p>
                                 </div>
                             </label>
-                            <div id="sliderContainer" style="display:none;margin-top:15px;padding-top:10px;
-                                border-top:1px solid #e5e7eb;">
-                                <div style="display:flex;justify-content:space-between;margin-bottom:8px;">
-                                    <span style="font-size:12px;">Normal (12pt)</span>
-                                    <span style="font-size:12px;font-weight:bold;" id="tamanhoFonteAtual">12pt</span>
-                                    <span style="font-size:12px;">Máximo (48pt)</span>
+                            <div id="sliderContainer" style="display: none; margin-top: 15px; padding-top: 10px; border-top: 1px solid #e5e7eb;">
+                                <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+                                    <span style="font-size: 12px;">Normal (12pt)</span>
+                                    <span style="font-size: 12px; font-weight: bold;" id="tamanhoFonteAtual">12pt</span>
+                                    <span style="font-size: 12px;">Máximo (48pt)</span>
                                 </div>
-                                <input type="range" id="fonteSlider" min="12" max="48" step="1" value="12"
-                                    style="width:100%;margin:10px 0;">
-                                <div style="display:flex;justify-content:space-between;gap:10px;margin-top:10px;">
-                                    <button type="button" onclick="adminSimples.ajustarFonte(12)"
-                                        style="flex:1;padding:6px;background:#e5e7eb;border:none;border-radius:6px;cursor:pointer;font-size:12px;">Normal</button>
-                                    <button type="button" onclick="adminSimples.ajustarFonte(18)"
-                                        style="flex:1;padding:6px;background:#e5e7eb;border:none;border-radius:6px;cursor:pointer;font-size:12px;">Médio</button>
-                                    <button type="button" onclick="adminSimples.ajustarFonte(24)"
-                                        style="flex:1;padding:6px;background:#e5e7eb;border:none;border-radius:6px;cursor:pointer;font-size:12px;">Grande</button>
-                                    <button type="button" onclick="adminSimples.ajustarFonte(36)"
-                                        style="flex:1;padding:6px;background:#e5e7eb;border:none;border-radius:6px;cursor:pointer;font-size:12px;">M.Grande</button>
-                                    <button type="button" onclick="adminSimples.ajustarFonte(48)"
-                                        style="flex:1;padding:6px;background:#e5e7eb;border:none;border-radius:6px;cursor:pointer;font-size:12px;">Máximo</button>
+                                <input type="range" id="fonteSlider" min="12" max="48" step="1" value="12" style="width: 100%; margin: 10px 0;">
+                                <div style="display: flex; justify-content: space-between; gap: 10px; margin-top: 10px;">
+                                    <button type="button" onclick="adminSimples.ajustarFonte(12)" style="flex: 1; padding: 6px; background: #e5e7eb; border: none; border-radius: 6px; cursor: pointer; font-size: 12px;">Normal</button>
+                                    <button type="button" onclick="adminSimples.ajustarFonte(18)" style="flex: 1; padding: 6px; background: #e5e7eb; border: none; border-radius: 6px; cursor: pointer; font-size: 12px;">Médio</button>
+                                    <button type="button" onclick="adminSimples.ajustarFonte(24)" style="flex: 1; padding: 6px; background: #e5e7eb; border: none; border-radius: 6px; cursor: pointer; font-size: 12px;">Grande</button>
+                                    <button type="button" onclick="adminSimples.ajustarFonte(36)" style="flex: 1; padding: 6px; background: #e5e7eb; border: none; border-radius: 6px; cursor: pointer; font-size: 12px;">Muito Grande</button>
+                                    <button type="button" onclick="adminSimples.ajustarFonte(48)" style="flex: 1; padding: 6px; background: #e5e7eb; border: none; border-radius: 6px; cursor: pointer; font-size: 12px;">Máximo</button>
                                 </div>
-                                <div style="margin-top:10px;padding:8px;background:#f1f5f9;border-radius:8px;
-                                    text-align:center;font-size:12px;color:#475569;">
+                                <div style="margin-top: 10px; padding: 8px; background: #f1f5f9; border-radius: 8px; text-align: center; font-size: 12px; color: #475569;">
                                     <i class="fas fa-mouse-pointer"></i> <strong>Pré-visualização:</strong>
-                                    <span id="previewFonte" style="font-size:12px;margin-left:8px;">Texto exemplo</span>
+                                    <span id="previewFonte" style="font-size: 12px; display: inline-block; margin-left: 8px;">Texto exemplo</span>
                                 </div>
                             </div>
                         </div>
-
-                        <div style="background:#f8fafc;padding:15px;border-radius:16px;border:2px solid #e5e7eb;">
-                            <label style="display:flex;align-items:center;gap:12px;cursor:pointer;">
-                                <input type="checkbox" id="optCaixaAlta" style="width:20px;height:20px;">
+                        
+                        <!-- CAIXA ALTA -->
+                        <div style="background: #f8fafc; padding: 15px; border-radius: 16px; border: 2px solid #e5e7eb;">
+                            <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
+                                <input type="checkbox" id="optCaixaAlta" style="width: 20px; height: 20px;">
                                 <div>
-                                    <strong>🔠 CAIXA ALTA</strong>
-                                    <p style="margin:5px 0 0;font-size:0.85rem;color:#6b7280;">Converte para maiúsculas</p>
+                                    <strong style="font-size: 1rem;">🔠 CAIXA ALTA (Maiúsculas)</strong>
+                                    <p style="margin: 5px 0 0; font-size: 0.85rem; color: #6b7280;">Converte todo o texto para letras maiúsculas</p>
+                                </div>
+                            </label>
+                            <div id="caixaAltaPreview" style="margin-top: 10px; padding: 8px; background: #fff; border-radius: 8px; font-size: 12px; color: #64748b; border: 1px solid #e5e7eb;">
+                                <i class="fas fa-eye"></i> Pré-visualização: <span id="previewCaixaAlta">Exemplo de texto em maiúsculas</span>
+                            </div>
+                        </div>
+                        
+                        <!-- NEGRITO -->
+                        <div style="background: #f8fafc; padding: 15px; border-radius: 16px; border: 2px solid #e5e7eb;">
+                            <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
+                                <input type="checkbox" id="optNegrito" style="width: 20px; height: 20px;">
+                                <div>
+                                    <strong style="font-size: 1rem;">🔤 Texto em Negrito</strong>
+                                    <p style="margin: 5px 0 0; font-size: 0.85rem; color: #6b7280;">Aplicar negrito em todo o texto da prova</p>
                                 </div>
                             </label>
                         </div>
-
-                        <div style="background:#f8fafc;padding:15px;border-radius:16px;border:2px solid #e5e7eb;">
-                            <label style="display:flex;align-items:center;gap:12px;cursor:pointer;">
-                                <input type="checkbox" id="optNegrito" style="width:20px;height:20px;">
+                        
+                        <!-- ALTO CONTRASTE -->
+                        <div style="background: #f8fafc; padding: 15px; border-radius: 16px; border: 2px solid #e5e7eb;">
+                            <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
+                                <input type="checkbox" id="optAltoContraste" style="width: 20px; height: 20px;">
                                 <div>
-                                    <strong>🔤 Negrito</strong>
-                                    <p style="margin:5px 0 0;font-size:0.85rem;color:#6b7280;">Texto em negrito</p>
+                                    <strong style="font-size: 1rem;">🎨 Alto Contraste</strong>
+                                    <p style="margin: 5px 0 0; font-size: 0.85rem; color: #6b7280;">Fundo escuro com texto claro para melhor visualização</p>
                                 </div>
                             </label>
                         </div>
-
-                        <div style="background:#f8fafc;padding:15px;border-radius:16px;border:2px solid #e5e7eb;">
-                            <label style="display:flex;align-items:center;gap:12px;cursor:pointer;">
-                                <input type="checkbox" id="optAltoContraste" style="width:20px;height:20px;">
+                        
+                        <!-- LAYOUT SIMPLIFICADO -->
+                        <div style="background: #f8fafc; padding: 15px; border-radius: 16px; border: 2px solid #e5e7eb;">
+                            <label style="display: flex; align-items: center; gap: 12px; cursor: pointer;">
+                                <input type="checkbox" id="optLayoutSimplificado" style="width: 20px; height: 20px;">
                                 <div>
-                                    <strong>🎨 Alto Contraste</strong>
-                                    <p style="margin:5px 0 0;font-size:0.85rem;color:#6b7280;">Fundo escuro, texto claro</p>
-                                </div>
-                            </label>
-                        </div>
-
-                        <div style="background:#f8fafc;padding:15px;border-radius:16px;border:2px solid #e5e7eb;">
-                            <label style="display:flex;align-items:center;gap:12px;cursor:pointer;">
-                                <input type="checkbox" id="optLayoutSimplificado" style="width:20px;height:20px;">
-                                <div>
-                                    <strong>📄 Layout Simplificado</strong>
-                                    <p style="margin:5px 0 0;font-size:0.85rem;color:#6b7280;">Remover decorações</p>
+                                    <strong style="font-size: 1rem;">📄 Layout Simplificado</strong>
+                                    <p style="margin: 5px 0 0; font-size: 0.85rem; color: #6b7280;">Remover elementos decorativos, manter apenas o essencial</p>
                                 </div>
                             </label>
                         </div>
                     </div>
-
-                    <div style="margin-top:20px;padding:12px;background:#fef3c7;border-radius:12px;">
-                        <p style="margin:0;font-size:0.85rem;">
-                            <i class="fas fa-lightbulb"></i> Combine várias opções conforme a necessidade.
-                        </p>
+                    
+                    <div style="margin-top: 20px; padding: 12px; background: #fef3c7; border-radius: 12px;">
+                        <p style="margin: 0; font-size: 0.85rem;"><i class="fas fa-lightbulb"></i> <strong>Dica:</strong> Você pode combinar várias opções conforme a necessidade do aluno.</p>
                     </div>
-
-                    <div style="display:flex;gap:12px;margin-top:25px;">
-                        <button type="button" onclick="adminSimples.gerarImpressaoComOpcoes()"
-                            style="flex:1;padding:14px;background:linear-gradient(135deg,#10b981,#059669);
-                                   color:white;border:none;border-radius:12px;font-weight:600;cursor:pointer;">
-                            Imprimir com Adaptações
-                        </button>
-                        <button type="button" onclick="adminSimples.fecharModalOpcoesAdaptacao()"
-                            style="flex:1;padding:14px;background:#6b7280;color:white;border:none;
-                                   border-radius:12px;font-weight:600;cursor:pointer;">Cancelar</button>
+                    
+                    <div style="display: flex; gap: 12px; margin-top: 25px;">
+                        <button type="button" onclick="adminSimples.gerarImpressaoComOpcoes()" style="flex: 1; padding: 14px; background: linear-gradient(135deg, #10b981, #059669); color: white; border: none; border-radius: 12px; font-weight: 600; cursor: pointer;">Imprimir com Adaptações</button>
+                        <button type="button" onclick="adminSimples.fecharModalOpcoesAdaptacao()" style="flex: 1; padding: 14px; background: #6b7280; color: white; border: none; border-radius: 12px; font-weight: 600; cursor: pointer;">Cancelar</button>
                     </div>
                 </div>
-            </div>`;
-
+            </div>
+        `;
+        
         document.body.appendChild(modal);
-
+        
+        // Event listeners
         const fonteDinamicaCheckbox = document.getElementById('optFonteDinamica');
         const sliderContainer = document.getElementById('sliderContainer');
         const fonteSlider = document.getElementById('fonteSlider');
         const tamanhoAtual = document.getElementById('tamanhoFonteAtual');
         const previewFonte = document.getElementById('previewFonte');
-
+        
+        const caixaAltaCheckbox = document.getElementById('optCaixaAlta');
+        const previewCaixaAlta = document.getElementById('previewCaixaAlta');
+        
+        if (caixaAltaCheckbox && previewCaixaAlta) {
+            caixaAltaCheckbox.addEventListener('change', function() {
+                if (this.checked) {
+                    previewCaixaAlta.style.textTransform = 'uppercase';
+                    previewCaixaAlta.style.fontWeight = 'bold';
+                    previewCaixaAlta.style.color = '#10b981';
+                    previewCaixaAlta.innerHTML = 'EXEMPLO DE TEXTO EM MAIÚSCULAS';
+                } else {
+                    previewCaixaAlta.style.textTransform = 'none';
+                    previewCaixaAlta.style.fontWeight = 'normal';
+                    previewCaixaAlta.style.color = '#64748b';
+                    previewCaixaAlta.innerHTML = 'Exemplo de texto em maiúsculas';
+                }
+            });
+        }
+        
         if (fonteDinamicaCheckbox) {
-            fonteDinamicaCheckbox.addEventListener('change', function () {
+            fonteDinamicaCheckbox.addEventListener('change', function() {
                 sliderContainer.style.display = this.checked ? 'block' : 'none';
             });
         }
-
+        
         if (fonteSlider) {
-            fonteSlider.addEventListener('input', function () {
-                tamanhoAtual.textContent = this.value + 'pt';
-                previewFonte.style.fontSize = this.value + 'pt';
+            fonteSlider.addEventListener('input', function() {
+                const tamanho = this.value;
+                tamanhoAtual.textContent = tamanho + 'pt';
+                previewFonte.style.fontSize = tamanho + 'pt';
                 previewFonte.style.fontWeight = 'bold';
             });
             fonteSlider.dispatchEvent(new Event('input'));
@@ -370,198 +616,171 @@ window.__adminSimplesMixins['provas-impressao'] = {
         const slider = document.getElementById('fonteSlider');
         const tamanhoAtual = document.getElementById('tamanhoFonteAtual');
         const previewFonte = document.getElementById('previewFonte');
-        const checkbox = document.getElementById('optFonteDinamica');
-        const sliderContainer = document.getElementById('sliderContainer');
-
+        
         if (slider) {
             slider.value = tamanho;
             tamanhoAtual.textContent = tamanho + 'pt';
             previewFonte.style.fontSize = tamanho + 'pt';
+            
+            // Marcar o checkbox se ainda não estiver marcado
+            const checkbox = document.getElementById('optFonteDinamica');
             if (checkbox && !checkbox.checked) {
                 checkbox.checked = true;
+                const sliderContainer = document.getElementById('sliderContainer');
                 if (sliderContainer) sliderContainer.style.display = 'block';
             }
         }
     },
 
     async gerarImpressaoNormal() {
-        console.log('🖨️ Impressão normal...');
+        console.log('🖨️ Gerando impressão normal (sem adaptações)...');
+ 
         const { prova, questoes, qrCodeDataUrl } = window.provaParaImpressao || {};
-        if (!prova) { this.showToast('❌ Dados não encontrados', 'error'); return; }
-
-        const tipoImpressao = document.querySelector('input[name="tipoImpressao"]:checked')?.value;
-        const selectAluno = document.getElementById('selectAlunoImpressao');
-        const alunoId = selectAluno?.value;
-        const alunoNome = selectAluno?.options[selectAluno.selectedIndex]?.text.split('(')[0].trim();
-
+        if (!prova) {
+            console.error('❌ Dados da prova não encontrados');
+            this.showToast('❌ Erro: dados da prova não encontrados', 'error');
+            return;
+        }
+ 
+        // Lê a seleção ANTES de fechar o modal (fechar remove os checkboxes)
+        const selecao = this._lerSelecaoImpressao();
+        if (!this._validarSelecaoImpressao(selecao)) return; // modal continua aberto
+ 
         this.fecharModalImpressao();
-
-        if (tipoImpressao === 'todos') {
-            const alunos = window.alunosDaTurma || [];
-            if (alunos.length === 0) { this.showToast('⚠️ Nenhum aluno', 'info'); return; }
-            await this.gerarImpressaoTodosAlunos(prova, questoes, qrCodeDataUrl, {}, alunos);
-            return;
-        }
-
-        if (!alunoId) {
-            this.showToast('⚠️ Selecione um aluno', 'info');
-            this.mostrarModalPerguntaAdaptacao();
-            return;
-        }
-
-        let qrCodeAlunoUrl = null;
-        try {
-            const token = localStorage.getItem('auth_token');
-            const response = await fetch(`/api/aluno/qrcode/${alunoId}`, {
-                method: 'GET',
-                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
-            });
-            const data = await response.json();
-            if (data.success && data.qrCode) {
-                qrCodeAlunoUrl = data.qrCode;
-                window.alunoSelecionadoNome = alunoNome;
-            }
-        } catch (error) {
-            console.error('❌ Erro QR Code aluno:', error);
-        }
-
-        await this.gerarHTMLImpressao(prova, questoes, qrCodeDataUrl, {}, qrCodeAlunoUrl, alunoNome);
+ 
+        await this._despacharImpressao(prova, questoes, qrCodeDataUrl, {}, selecao);
     },
 
     async gerarImpressaoComOpcoes() {
-        console.log('🎨 Impressão com adaptações...');
+        console.log('🎨 Gerando impressão com as opções selecionadas...');
+ 
         const { prova, questoes, qrCodeDataUrl } = window.provaParaImpressao || {};
-        if (!prova) { this.showToast('❌ Dados não encontrados', 'error'); return; }
-
-        const fonteDinamica = document.getElementById('optFonteDinamica')?.checked || false;
-        const tamanhoFonte = fonteDinamica ? (document.getElementById('fonteSlider')?.value || 12) : 12;
-
+        if (!prova) {
+            this.showToast('❌ Dados da prova não encontrados', 'error');
+            return;
+        }
+ 
+        const fonteDinamicaHabilitada = document.getElementById('optFonteDinamica')?.checked || false;
+        const tamanhoFonte = fonteDinamicaHabilitada ? (document.getElementById('fonteSlider')?.value || 12) : 12;
+ 
         const opcoes = {
-            fonteAmpliada: fonteDinamica ? tamanhoFonte : false,
-            fontePersonalizada: fonteDinamica ? tamanhoFonte : false,
+            fonteAmpliada: fonteDinamicaHabilitada ? tamanhoFonte : false,
+            fontePersonalizada: fonteDinamicaHabilitada ? tamanhoFonte : false,
             negrito: document.getElementById('optNegrito')?.checked || false,
             altoContraste: document.getElementById('optAltoContraste')?.checked || false,
             layoutSimplificado: document.getElementById('optLayoutSimplificado')?.checked || false,
             tamanhoFonte: parseInt(tamanhoFonte),
             caixaAlta: document.getElementById('optCaixaAlta')?.checked || false
         };
-
-        const nenhuma = !opcoes.fonteAmpliada && !opcoes.negrito && !opcoes.altoContraste &&
-                        !opcoes.layoutSimplificado && !opcoes.caixaAlta;
-
-        if (nenhuma) {
-            const confirmar = await this.confirmar(
-                '📄 Nenhuma Adaptação',
-                'Nenhuma opção foi selecionada. Imprimir normalmente?',
-                'Sim, imprimir normal', 'Cancelar'
+ 
+        console.log('🎨 Opções selecionadas:', opcoes);
+ 
+        // Lê a seleção de alunos (checkboxes ficam na tela anterior, só escondida)
+        const selecao = this._lerSelecaoImpressao();
+        if (!this._validarSelecaoImpressao(selecao)) {
+            // Volta para a tela anterior para o usuário marcar os alunos
+            this.fecharModalOpcoesAdaptacao();
+            return;
+        }
+ 
+        const nenhumaOpcao = !opcoes.fontePersonalizada && !opcoes.negrito &&
+                             !opcoes.altoContraste && !opcoes.layoutSimplificado && !opcoes.caixaAlta;
+ 
+        if (nenhumaOpcao) {
+            const confirmar = await this.mostrarConfirmacao(
+                'Nenhuma adaptação selecionada',
+                'Nenhuma opção de adaptação foi selecionada. Deseja imprimir a prova normalmente?',
+                {
+                    textoConfirmar: 'Imprimir normal',
+                    textoCancelar: 'Voltar',
+                    icone: '🖨️'
+                }
             );
             if (confirmar) {
-                this.fecharModalOpcoesAdaptacao();
+                this.fecharModalOpcoesAdaptacao(); // reexibe o modal com os checkboxes
                 await this.gerarImpressaoNormal();
             }
             return;
         }
-
-        const tipoImpressao = document.querySelector('input[name="tipoImpressao"]:checked')?.value;
-        const selectAluno = document.getElementById('selectAlunoImpressao');
-        const alunoId = selectAluno?.value;
-        const alunoNome = selectAluno?.options[selectAluno.selectedIndex]?.text.split('(')[0].trim();
-
+ 
         this.fecharModalOpcoesAdaptacao();
         this.fecharModalImpressao();
-
-        if (tipoImpressao === 'todos') {
-            const alunos = window.alunosDaTurma || [];
-            if (alunos.length === 0) { this.showToast('⚠️ Nenhum aluno', 'info'); return; }
-            await this.gerarImpressaoTodosAlunos(prova, questoes, qrCodeDataUrl, opcoes, alunos);
-            return;
-        }
-
-        if (!alunoId) {
-            this.showToast('⚠️ Selecione um aluno', 'info');
-            this.mostrarModalPerguntaAdaptacao();
-            return;
-        }
-
-        let qrCodeAlunoUrl = null;
-        try {
-            const token = localStorage.getItem('auth_token');
-            const response = await fetch(`/api/aluno/qrcode/${alunoId}`, {
-                method: 'GET',
-                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
-            });
-            const data = await response.json();
-            if (data.success && data.qrCode) {
-                qrCodeAlunoUrl = data.qrCode;
-                window.alunoSelecionadoNome = alunoNome;
-            }
-        } catch (error) {
-            console.error('❌ Erro:', error);
-        }
-
-        await this.gerarHTMLImpressao(prova, questoes, qrCodeDataUrl, opcoes, qrCodeAlunoUrl, alunoNome);
+ 
+        await this._despacharImpressao(prova, questoes, qrCodeDataUrl, opcoes, selecao);
     },
 
     async gerarImpressaoTodosAlunos(prova, questoes, qrCodeDataUrl, opcoesAdaptacao, alunos) {
-        this.showToast(`🖨️ Gerando para ${alunos.length} aluno(s)...`, 'info');
-
+        this.showToast(`🖨️ Gerando prova para ${alunos.length} aluno(s)...`, 'info');
+ 
         try {
-            const token = localStorage.getItem('auth_token');
-            this.showToast(`📱 Buscando QR Codes...`, 'info');
-
+            // Busca os QR Codes de todos os alunos em paralelo
             const alunosComQRCode = await Promise.all(alunos.map(async (aluno) => {
                 const alunoId = aluno.id || aluno._id;
                 const alunoNome = aluno.nome || aluno.alunoNome || 'Aluno';
-                let qrCodeAlunoUrl = '';
-
-                try {
-                    const response = await fetch(`/api/aluno/qrcode/${alunoId}`, {
-                        method: 'GET',
-                        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
-                    });
-                    const data = await response.json();
-                    if (data.success && data.qrCode) qrCodeAlunoUrl = data.qrCode;
-                } catch (e) { console.error(e); }
-
-                return { ...aluno, qrCodeDataUrl: qrCodeAlunoUrl, id: alunoId, nome: alunoNome };
+                const qrCodeAluno = await this.buscarQRCodeAluno(alunoId, alunoNome);
+ 
+                return { ...aluno, id: alunoId, nome: alunoNome, qrCodeDataUrl: qrCodeAluno };
             }));
-
+ 
+            const semQR = alunosComQRCode.filter(a => !a.qrCodeDataUrl).map(a => a.nome);
+            if (semQR.length > 0) {
+                this.showToast(`⚠️ Sem QR Code: ${semQR.slice(0, 3).join(', ')}${semQR.length > 3 ? ` e mais ${semQR.length - 3}` : ''}`, 'warning');
+            }
+ 
+            // Monta o documento completo com quebra de página entre os alunos
             let htmlCompleto = '';
+ 
             for (let i = 0; i < alunosComQRCode.length; i++) {
                 const aluno = alunosComQRCode[i];
+                console.log(`📄 Gerando prova para: ${aluno.nome} (${i + 1}/${alunosComQRCode.length})`);
+ 
                 window.alunoSelecionadoNome = aluno.nome;
-                const htmlAluno = this.gerarHTMLProvaCompleta(
-                    prova, questoes, qrCodeDataUrl, opcoesAdaptacao,
-                    aluno.qrCodeDataUrl, aluno.nome
+ 
+                htmlCompleto += this.gerarHTMLProvaCompleta(
+                    prova, questoes, qrCodeDataUrl, opcoesAdaptacao, aluno.qrCodeDataUrl, aluno.nome
                 );
-                htmlCompleto += htmlAluno;
+ 
                 if (i < alunosComQRCode.length - 1) {
-                    htmlCompleto += `<div style="page-break-before:always;break-before:page;"></div>`;
+                    htmlCompleto += `<div style="page-break-before: always; break-before: page;"></div>`;
                 }
             }
-
+ 
             const printWindow = window.open('', '_blank');
+            if (!printWindow) {
+                this.showToast('⚠️ Permita pop-ups para abrir a impressão', 'warning');
+                return;
+            }
+ 
             printWindow.document.write(htmlCompleto);
             printWindow.document.close();
+ 
             printWindow.onload = function () {
                 setTimeout(() => {
                     printWindow.print();
-                    printWindow.onafterprint = () => printWindow.close();
+                    printWindow.onafterprint = function () {
+                        printWindow.close();
+                    };
                 }, 500);
             };
-
-            this.showToast(`✅ Impressão preparada!`, 'success');
+ 
+            this.showToast(`✅ Impressão preparada para ${alunosComQRCode.length} aluno(s)!`, 'success');
+ 
         } catch (error) {
             console.error('❌ Erro:', error);
-            this.showToast(`❌ ${error.message}`, 'error');
+            this.showToast(`❌ Erro: ${error.message}`, 'error');
         }
     },
 
     gerarHTMLProvaCompleta(prova, questoes, qrCodeDataUrl, opcoesAdaptacao = {}, qrCodeAlunoUrl = null, alunoNome = null) {
         const provaTitulo = prova.titulo || 'Prova sem título';
         const logoIema = '/uploads/logo-iema.png';
+
         const dataAtual = new Date();
-        const dataFormatada = dataAtual.toLocaleDateString('pt-BR');
+        const dataFormatada = dataAtual.toLocaleDateString('pt-BR', {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric'
+        });
 
         const totalQuestoes = questoes.length;
         const turmaNome = prova.turma?.nome || 'Turma não especificada';
@@ -571,24 +790,6 @@ window.__adminSimplesMixins['provas-impressao'] = {
 
         const isAdaptada = prova.tipoProva === 'adaptada' || prova.adaptada === true;
         const letrasUsadas = isAdaptada ? ['A', 'B', 'C'] : ['A', 'B', 'C', 'D', 'E'];
-
-        const limparPrefixoOpcao = (texto, letra) => {
-            if (!texto) return 'Opção não disponível';
-            let t = String(texto).trim();
-            const L = letra.toUpperCase();
-            const padroes = [
-                new RegExp(`^\\(${L}\\)\\s*`, 'i'),
-                new RegExp(`^${L}\\)\\s*`, 'i'),
-                new RegExp(`^${L}\\.\\s*`, 'i'),
-                new RegExp(`^${L}\\s*-\\s*`, 'i'),
-                new RegExp(`^${L}:\\s*`, 'i'),
-                new RegExp(`^${L}\\s+`, 'i')
-            ];
-            for (const p of padroes) {
-                if (p.test(t)) { t = t.replace(p, '').trim(); break; }
-            }
-            return t || 'Opção não disponível';
-        };
 
         let adaptacoesTexto = '';
         const temAdaptacoes = opcoesAdaptacao.fonteAmpliada || opcoesAdaptacao.negrito ||
@@ -602,27 +803,74 @@ window.__adminSimplesMixins['provas-impressao'] = {
             if (opcoesAdaptacao.layoutSimplificado) adaptacoesSelecionadas.push('Layout Simplificado');
 
             adaptacoesTexto = `
-                <div style="background:#fef3c7;border-left:4px solid #f59e0b;padding:8px 12px;
-                    margin:10px 0;border-radius:8px;">
-                    <p style="margin:0;font-size:0.85rem;color:#92400e;">
-                        <i class="fas fa-universal-access"></i> <strong>Prova Adaptada</strong> -
-                        ${adaptacoesSelecionadas.join(', ')}
+                <div style="background: #fef3c7; border-left: 4px solid #f59e0b; padding: 8px 12px; margin: 10px 0; border-radius: 8px;">
+                    <p style="margin: 0; font-size: 0.85rem; color: #92400e;">
+                        <i class="fas fa-universal-access"></i> <strong>Prova Adaptada</strong> - Esta impressão inclui as seguintes adaptações: ${adaptacoesSelecionadas.join(', ')}.
                     </p>
-                </div>`;
+                </div>
+            `;
         }
 
+        // ============================================
+        // GERAÇÃO DAS QUESTÕES (OBJETIVAS + DISCURSIVAS)
+        // ============================================
         let questoesHTML = '';
+
         questoes.forEach((questao, index) => {
             const opcoes = questao.opcoes || [];
+
+            // Detecção flexível de questão discursiva (igual ao professor)
+            const tipoQuestao = (questao.tipo || questao.tipoQuestao || '').toString().toLowerCase();
+            const isDiscursiva = tipoQuestao === 'discursiva' ||
+                                tipoQuestao === 'dissertativa' ||
+                                tipoQuestao === 'aberta' ||
+                                (opcoes.length === 0 && !questao.alternativas);
+
             const opcoesFormatadas = opcoes.map((opcao, optIndex) => {
                 const letra = letrasUsadas[optIndex];
-                return { letra, texto: limparPrefixoOpcao(opcao, letra) };
+                let opcaoLimpa = opcao || 'Opção não disponível';
+                if (opcaoLimpa.startsWith(`${letra})`) || opcaoLimpa.startsWith(`${letra}.`)) {
+                    opcaoLimpa = opcaoLimpa.substring(2).trim();
+                }
+                return { letra, texto: opcaoLimpa };
             });
 
+            if (isDiscursiva) {
+                // ===== QUESTÃO DISCURSIVA =====
+                questoesHTML += `
+                    <div class="questao-discursiva-container">
+                        <div class="questao-print questao-discursiva">
+                            <div class="questao-numero">
+                                Questão ${index + 1} (Discursiva)
+                            </div>
+                            <div class="questao-texto">
+                                <strong>${questao.pergunta || 'Pergunta não disponível'}</strong>
+                            </div>
+                            <div class="discursiva-linhas-rapidas">
+                                <div class="linha-resposta"></div>
+                                <div class="linha-resposta"></div>
+                            </div>
+                        </div>
+
+                        <div class="pagina-resposta-discursiva">
+                            <div class="pagina-resposta-header">
+                                <span>Folha de Resposta — Questão ${index + 1} (Discursiva)</span>
+                                <span class="pagina-resposta-info">Aluno: ${alunoNome || window.alunoSelecionadoNome || '_________________'}</span>
+                            </div>
+                            <div class="pagina-resposta-linhas">
+                                ${Array.from({ length: 22 }).map(() => `<div class="linha-pautada"></div>`).join('')}
+                            </div>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
+
+            // ===== QUESTÃO OBJETIVA =====
             questoesHTML += `
                 <div class="questao-print">
                     <div class="questao-numero">
-                        Questão ${index + 1} ${isAdaptada ? '(Adaptada - 3 alternativas)' : ''}
+                        Questão ${index + 1} ${isAdaptada ? '(Prova Adaptada - 3 alternativas)' : ''}
                     </div>
                     <div class="questao-texto">
                         <strong>${questao.pergunta || 'Pergunta não disponível'}</strong>
@@ -632,195 +880,471 @@ window.__adminSimplesMixins['provas-impressao'] = {
                             <div class="opcao-linha">
                                 <span class="opcao-letra">${op.letra})</span>
                                 <span class="opcao-texto">${op.texto}</span>
-                            </div>`).join('')}
+                            </div>
+                        `).join('')}
                     </div>
                     <div class="rascunho-area">
                         <small>Espaço para rascunho</small>
                         <div class="rascunho-linhas"></div>
                     </div>
-                </div>`;
+                </div>
+            `;
         });
 
+        // ============================================
+        // CARTÃO-RESPOSTA
+        // ============================================
         const gerarCartaoResposta = () => {
             const qrCodeArea = qrCodeDataUrl ? `
-                <div style="text-align:center;margin-top:10px;padding:8px;background:#f9f9f9;
-                    border:1px solid #ddd;border-radius:8px;display:inline-block;">
-                    <img src="${qrCodeDataUrl}" style="width:85px;height:auto;border:1px solid #ccc;
-                        border-radius:8px;" alt="QR Code">
-                    <div style="font-size:9px;color:#666;text-align:center;margin-top:5px;">
-                        <strong>📱 Correção Automática</strong>
+                <div style="text-align: center; margin-top: 10px; padding: 8px; background: #f9f9f9; border: 1px solid #ddd; border-radius: 8px; display: inline-block; width: auto;">
+                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;">
+                        <img src="${qrCodeDataUrl}" style="width: 85px; height: auto; border: 1px solid #ccc; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1);" alt="QR Code">
+                        <div style="font-size: 9px; color: #666; text-align: center;">
+                            <strong>📱 Correção Automática</strong><br>
+                            Escaneie este QR Code
+                        </div>
                     </div>
-                </div>` : '';
+                </div>
+            ` : '';
 
             const qrCodeAlunoArea = qrCodeAlunoUrl ? `
-                <div style="text-align:center;margin-top:10px;padding:8px;background:#f9f9f9;
-                    border:1px solid #ddd;border-radius:8px;display:inline-block;">
-                    <img src="${qrCodeAlunoUrl}" style="width:85px;height:auto;border:1px solid #ccc;
-                        border-radius:8px;" alt="QR Code do Aluno">
-                    <div style="font-size:9px;color:#666;text-align:center;margin-top:5px;">
-                        <strong>👤 ${alunoNome || 'Aluno'}</strong>
+                <div style="text-align: center; margin-top: 10px; padding: 8px; background: #f9f9f9; border: 1px solid #ddd; border-radius: 8px; display: inline-block; width: auto;">
+                    <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;">
+                        <img src="${qrCodeAlunoUrl}" style="width: 85px; height: auto; border: 1px solid #ccc; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1);" alt="QR Code do Aluno">
+                        <div style="font-size: 9px; color: #666; text-align: center;">
+                            <strong>👤 Identificação do Aluno</strong><br>
+                            ${alunoNome || window.alunoSelecionadoNome || 'Aluno'}
+                        </div>
                     </div>
-                </div>` : '';
+                </div>
+            ` : '';
 
             return `
-                <div style="text-align:center;">
-                    <h4 style="margin:0 0 5px;font-size:11pt;font-weight:bold;text-align:center;">
-                        📝 CARTÃO-RESPOSTA
-                    </h4>
-                    <div style="font-size:8pt;color:#333;text-align:center;padding:8px;
-                        background:#fef3c7;border-radius:6px;margin-bottom:8px;">
-                        <p style="margin:0;"><strong>INSTRUÇÕES</strong></p>
-                        <p style="margin:5px 0 0;">Use caneta azul ou preta. Será anulada a questão com rasura ou múltiplas marcações.</p>
+                <div style="text-align: center;">
+                    <div class="cartao-header" style="margin-bottom: 8px;">
+                        <h4 style="margin: 0 0 5px 0; font-size: 11pt; font-weight: bold; text-align: center;">📝 CARTÃO-RESPOSTA</h4>
+                        <div class="instrucoes-cartao" style="font-size: 8pt; color: #333; text-align: center; padding: 8px; background: #fef3c7; border-radius: 6px;">
+                            <p style="margin: 0;"><strong>INSTRUÇÕES PARA PREENCHIMENTO DO CARTÃO-RESPOSTA</strong></p>
+                            <p style="margin: 5px 0 0 0;">Ao marcar a alternativa correta no cartão-resposta (Gabarito), use caneta esferográfica de tinta azul ou preta. Será anulada a questão que contiver rasura ou, ainda, a que apresentar mais de uma alternativa assinalada no cartão-resposta (Gabarito).</p>
+                        </div>
                     </div>
-                    <div style="position:relative;margin:8px auto;border:2px solid #000;padding:15px 12px;
-                        background:#fff;display:inline-block;width:85%;max-width:650px;">
-                        <div style="position:absolute;top:5px;left:5px;width:25px;height:25px;
-                            background:#000;border:1px solid #000;"></div>
-                        <div style="position:absolute;top:5px;right:5px;width:25px;height:25px;
-                            background:#000;border:1px solid #000;"></div>
-                        <div style="position:absolute;bottom:5px;left:5px;width:25px;height:25px;
-                            background:#000;border:1px solid #000;"></div>
-                        <div style="position:absolute;bottom:5px;right:5px;width:25px;height:25px;
-                            background:#000;border:1px solid #000;"></div>
-                        <table style="width:100%;border-collapse:collapse;border:1px solid #000;">
+
+                    <div class="cartao-resposta" style="position: relative; margin: 8px auto; border: 2px solid #000; padding: 15px 12px 12px 12px; background: #fff; display: inline-block; width: 85%; box-sizing: border-box; max-width: 650px;">
+                        <div style="position: absolute; top: 5px; left: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
+                        <div style="position: absolute; top: 5px; right: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
+                        <div style="position: absolute; bottom: 5px; left: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
+                        <div style="position: absolute; bottom: 5px; right: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
+
+                        <table style="width: 100%; border-collapse: collapse; border: 1px solid #000;">
                             <thead>
-                                <tr style="background:#e8e8e8;">
-                                    <th style="border:1px solid #000;padding:6px 3px;text-align:center;
-                                        font-size:8pt;width:35px;">Q</th>
-                                    ${letrasUsadas.map(l => `
-                                        <th style="border:1px solid #000;padding:6px 3px;text-align:center;
-                                            font-size:8pt;width:35px;">${l}</th>`).join('')}
+                                <tr style="background: #e8e8e8;">
+                                    <th style="border: 1px solid #000; padding: 6px 3px; text-align: center; font-weight: bold; font-size: 8pt; width: 35px;">Q</th>
+                                    ${letrasUsadas.map(letra => `<th style="border: 1px solid #000; padding: 6px 3px; text-align: center; font-weight: bold; font-size: 8pt; width: 35px;">${letra}</th>`).join('')}
                                 </tr>
                             </thead>
                             <tbody>
-                                ${Array.from({ length: totalQuestoes }, (_, i) => `
-                                    <tr>
-                                        <td style="border:1px solid #000;padding:5px 3px;text-align:center;
-                                            font-weight:bold;font-size:8pt;">${i + 1}</td>
-                                        ${letrasUsadas.map(() => `
-                                            <td style="border:1px solid #000;padding:5px 3px;text-align:center;">
-                                                <div style="width:12px;height:12px;border:1.5px solid #000;
-                                                    border-radius:50%;margin:0 auto;"></div>
-                                            </td>`).join('')}
-                                    </tr>`).join('')}
+                                ${Array.from({ length: totalQuestoes }, (_, i) => {
+                                    const num = i + 1;
+                                    return `
+                                        <tr>
+                                            <td style="border: 1px solid #000; padding: 5px 3px; text-align: center; font-weight: bold; font-size: 8pt;">${num}</td>
+                                            ${letrasUsadas.map(() => `
+                                                <td style="border: 1px solid #000; padding: 5px 3px; text-align: center;">
+                                                    <div style="width: 12px; height: 12px; border: 1.5px solid #000; border-radius: 50%; margin: 0 auto;"></div>
+                                                </td>
+                                            `).join('')}
+                                        </tr>
+                                    `;
+                                }).join('')}
                             </tbody>
                         </table>
                     </div>
-                    <div style="display:flex;justify-content:center;gap:40px;margin-top:15px;flex-wrap:wrap;">
-                        ${qrCodeArea}${qrCodeAlunoArea}
+
+                    <div style="display: flex; justify-content: center; align-items: center; gap: 40px; margin-top: 15px; flex-wrap: wrap;">
+                        ${qrCodeArea}
+                        ${qrCodeAlunoArea}
                     </div>
-                </div>`;
+                </div>
+            `;
         };
 
+        // ============================================
+        // CSS DE ADAPTAÇÕES
+        // ============================================
         let cssAdaptacoes = '';
+
         if (opcoesAdaptacao.caixaAlta) {
-            cssAdaptacoes += `body, .questao-texto, .opcao-linha, .instrucoes-cartao {
-                text-transform:uppercase !important;}`;
-        }
-        if (opcoesAdaptacao.fontePersonalizada && opcoesAdaptacao.tamanhoFonte) {
-            const t = opcoesAdaptacao.tamanhoFonte;
             cssAdaptacoes += `
-                body { font-size:${t}pt !important; }
-                .questao-texto { font-size:${t}pt !important; }
-                .opcao-linha { font-size:${t - 2}pt !important; }
-                .questao-numero { font-size:${t - 2}pt !important; }
-                .print-header h1 { font-size:${t + 4}pt !important; }`;
-        } else if (opcoesAdaptacao.fonteAmpliada) {
-            cssAdaptacoes += `
-                body { font-size:16pt !important; }
-                .questao-texto { font-size:16pt !important; }
-                .opcao-linha { font-size:14pt !important; }`;
-        }
-        if (opcoesAdaptacao.negrito) {
-            cssAdaptacoes += `body, .questao-texto, .opcao-linha {font-weight:bold !important;}`;
-        }
-        if (opcoesAdaptacao.altoContraste) {
-            cssAdaptacoes += `
-                body { background:#000 !important; color:#fff !important; }
-                .print-header, .campos-box, .instrucoes-box, .print-prova-info,
-                .cartao-resposta, .questao-print, .rascunho-area {
-                    background:#000 !important; color:#fff !important; border-color:#fff !important;
-                }`;
-        }
-        if (opcoesAdaptacao.layoutSimplificado) {
-            cssAdaptacoes += `.print-logo {display:none !important;}`;
+                body, .questao-texto, .opcao-linha, .instrucoes-cartao, .questao-numero,
+                .cartao-header h4, .print-header h1, .print-prova-info h3, .label, .campo-label,
+                .instrucoes-box h4, .info-label, .info-linha, .instrucoes-box li, .print-footer,
+                .student-item, .campo-item, .cartao-resposta td, .cartao-resposta th,
+                .rascunho-area small, .instrucoes-box ul, .instrucoes-box p,
+                .student-item .label, .campo-item .campo-label, .info-linha .info-item,
+                .print-prova-info .info-linha span, .questao-print, .opcoes-print,
+                .opcao-linha .opcao-letra, .opcao-linha .opcao-texto, .print-header .student-row,
+                .pagina-resposta-header, .discursiva-aviso {
+                    text-transform: uppercase !important;
+                }
+            `;
         }
 
+        if (opcoesAdaptacao.fontePersonalizada && opcoesAdaptacao.tamanhoFonte) {
+            const tamanho = opcoesAdaptacao.tamanhoFonte;
+            cssAdaptacoes += `
+                body { font-size: ${tamanho}pt !important; }
+                .questao-texto { font-size: ${tamanho}pt !important; }
+                .opcao-linha { font-size: ${tamanho - 2}pt !important; }
+                .instrucoes-cartao { font-size: ${tamanho - 5}pt !important; }
+                .rascunho-area small { font-size: ${tamanho - 5}pt !important; }
+                .questao-numero { font-size: ${tamanho - 2}pt !important; }
+                .print-header h1 { font-size: ${tamanho + 4}pt !important; }
+                .print-prova-info h3 { font-size: ${tamanho + 2}pt !important; }
+                .campos-box .campo-label, .student-item .label { font-size: ${tamanho - 2}pt !important; }
+                .instrucoes-box li, .instrucoes-box h4, .info-linha, .info-item { font-size: ${tamanho - 4}pt !important; }
+                .cartao-resposta th, .cartao-resposta td { font-size: ${tamanho - 4}pt !important; }
+                .instrucoes-cartao p { font-size: ${tamanho - 4}pt !important; }
+                .print-footer { font-size: ${tamanho - 4.5}pt !important; }
+            `;
+        }
+        else if (opcoesAdaptacao.fonteAmpliada && !opcoesAdaptacao.fontePersonalizada) {
+            cssAdaptacoes += `
+                body { font-size: 16pt !important; }
+                .questao-texto { font-size: 16pt !important; }
+                .opcao-linha { font-size: 14pt !important; }
+                .instrucoes-cartao { font-size: 11pt !important; }
+                .rascunho-area small { font-size: 10pt !important; }
+                .questao-numero { font-size: 14pt !important; }
+                .print-header h1 { font-size: 18pt !important; }
+                .print-prova-info h3 { font-size: 16pt !important; }
+                .campos-box .campo-label, .student-item .label { font-size: 12pt !important; }
+                .instrucoes-box li, .instrucoes-box h4, .info-linha, .info-item { font-size: 11pt !important; }
+            `;
+        }
+
+        if (opcoesAdaptacao.negrito) {
+            cssAdaptacoes += `
+                body, .questao-texto, .opcao-linha, .instrucoes-cartao, .questao-numero,
+                .cartao-header h4, .print-header h1, .print-prova-info h3, .label, .campo-label,
+                .instrucoes-box h4, .info-label, .info-linha, .instrucoes-box li, .print-footer {
+                    font-weight: bold !important;
+                }
+            `;
+        }
+
+        if (opcoesAdaptacao.altoContraste) {
+            cssAdaptacoes += `
+                body { background: #000000 !important; color: #ffffff !important; }
+                .print-header, .campos-box, .instrucoes-box, .print-prova-info,
+                .cartao-resposta, .questao-print, .rascunho-area, .info-linha,
+                .pagina-resposta-discursiva, .pagina-resposta-header {
+                    background: #000000 !important;
+                    color: #ffffff !important;
+                    border-color: #ffffff !important;
+                }
+                .underline, .campo-underline { border-bottom-color: #ffffff !important; }
+                .rascunho-linhas { background: repeating-linear-gradient(transparent, transparent 16px, #ffffff 16px, #ffffff 18px) !important; }
+            `;
+        }
+
+        if (opcoesAdaptacao.layoutSimplificado) {
+            cssAdaptacoes += `
+                .print-logo, .logo-iema { display: none !important; }
+                .campos-box { border: 1px solid #000 !important; }
+                .instrucoes-box { border: 1px solid #000 !important; background: #fefefe !important; }
+                .print-header { border-bottom: 1px solid #000 !important; }
+            `;
+        }
+
+        // ============================================
+        // HTML FINAL
+        // ============================================
         return `
             <!DOCTYPE html>
             <html lang="pt-BR">
             <head>
                 <meta charset="UTF-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
                 <title>Prova - ${provaTitulo}</title>
                 <style>
                     @media print {
-                        body { margin:0; padding:0; }
-                        .questao-print { page-break-inside: avoid; }
+                        body { margin: 0; padding: 0; }
                         .cartao-resposta { page-break-inside: avoid; }
-                        .questoes-container { page-break-before: always; }
+                        .questoes-container { page-break-before: always; margin-top: 0; }
+                        .questao-discursiva-container { page-break-inside: avoid; }
                     }
-                    body { font-family:'Times New Roman',serif; font-size:12pt; line-height:1.3;
-                        margin:0; padding:0.4in; background:white; color:black; }
-                    .print-header { text-align:center; margin-bottom:6px; padding-bottom:6px;
-                        border-bottom:2px solid #000; }
-                    .print-logo { max-width:999px; width:100%; height:auto; display:block;
-                        margin:0 auto 3px; }
-                    .print-header h1 { font-size:14pt; font-weight:bold; margin:0 0 5px; }
-                    .student-row { display:flex; justify-content:space-between; margin:4px 0; gap:15px; }
-                    .student-item { flex:1; display:flex; align-items:baseline; gap:6px; }
-                    .label { font-weight:bold; min-width:65px; font-size:10pt; }
-                    .underline { border-bottom:1px dotted #000; flex:1; height:16px; }
-                    .campos-box { margin:6px 0; border:2px solid #000; padding:5px 12px;
-                        display:flex; justify-content:space-between; gap:20px; }
-                    .campo-item { flex:1; display:flex; align-items:baseline; gap:6px; }
-                    .campo-label { font-weight:bold; min-width:35px; font-size:10pt; }
-                    .campo-underline { border-bottom:1px dotted #000; flex:1; height:16px; }
-                    .instrucoes-box { margin:6px 0; border:1px solid #ccc; padding:8px 12px;
-                        background:#fefefe; border-radius:4px; }
-                    .instrucoes-box h4 { margin:0 0 5px; font-size:10pt; font-weight:bold;
-                        color:#4f46e5; text-align:center; }
-                    .instrucoes-box ul { margin:0; padding-left:20px; }
-                    .instrucoes-box li { margin-bottom:3px; font-size:8.5pt; line-height:1.3; }
-                    .print-prova-info { margin:8px 0; padding:5px 8px; border:1px solid #ddd;
-                        background:#fafafa; }
-                    .print-prova-info h3 { margin:0 0 3px; font-size:11pt; text-align:center;
-                        font-weight:bold; }
-                    .info-linha { display:flex; justify-content:space-between; flex-wrap:wrap;
-                        gap:8px; font-size:8pt; border-top:1px solid #eee;
-                        padding-top:4px; margin-top:4px; }
-                    .questao-print { margin-bottom:20px; }
-                    .questao-numero { font-weight:bold; margin-bottom:6px;
-                        border-bottom:1px solid #ccc; padding-bottom:3px; font-size:10pt; }
-                    .questao-texto { margin-bottom:10px; margin-left:8px; line-height:1.4;
-                        font-size:11pt; }
-                    .opcao-linha { margin:6px 0 6px 18px; display:flex; font-size:10pt; }
-                    .opcao-letra { min-width:22px; font-weight:500; }
-                    .rascunho-area { margin-top:8px; border-top:1px dashed #ccc; padding-top:5px; }
-                    .rascunho-area small { font-size:7pt; }
-                    .rascunho-linhas { min-height:35px;
-                        background:repeating-linear-gradient(transparent, transparent 16px,
-                            #eee 16px, #eee 18px); }
-                    .print-footer { margin-top:25px; text-align:center; font-size:7.5pt;
-                        color:#666; border-top:1px solid #ccc; padding-top:8px; }
+
+                    body {
+                        font-family: 'Times New Roman', Times, serif;
+                        font-size: 12pt;
+                        line-height: 1.3;
+                        margin: 0;
+                        padding: 0.4in;
+                        background: white;
+                        color: black;
+                    }
+
+                    .print-header {
+                        text-align: center;
+                        margin-bottom: 6px;
+                        padding-bottom: 6px;
+                        border-bottom: 2px solid #000;
+                    }
+
+                    .print-logo {
+                        max-width: 999px;
+                        width: 100%;
+                        height: auto;
+                        display: block;
+                        margin: 0 auto 3px auto;
+                    }
+
+                    .print-header h1 {
+                        font-size: 14pt;
+                        font-weight: bold;
+                        margin: 0 0 5px 0;
+                    }
+
+                    .student-row {
+                        display: flex;
+                        justify-content: space-between;
+                        margin: 4px 0;
+                        gap: 15px;
+                    }
+
+                    .student-item {
+                        flex: 1;
+                        display: flex;
+                        align-items: baseline;
+                        gap: 6px;
+                    }
+
+                    .label {
+                        font-weight: bold;
+                        min-width: 65px;
+                        font-size: 10pt;
+                    }
+
+                    .underline {
+                        border-bottom: 1px dotted #000;
+                        flex: 1;
+                        height: 16px;
+                    }
+
+                    .campos-box {
+                        margin: 6px 0;
+                        border: 2px solid #000;
+                        padding: 5px 12px;
+                        display: flex;
+                        justify-content: space-between;
+                        gap: 20px;
+                    }
+
+                    .campo-item {
+                        flex: 1;
+                        display: flex;
+                        align-items: baseline;
+                        gap: 6px;
+                    }
+
+                    .campo-label {
+                        font-weight: bold;
+                        min-width: 35px;
+                        font-size: 10pt;
+                    }
+
+                    .campo-underline {
+                        border-bottom: 1px dotted #000;
+                        flex: 1;
+                        height: 16px;
+                    }
+
+                    .instrucoes-box {
+                        margin: 6px 0;
+                        border: 1px solid #ccc;
+                        padding: 8px 12px;
+                        background: #fefefe;
+                        border-radius: 4px;
+                    }
+
+                    .instrucoes-box h4 {
+                        margin: 0 0 5px 0;
+                        font-size: 10pt;
+                        font-weight: bold;
+                        color: #4f46e5;
+                        text-align: center;
+                    }
+
+                    .instrucoes-box ul {
+                        margin: 0;
+                        padding-left: 20px;
+                    }
+
+                    .instrucoes-box li {
+                        margin-bottom: 3px;
+                        font-size: 8.5pt;
+                        line-height: 1.3;
+                    }
+
+                    .print-prova-info {
+                        margin: 8px 0;
+                        padding: 5px 8px;
+                        border: 1px solid #ddd;
+                        background: #fafafa;
+                    }
+
+                    .print-prova-info h3 {
+                        margin: 0 0 3px 0;
+                        font-size: 11pt;
+                        text-align: center;
+                        font-weight: bold;
+                    }
+
+                    .info-linha {
+                        display: flex;
+                        justify-content: space-between;
+                        flex-wrap: wrap;
+                        gap: 8px;
+                        font-size: 8pt;
+                        border-top: 1px solid #eee;
+                        padding-top: 4px;
+                        margin-top: 4px;
+                    }
+
+                    .questao-print {
+                        margin-bottom: 14px;
+                    }
+
+                    .questao-numero {
+                        font-weight: bold;
+                        margin-bottom: 6px;
+                        border-bottom: 1px solid #ccc;
+                        padding-bottom: 3px;
+                        font-size: 10pt;
+                    }
+
+                    .questao-texto {
+                        margin-bottom: 8px;
+                        margin-left: 8px;
+                        line-height: 1.35;
+                        font-size: 11pt;
+                    }
+
+                    .opcao-linha {
+                        margin: 4px 0 4px 18px;
+                        display: flex;
+                        font-size: 10pt;
+                        line-height: 1.25;
+                    }
+
+                    .opcao-letra {
+                        min-width: 22px;
+                        font-weight: 500;
+                    }
+
+                    .rascunho-area {
+                        margin-top: 4px;
+                        border-top: 1px dashed #ccc;
+                        padding-top: 2px;
+                    }
+
+                    .rascunho-area small {
+                        font-size: 7pt;
+                        color: #999;
+                    }
+
+                    .rascunho-linhas {
+                        min-height: 14px;
+                        height: 14px;
+                    }
+
+                    .questao-discursiva-container {
+                        display: flex;
+                        flex-direction: column;
+                    }
+
+                    .questao-discursiva {
+                        margin-bottom: 15px;
+                    }
+
+                    .discursiva-linhas-rapidas {
+                        margin: 8px 0 4px 8px;
+                    }
+
+                    .linha-resposta {
+                        border-bottom: 1px solid #999;
+                        height: 20px;
+                        margin-bottom: 6px;
+                    }
+
+                    .pagina-resposta-discursiva {
+                        flex-grow: 1;
+                        display: flex;
+                        flex-direction: column;
+                        margin-top: 10px;
+                    }
+
+                    .pagina-resposta-header {
+                        display: flex;
+                        justify-content: space-between;
+                        font-size: 9pt;
+                        color: #444;
+                        border-bottom: 1px solid #999;
+                        padding-bottom: 4px;
+                        margin-bottom: 12px;
+                        font-weight: bold;
+                    }
+
+                    .pagina-resposta-info {
+                        font-weight: normal;
+                        font-size: 8pt;
+                    }
+
+                    .pagina-resposta-linhas {
+                        flex-grow: 1;
+                        display: flex;
+                        flex-direction: column;
+                        gap: 24px;
+                        padding-top: 6px;
+                    }
+
+                    .linha-pautada {
+                        border-bottom: 1px solid #ccc;
+                        flex-grow: 1;
+                    }
+
+                    .print-footer {
+                        margin-top: 15px;
+                        text-align: center;
+                        font-size: 7.5pt;
+                        color: #666;
+                        border-top: 1px solid #ccc;
+                        padding-top: 6px;
+                    }
+
                     ${cssAdaptacoes}
                 </style>
             </head>
             <body>
                 <div class="print-header">
-                    <img src="${logoIema}" class="print-logo" alt="IEMA"
-                        onerror="this.style.display='none'">
+                    <img src="${logoIema}" class="print-logo" alt="IEMA" onerror="this.style.display='none'">
                     <h1>IEMA PLENO: SÃO LUÍS - CENTRO</h1>
+
                     <div class="student-row">
                         <div class="student-item">
-                            <span class="label">ESTUDANTE:</span><span class="underline"></span>
+                            <span class="label">ESTUDANTE:</span>
+                            <span class="underline"></span>
                         </div>
                     </div>
+
                     <div class="student-row">
                         <div class="student-item">
-                            <span class="label">CURSO:</span><span class="underline"></span>
+                            <span class="label">CURSO:</span>
+                            <span class="underline"></span>
                         </div>
                         <div class="student-item">
-                            <span class="label">TURMA:</span><span class="underline"></span>
+                            <span class="label">TURMA:</span>
+                            <span class="underline"></span>
                         </div>
                     </div>
                 </div>
@@ -834,11 +1358,11 @@ window.__adminSimplesMixins['provas-impressao'] = {
                 <div class="instrucoes-box">
                     <h4>📋 INSTRUÇÕES GERAIS</h4>
                     <ul>
-                        <li>Escreva seu nome legível e assine a lista de frequência.</li>
+                        <li>Escreva seu nome de registro legível e não esqueça de assinar a lista de frequência.</li>
                         <li>Todas as anotações e cálculos devem ser feitos no caderno de prova.</li>
-                        <li>Os celulares <strong>deverão ser desligados</strong> durante a prova.</li>
+                        <li>Os celulares <strong>deverão ser desligados</strong> durante todo o período de realização da prova.</li>
                         <li>Cada questão contém apenas uma alternativa correta.</li>
-                        <li>Leia e siga as instruções do cartão-resposta abaixo.</li>
+                        <li>Leia e siga as instruções de preenchimento do cartão-resposta (GABARITO) abaixo.</li>
                     </ul>
                 </div>
 
@@ -847,11 +1371,11 @@ window.__adminSimplesMixins['provas-impressao'] = {
                 <div class="print-prova-info">
                     <h3>${provaTitulo}</h3>
                     <div class="info-linha">
-                        <span>Período: ${periodo}</span>
-                        <span>Turma: ${turmaNome}</span>
-                        <span>Disciplina: ${disciplina}</span>
-                        <span>Professor: ${professorNome}</span>
-                        <span>Questões: ${totalQuestoes}</span>
+                        <span class="info-item">Período: ${periodo}</span>
+                        <span class="info-item">Turma: ${turmaNome}</span>
+                        <span class="info-item">Disciplina: ${disciplina}</span>
+                        <span class="info-item">Professor: ${professorNome}</span>
+                        <span class="info-item">Questões: ${totalQuestoes}</span>
                     </div>
                 </div>
 
@@ -864,30 +1388,44 @@ window.__adminSimplesMixins['provas-impressao'] = {
                 <div class="print-footer">
                     <p>EducaPleno - ${dataFormatada}</p>
                     <p>📱 Escaneie o QR Code para correção automática</p>
-                    <p style="font-size:6pt;">Aluno: ${alunoNome || '_________________'} |
-                        Turma: ${turmaNome} | Código: ${prova.codigo || 'N/A'}</p>
+                    <p style="font-size: 6pt;">Aluno: ${alunoNome || window.alunoSelecionadoNome || '_________________'} | Turma: ${turmaNome} | Código: ${prova.codigo || 'N/A'}</p>
                 </div>
-                <div style="page-break-after:always;"></div>
+
+                <div style="page-break-after: always;"></div>
             </body>
-            </html>`;
+            </html>
+        `;
     },
 
     async gerarHTMLImpressao(prova, questoes, qrCodeDataUrl, opcoesAdaptacao = {}, qrCodeAlunoUrl = null, alunoNome = null) {
+        this.showToast('🖨️ Preparando impressão...', 'info');
+ 
         try {
             const printHTML = this.gerarHTMLProvaCompleta(
                 prova, questoes, qrCodeDataUrl, opcoesAdaptacao, qrCodeAlunoUrl, alunoNome
             );
+ 
             const printWindow = window.open('', '_blank');
+            if (!printWindow) {
+                this.showToast('⚠️ Permita pop-ups para abrir a impressão', 'warning');
+                return;
+            }
+ 
             printWindow.document.write(printHTML);
             printWindow.document.close();
-            printWindow.onload = () => {
+ 
+            printWindow.onload = function () {
                 printWindow.print();
-                printWindow.onafterprint = () => printWindow.close();
+                printWindow.onafterprint = function () {
+                    printWindow.close();
+                };
             };
+ 
             this.showToast('✅ Impressão preparada!', 'success');
+ 
         } catch (error) {
             console.error('❌ Erro:', error);
-            this.showToast(`❌ ${error.message}`, 'error');
+            this.showToast(`❌ Erro: ${error.message}`, 'error');
         }
     },
 
@@ -899,16 +1437,17 @@ window.__adminSimplesMixins['provas-impressao'] = {
     fecharModalOpcoesAdaptacao() {
         const modal = document.getElementById('modalOpcoesAdaptacao');
         if (modal) modal.remove();
-        const m = document.getElementById('modalPerguntaAdaptacao');
-        if (m) m.style.display = 'flex';
+        const modalPergunta = document.getElementById('modalPerguntaAdaptacao');
+        if (modalPergunta) modalPergunta.style.display = 'flex';
     },
 
     closeAllModals() {
+        this.amCloseModal?.();
         const modal = document.getElementById('modal');
         if (modal) modal.style.display = 'none';
-        const c = document.getElementById('confirmModal');
-        if (c) c.style.display = 'none';
+        const confirmModal = document.getElementById('confirmModal');
+        if (confirmModal) confirmModal.style.display = 'none';
         this.fecharModalImpressao();
         this.fecharModalOpcoesAdaptacao();
-    },
+    }
 };
