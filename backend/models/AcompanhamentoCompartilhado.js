@@ -16,6 +16,9 @@ const AcompanhamentoCompartilhadoSchema = new mongoose.Schema({
   alunoTurma: String,
   alunoCurso: String,
 
+  // 🆕 ANO LETIVO (2026, 2027...). alunoTurma continua sendo a turma no momento do registro.
+  anoLetivo: { type: Number, index: true },
+
   setorOrigem: {
     type: String,
     enum: ['gestao', 'assistente_social', 'psicologia', 'supervisao'],
@@ -62,5 +65,18 @@ const AcompanhamentoCompartilhadoSchema = new mongoose.Schema({
 
 AcompanhamentoCompartilhadoSchema.index({ alunoId: 1, createdAt: -1 });
 AcompanhamentoCompartilhadoSchema.index({ setorOrigem: 1, createdAt: -1 });
+AcompanhamentoCompartilhadoSchema.index({ anoLetivo: 1, createdAt: -1 });
+
+// 🆕 Ano letivo padrão (se não vier informado, usa o ano da data do registro, no fuso de Brasília)
+AcompanhamentoCompartilhadoSchema.pre('save', function(next) {
+  if (!this.anoLetivo) {
+    const base = (this.resumo && this.resumo.data) || this.createdAt || new Date();
+    this.anoLetivo = parseInt(
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric' }).format(base),
+      10
+    );
+  }
+  next();
+});
 
 module.exports = mongoose.model('AcompanhamentoCompartilhado', AcompanhamentoCompartilhadoSchema);

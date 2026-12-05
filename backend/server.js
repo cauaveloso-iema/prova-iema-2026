@@ -1206,6 +1206,7 @@ try {
 // ── Rotas de Push, Admin Config e Calendário ──
 app.use('/api/push', require('./routes/push-routes'));
 app.use('/api/admin', require('./routes/admin-config'));
+app.use('/api/ano-letivo', require('./routes/ano-letivo'));
 app.use('/api/calendario', require('./routes/calendario-routes'));
 
 // ── Rotas de Coordenação e Cozinha ──

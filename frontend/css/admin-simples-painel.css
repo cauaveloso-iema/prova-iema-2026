@@ -2568,6 +2568,545 @@ tr:hover td {
     }
 }
 
+
+/* ============================================================================
+   📱 LISTAS EM GRADE (CARDS) NO MOBILE — Usuários, Provas, Resultados, Turmas, Eixos, Cursos
+   Mesmo padrão do painel admin completo. As <td> recebem data-label pelo JS
+   (rotularTabelas em admin-simples.js). Só vale até 768px; desktop não muda.
+   Para manter uma tabela clássica em alguma tela: <table class="tabela-original">.
+   ============================================================================ */
+@media (max-width: 768px) {
+
+    /* Respiro lateral */
+    .main-content > #contentArea {
+        margin-left: 12px !important;
+        margin-right: 12px !important;
+        width: auto !important;
+        max-width: calc(100% - 24px) !important;
+        min-width: 0 !important;
+    }
+
+    .main-content > .tab-content {
+        margin: 0 12px !important;
+        padding: 14px !important;
+        border-radius: 16px !important;
+    }
+
+    /* ---------- Cabeçalho da seção + ações ---------- */
+    :is(#contentArea, .tab-content) .section-header {
+        flex-direction: column !important;
+        align-items: stretch !important;
+        gap: 12px !important;
+        margin-bottom: 14px !important;
+    }
+
+    :is(#contentArea, .tab-content) .section-header h2 { font-size: 17px !important; }
+
+    :is(#contentArea, .tab-content) .section-header > button,
+    :is(#contentArea, .tab-content) .header-actions {
+        width: 100% !important;
+    }
+
+    :is(#contentArea, .tab-content) .header-actions {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 8px !important;
+    }
+
+    :is(#contentArea, .tab-content) .header-actions > :only-child,
+    :is(#contentArea, .tab-content) .header-actions > :last-child:nth-child(odd) {
+        grid-column: 1 / -1 !important;
+    }
+
+    :is(#contentArea, .tab-content) .section-header > button,
+    :is(#contentArea, .tab-content) .header-actions > button {
+        min-height: 42px !important;
+        justify-content: center !important;
+        padding: 10px 12px !important;
+        border-radius: 10px !important;
+        font-size: 13px !important;
+        font-weight: 600 !important;
+    }
+
+    /* ---------- Cards de estatística (Provas, Resultados): 2 por linha ---------- */
+    :is(#contentArea, .tab-content) .stats-grid {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 10px !important;
+        margin-bottom: 14px !important;
+    }
+
+    :is(#contentArea, .tab-content) .stats-grid .stat-card {
+        padding: 12px !important;
+        gap: 10px !important;
+        border-radius: 14px !important;
+        min-width: 0 !important;
+    }
+
+    :is(#contentArea, .tab-content) .stats-grid .stat-card:hover { transform: none !important; }
+
+    :is(#contentArea, .tab-content) .stats-grid .stat-card:last-child:nth-child(odd) {
+        grid-column: 1 / -1 !important;
+    }
+
+    :is(#contentArea, .tab-content) .stats-grid .stat-icon {
+        width: 40px !important;
+        height: 40px !important;
+        min-width: 40px !important;
+        border-radius: 12px !important;
+        font-size: 16px !important;
+    }
+
+    :is(#contentArea, .tab-content) .stats-grid .stat-content { min-width: 0 !important; }
+
+    :is(#contentArea, .tab-content) .stats-grid .stat-label {
+        font-size: 11px !important;
+        margin-bottom: 2px !important;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    :is(#contentArea, .tab-content) .stats-grid .stat-value { font-size: 22px !important; }
+
+    /* ---------- Filtros em grade: busca na linha toda, selects 2 por linha ---------- */
+    :is(#contentArea, .tab-content) .filters-bar,
+    :is(#contentArea, .tab-content) .filters-card .filters-grid {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 10px !important;
+        align-items: end !important;
+    }
+
+    :is(#contentArea, .tab-content) .filters-bar {
+        padding: 12px !important;
+        border-radius: 14px !important;
+        background: #f8fafc !important;
+        border: 1px solid #e5e7eb !important;
+        margin-bottom: 14px !important;
+    }
+
+    :is(#contentArea, .tab-content) .filters-card {
+        padding: 14px !important;
+        margin-bottom: 14px !important;
+        border-radius: 14px !important;
+    }
+
+    :is(#contentArea, .tab-content) .filters-card .filters-header {
+        margin-bottom: 12px !important;
+        padding-bottom: 10px !important;
+    }
+
+    :is(#contentArea, .tab-content) .filters-bar .filter-group,
+    :is(#contentArea, .tab-content) .filters-card .filter-group {
+        min-width: 0 !important;
+        width: auto !important;
+        flex: none !important;
+    }
+
+    :is(#contentArea, .tab-content) .filters-bar .filter-group:first-child,
+    :is(#contentArea, .tab-content) .filters-card .filter-group.span-2,
+    :is(#contentArea, .tab-content) .filters-card .filter-group.span-all,
+    :is(#contentArea, .tab-content) .filters-card .filters-grid > .span-2,
+    :is(#contentArea, .tab-content) .filters-card .filters-grid > .span-all,
+    :is(#contentArea, .tab-content) .filters-bar .filter-actions,
+    :is(#contentArea, .tab-content) .filters-card .filter-actions {
+        grid-column: 1 / -1 !important;
+    }
+
+    :is(#contentArea, .tab-content) .filters-bar .filter-actions,
+    :is(#contentArea, .tab-content) .filters-card .filter-actions {
+        margin-top: 0 !important;
+        justify-content: stretch !important;
+    }
+
+    :is(#contentArea, .tab-content) .filters-bar .filter-actions > button,
+    :is(#contentArea, .tab-content) .filters-card .filter-actions > button,
+    :is(#contentArea, .tab-content) .filters-bar .btn-filter {
+        flex: 1 !important;
+        width: 100% !important;
+        height: 42px !important;
+        justify-content: center !important;
+        border-radius: 10px !important;
+        font-weight: 600 !important;
+    }
+
+    :is(#contentArea, .tab-content) .filters-bar .filter-group label,
+    :is(#contentArea, .tab-content) .filters-card .filter-group label {
+        font-size: 11px !important;
+        font-weight: 600 !important;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        color: #64748b !important;
+        margin-bottom: 4px !important;
+    }
+
+    :is(#contentArea, .tab-content) .filters-bar .form-control,
+    :is(#contentArea, .tab-content) .filters-bar select,
+    :is(#contentArea, .tab-content) .filters-bar input,
+    :is(#contentArea, .tab-content) .filters-card .fp-input,
+    :is(#contentArea, .tab-content) .filters-card select,
+    :is(#contentArea, .tab-content) .filters-card input {
+        height: 42px !important;
+        padding: 0 12px !important;
+        border-radius: 10px !important;
+        border: 1.5px solid #e5e7eb !important;
+        background-color: #ffffff !important;
+        font-size: 16px !important; /* evita zoom automático no iOS */
+        box-sizing: border-box !important;
+        width: 100% !important;
+        min-width: 0 !important;
+    }
+
+    :is(#contentArea, .tab-content) .filters-bar .form-control:focus,
+    :is(#contentArea, .tab-content) .filters-bar select:focus,
+    :is(#contentArea, .tab-content) .filters-bar input:focus,
+    :is(#contentArea, .tab-content) .filters-card .fp-input:focus,
+    :is(#contentArea, .tab-content) .filters-card select:focus,
+    :is(#contentArea, .tab-content) .filters-card input:focus {
+        border-color: #0891b2 !important;
+        box-shadow: 0 0 0 3px rgba(8, 145, 178, 0.12) !important;
+    }
+
+    /* ---------- Contêineres da tabela viram "transparentes" ---------- */
+    :is(#contentArea, .tab-content) .table-responsive,
+    :is(#contentArea, .tab-content) div:has(> table.tabela-cards) {
+        overflow: visible !important;
+    }
+
+    :is(#contentArea, .tab-content) .table-professional {
+        background: transparent !important;
+        border: 0 !important;
+        box-shadow: none !important;
+        overflow: visible !important;
+    }
+
+    :is(#contentArea, .tab-content) .table-professional .table-header {
+        background: transparent !important;
+        border: 0 !important;
+        padding: 0 2px 10px !important;
+    }
+
+    /* ---------- TABELA → CARDS ---------- */
+    :is(#contentArea, .tab-content) table.tabela-cards {
+        display: block !important;
+        width: 100% !important;
+        overflow: visible !important;
+        white-space: normal !important;
+        border: 0 !important;
+    }
+
+    /* o cabeçalho some visualmente (continua acessível a leitores de tela) */
+    :is(#contentArea, .tab-content) table.tabela-cards thead {
+        position: absolute !important;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+    }
+
+    :is(#contentArea, .tab-content) table.tabela-cards tbody {
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 12px !important;
+    }
+
+    :is(#contentArea, .tab-content) table.tabela-cards tbody tr {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 10px 14px !important;
+        padding: 14px !important;
+        background: #ffffff !important;
+        border: 1.5px solid #e5e7eb !important;
+        border-radius: 16px !important;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+    }
+
+    :is(#contentArea, .tab-content) table.tabela-cards tbody tr:hover td { background: transparent !important; }
+
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td {
+        display: block !important;
+        min-width: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        background: transparent;
+        font-size: 13px !important;
+        color: #1f2937;
+        overflow-wrap: anywhere;
+        text-align: left !important;
+        width: auto !important;
+    }
+
+    /* Rótulo pequeno em cima do valor */
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td[data-label]:not([data-label=""])::before {
+        content: attr(data-label);
+        display: block;
+        margin-bottom: 3px;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+        text-transform: uppercase;
+        color: #94a3b8;
+    }
+
+    /* Campos longos ocupam a linha toda */
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td[data-label="Email"],
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td[data-label="Prova"],
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td[data-label="Professor"] {
+        grid-column: 1 / -1;
+    }
+
+    /* Primeira coluna com texto = título do card (nome do usuário, título da prova, aluno) */
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td.td-titulo {
+        grid-column: 1 / -1 !important;
+        padding-bottom: 10px !important;
+        border-bottom: 1px solid #f1f5f9 !important;
+        font-size: 15px !important;
+        color: #0f172a !important;
+    }
+
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td.td-titulo::before { display: none !important; }
+
+    /* Ações: rodapé do card, botões de ícone em grade com alvo de toque confortável */
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td.td-acoes {
+        grid-column: 1 / -1 !important;
+        padding-top: 12px !important;
+        border-top: 1px solid #f1f5f9 !important;
+        width: 100% !important;
+    }
+
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td.td-acoes::before { display: none !important; }
+
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td.td-acoes > div,
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td.td-acoes .action-buttons {
+        display: grid !important;
+        grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)) !important;
+        gap: 8px !important;
+        width: 100% !important;
+    }
+
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td.td-acoes .btn-icon {
+        width: 100% !important;
+        height: 42px !important;
+        margin: 0 !important;
+        border-radius: 10px !important;
+        font-size: 15px !important;
+    }
+
+    :is(#contentArea, .tab-content) table.tabela-cards tbody td.td-acoes .btn-icon:hover { transform: none !important; }
+
+    /* Linhas de aviso ("Carregando...", "Nenhum resultado") */
+    :is(#contentArea, .tab-content) table.tabela-cards tbody tr.linha-aviso {
+        display: block !important;
+        padding: 28px 14px !important;
+        border-style: dashed !important;
+        color: #64748b;
+    }
+
+    :is(#contentArea, .tab-content) table.tabela-cards tbody tr.linha-aviso td {
+        display: block !important;
+        text-align: center !important;
+        padding: 0 !important;
+    }
+
+    :is(#contentArea, .tab-content) table.tabela-cards tbody tr.linha-aviso td::before { display: none !important; }
+
+    /* ---------- Paginação ---------- */
+    :is(#contentArea, .tab-content) .pagination,
+    :is(#contentArea, .tab-content) .pag-provas-btns {
+        flex-wrap: wrap !important;
+        justify-content: center !important;
+        gap: 6px !important;
+    }
+
+    :is(#contentArea, .tab-content) .pag-provas {
+        flex-direction: column !important;
+        align-items: center !important;
+        text-align: center;
+        padding: 12px 0 !important;
+        border-top: 0 !important;
+    }
+
+    :is(#contentArea, .tab-content) .btn-pagination,
+    :is(#contentArea, .tab-content) .btn-page,
+    :is(#contentArea, .tab-content) .pag-provas-btns button {
+        min-width: 40px !important;
+        height: 40px !important;
+        margin: 2px !important;
+        border-radius: 10px !important;
+        font-size: 13px !important;
+    }
+}
+
+@media (max-width: 380px) {
+    /* Telas muito estreitas: 1 coluna dentro do card */
+    :is(#contentArea, .tab-content) table.tabela-cards tbody tr {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+}
+
+/* ---- MESMO LAYOUT DE CARDS, SEM DEPENDER DO JS (Usuários / Provas / Resultados) ---- */
+@media (max-width: 768px) {
+    /* ---------- TABELA → CARDS ---------- */
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) {
+        display: block !important;
+        width: 100% !important;
+        overflow: visible !important;
+        white-space: normal !important;
+        border: 0 !important;
+    }
+
+    /* o cabeçalho some visualmente (continua acessível a leitores de tela) */
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) thead {
+        position: absolute !important;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+    }
+
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody {
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 12px !important;
+    }
+
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody tr {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 10px 14px !important;
+        padding: 14px !important;
+        background: #ffffff !important;
+        border: 1.5px solid #e5e7eb !important;
+        border-radius: 16px !important;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+    }
+
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody tr:hover td { background: transparent !important; }
+
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody td {
+        display: block !important;
+        min-width: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        background: transparent;
+        font-size: 13px !important;
+        color: #1f2937;
+        overflow-wrap: anywhere;
+        text-align: left !important;
+        width: auto !important;
+    }
+
+    /* Primeira coluna com texto = título do card (nome do usuário, título da prova, aluno) */
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody td:first-child {
+        grid-column: 1 / -1 !important;
+        padding-bottom: 10px !important;
+        border-bottom: 1px solid #f1f5f9 !important;
+        font-size: 15px !important;
+        color: #0f172a !important;
+    }
+
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody td:first-child::before { display: none !important; }
+
+    /* Ações: rodapé do card, botões de ícone em grade com alvo de toque confortável */
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody td:last-child {
+        grid-column: 1 / -1 !important;
+        padding-top: 12px !important;
+        border-top: 1px solid #f1f5f9 !important;
+        width: 100% !important;
+    }
+
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody td:last-child::before { display: none !important; }
+
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody td:last-child > div,
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody td:last-child .action-buttons {
+        display: grid !important;
+        grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)) !important;
+        gap: 8px !important;
+        width: 100% !important;
+    }
+
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody td:last-child .btn-icon {
+        width: 100% !important;
+        height: 42px !important;
+        margin: 0 !important;
+        border-radius: 10px !important;
+        font-size: 15px !important;
+    }
+
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody td:last-child .btn-icon:hover { transform: none !important; }
+
+    /* Linhas de aviso ("Carregando...", "Nenhum resultado") */
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody tr:has(> td[colspan]) {
+        display: block !important;
+        padding: 28px 14px !important;
+        border-style: dashed !important;
+        color: #64748b;
+    }
+
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody tr:has(> td[colspan]) td {
+        display: block !important;
+        text-align: center !important;
+        padding: 0 !important;
+    }
+
+    :is(#contentArea, .tab-content) table:has(> tbody:is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody)) tbody tr:has(> td[colspan]) td::before { display: none !important; }
+
+
+
+    /* ---- Rótulos por posição de coluna (não dependem de JS) ---- */
+    :is(#contentArea, .tab-content) :is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody) td:not(:first-child):not(:last-child)::before {
+        display: block;
+        margin-bottom: 3px;
+        font-size: 10.5px;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+        text-transform: uppercase;
+        color: #94a3b8;
+    }
+
+    /* Usuários: Nome | Email | Perfil | Matrícula | CPF | Telefone | Status | Ações */
+    :is(#contentArea, .tab-content) #tabelaUsuarios td:nth-child(2)::before { content: "Email"; }
+    :is(#contentArea, .tab-content) #tabelaUsuarios td:nth-child(3)::before { content: "Perfil"; }
+    :is(#contentArea, .tab-content) #tabelaUsuarios td:nth-child(4)::before { content: "Matrícula"; }
+    :is(#contentArea, .tab-content) #tabelaUsuarios td:nth-child(5)::before { content: "CPF"; }
+    :is(#contentArea, .tab-content) #tabelaUsuarios td:nth-child(6)::before { content: "Telefone"; }
+    :is(#contentArea, .tab-content) #tabelaUsuarios td:nth-child(7)::before { content: "Status"; }
+    :is(#contentArea, .tab-content) #tabelaUsuarios td:nth-child(2) { grid-column: 1 / -1 !important; }
+
+    /* Provas: Título | Professor | Turma | Tipo | Status | Questões | Ações */
+    :is(#contentArea, .tab-content) #tabelaProvas td:nth-child(2)::before { content: "Professor"; }
+    :is(#contentArea, .tab-content) #tabelaProvas td:nth-child(3)::before { content: "Turma"; }
+    :is(#contentArea, .tab-content) #tabelaProvas td:nth-child(4)::before { content: "Tipo"; }
+    :is(#contentArea, .tab-content) #tabelaProvas td:nth-child(5)::before { content: "Status"; }
+    :is(#contentArea, .tab-content) #tabelaProvas td:nth-child(6)::before { content: "Questões"; }
+    :is(#contentArea, .tab-content) #tabelaProvas td:nth-child(2) { grid-column: 1 / -1 !important; }
+
+    /* Resultados: Aluno | Email | Prova | Turma | Data | Nota | Acertos | Tempo | Status | Ações */
+    :is(#contentArea, .tab-content) #tabelaResultadosBody td:nth-child(2)::before { content: "Email"; }
+    :is(#contentArea, .tab-content) #tabelaResultadosBody td:nth-child(3)::before { content: "Prova"; }
+    :is(#contentArea, .tab-content) #tabelaResultadosBody td:nth-child(4)::before { content: "Turma"; }
+    :is(#contentArea, .tab-content) #tabelaResultadosBody td:nth-child(5)::before { content: "Data"; }
+    :is(#contentArea, .tab-content) #tabelaResultadosBody td:nth-child(6)::before { content: "Nota"; }
+    :is(#contentArea, .tab-content) #tabelaResultadosBody td:nth-child(7)::before { content: "Acertos"; }
+    :is(#contentArea, .tab-content) #tabelaResultadosBody td:nth-child(8)::before { content: "Tempo"; }
+    :is(#contentArea, .tab-content) #tabelaResultadosBody td:nth-child(9)::before { content: "Status"; }
+    :is(#contentArea, .tab-content) #tabelaResultadosBody td:nth-child(2),
+    :is(#contentArea, .tab-content) #tabelaResultadosBody td:nth-child(3) { grid-column: 1 / -1 !important; }
+
+    /* linha de aviso ("Nenhum resultado"): sem borda de título */
+    html body :is(#contentArea, .tab-content) table :is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody) tr:has(> td[colspan]) > td {
+        border: 0 !important;
+        padding: 0 !important;
+        font-size: 14px !important;
+        font-weight: 400 !important;
+        color: #64748b !important;
+    }
+
+    /* linha de aviso não leva rótulo */
+    :is(#contentArea, .tab-content) :is(#tabelaUsuarios, #tabelaProvas, #tabelaResultadosBody) tr:has(> td[colspan]) td::before { display: none !important; }
+}
+
 /* ============================================================================
    FIM DO CSS
    ============================================================================ */

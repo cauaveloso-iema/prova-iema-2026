@@ -6,6 +6,7 @@ const router = express.Router();
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose'); // 🔥 IMPORTANTE
 const ConfigService = require('../services/config-service');
+const anoLetivoService = require('../services/ano-letivo-service');
 
 const configService = new ConfigService();
 
@@ -79,6 +80,29 @@ router.get('/configuracoes/notificacoes', authenticateToken, async (req, res) =>
         res.json({ success: true, ...result });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// ============================================================================
+// 🆕 ANO LETIVO (habilitar/desabilitar, ano vigente, anos, ano-base das turmas)
+// ============================================================================
+router.get('/configuracoes/ano-letivo', authenticateToken, async (req, res) => {
+    try {
+        const configuracao = await anoLetivoService.obterConfig(true);
+        res.json({ success: true, configuracao });
+    } catch (error) {
+        console.error('❌ Erro ao buscar ano letivo:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+router.put('/configuracoes/ano-letivo', authenticateToken, async (req, res) => {
+    try {
+        const configuracao = await anoLetivoService.salvarConfig(req.body, req.userId);
+        res.json({ success: true, configuracao });
+    } catch (error) {
+        console.error('❌ Erro ao salvar ano letivo:', error);
+        res.status(400).json({ success: false, error: error.message });
     }
 });
 

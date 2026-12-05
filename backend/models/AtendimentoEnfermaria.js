@@ -12,6 +12,9 @@ const AtendimentoEnfermariaSchema = new mongoose.Schema({
   alunoTurma: String,
   alunoCurso: String,
   alunoFoto: String,
+
+  // 🆕 ANO LETIVO (2026, 2027...). alunoTurma continua sendo a turma no momento do registro.
+  anoLetivo: { type: Number, index: true },
   
   // ============================================
   // DADOS DA ENTRADA
@@ -107,10 +110,25 @@ const AtendimentoEnfermariaSchema = new mongoose.Schema({
 // ÍNDICES
 // ============================================
 AtendimentoEnfermariaSchema.index({ alunoId: 1, status: 1 });
+AtendimentoEnfermariaSchema.index({ anoLetivo: 1, createdAt: -1 });
 AtendimentoEnfermariaSchema.index({ alunoTurma: 1, createdAt: -1 });
 AtendimentoEnfermariaSchema.index({ createdAt: -1 });
 // 🆕 Índice para busca de atendimentos antigos
 AtendimentoEnfermariaSchema.index({ status: 1, 'entrada.dataHora': 1, ultimoAlerta24h: 1 });
+
+
+// 🆕 Ano letivo padrão (se o registro não vier com o ano, usa o ano da data)
+AtendimentoEnfermariaSchema.pre('save', function(next) {
+  // 🆕 Ano letivo: se não informado, usa o ano da data do registro (fuso de Brasília)
+  if (!this.anoLetivo) {
+    const base = this.entrada?.dataHora || new Date();
+    this.anoLetivo = parseInt(
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric' }).format(base),
+      10
+    );
+  }
+  next();
+});
 
 // ============================================
 // MÉTODOS ESTÁTICOS

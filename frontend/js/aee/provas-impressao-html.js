@@ -809,7 +809,7 @@ ${secoes.join('\n')}
                         </div>
                     </div>
 
-                    <div class="cartao-resposta bloco-impressao" style="position: relative; margin: 8px auto; border: 2px solid #000; padding: 15px 12px 12px 12px; background: #fff; display: inline-block; ${estiloLarguraCartao} box-sizing: border-box;">
+                    <div class="cartao-resposta bloco-impressao" style="position: relative; margin: 8px auto; border: 2px solid #000; padding: ${nColunas > 1 ? '34px' : '15px 12px 12px 12px'}; background: #fff; display: inline-block; ${estiloLarguraCartao} box-sizing: border-box;">
                         <div style="position: absolute; top: 5px; left: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
                         <div style="position: absolute; top: 5px; right: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>
                         <div style="position: absolute; bottom: 5px; left: 5px; width: 25px; height: 25px; background: #000 !important; border: 1px solid #000 !important; z-index: 5; print-color-adjust: exact;"></div>

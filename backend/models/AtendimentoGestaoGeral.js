@@ -34,6 +34,9 @@ const atendimentoSchema = new mongoose.Schema({
   alunoCurso: { type: String, default: '' },
   alunoFoto: { type: String, default: '' },
 
+  // 🆕 ANO LETIVO (2026, 2027...). alunoTurma continua sendo a turma no momento do registro.
+  anoLetivo: { type: Number, index: true },
+
   // ============================================
   // DADOS DO RESPONSÁVEL
   // 🆕 Agora SEMPRE podem ser preenchidos (aluno ou responsável)
@@ -177,6 +180,7 @@ const atendimentoSchema = new mongoose.Schema({
 // ÍNDICES COMPOSTOS PARA CONSULTAS RÁPIDAS
 // ============================================
 atendimentoSchema.index({ tipoAtendimento: 1, dataAtendimento: -1 });
+atendimentoSchema.index({ anoLetivo: 1, dataAtendimento: -1 });
 atendimentoSchema.index({ alunoTurma: 1, dataAtendimento: -1 });
 atendimentoSchema.index({ alunoId: 1, dataAtendimento: -1 });
 atendimentoSchema.index({ motivos: 1, dataAtendimento: -1 });
@@ -208,6 +212,15 @@ atendimentoSchema.pre('save', function (next) {
     this.providenciasList = [...new Set(this.providenciasList)];
   }
 
+  // 🆕 Ano letivo: se não informado, usa o ano da data do registro (fuso de Brasília)
+  if (!this.anoLetivo) {
+    const base = this.dataAtendimento || new Date();
+    this.anoLetivo = parseInt(
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric' }).format(base),
+      10
+    );
+  }
+  
   this.atualizadoEm = new Date();
   next();
 });

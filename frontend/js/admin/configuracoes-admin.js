@@ -96,6 +96,10 @@
                         <button class="tab-btn" onclick="admin.mudarTabConfig('perfis-administrativos')">
                             <i class="fas fa-users-cog"></i> Perfis Administrativos
                         </button>
+                        <!-- 📅 NOVA ABA: ANO LETIVO -->
+                        <button class="tab-btn" onclick="admin.mudarTabConfig('ano-letivo')">
+                            <i class="fas fa-calendar-check"></i> Ano Letivo
+                        </button>
                         <button class="tab-btn" onclick="admin.mudarTabConfig('provas')">
                             <i class="fas fa-file-alt"></i> Provas
                         </button>
@@ -1177,6 +1181,162 @@
                 </div>
             </div>
         `;
+    },
+
+    // ============ 📅 ANO LETIVO ============
+    renderConfigAnoLetivo(config) {
+        return `
+            <div class="config-section" id="config-ano-letivo">
+                <h3 class="section-title">
+                    <i class="fas fa-calendar-check"></i> Ano Letivo
+                </h3>
+
+                <div class="info-box" style="background: #eef2ff; border-left: 4px solid #3b82f6; padding: 12px 15px; border-radius: 8px; margin-bottom: 20px;">
+                    <i class="fas fa-info-circle" style="color: #3b82f6;"></i>
+                    <span>
+                        Quando <strong>habilitado</strong>, os painéis de atendimento (Psicologia e os demais que usam o seletor)
+                        mostram um seletor de ano ao lado do perfil. Os dados ficam separados por ano e <strong>nada do ano anterior é apagado</strong>:
+                        basta trocar o ano no seletor para consultar. Quando <strong>desabilitado</strong>, tudo funciona como antes.
+                    </span>
+                </div>
+
+                <div id="anoLetivoCarregando" style="text-align: center; padding: 30px; color: #6b7280;">
+                    <i class="fas fa-spinner fa-spin"></i> Carregando configuração...
+                </div>
+
+                <div id="anoLetivoForm" style="display: none;">
+                    <div style="padding: 15px; background: #f8fafc; border-radius: 12px; margin-bottom: 15px;">
+                        <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600;">
+                            <input type="checkbox" id="anoLetivo_habilitado" style="width: 18px; height: 18px;">
+                            Habilitar ano letivo
+                        </label>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 15px;">
+                        <div>
+                            <label style="font-weight: 600; display: block; margin-bottom: 5px;">Anos disponíveis no seletor</label>
+                            <input type="text" id="anoLetivo_anos" class="form-control" placeholder="2026, 2027"
+                                   oninput="admin.atualizarOpcoesAnoLetivo()"
+                                   style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #e5e7eb;">
+                            <small style="color: #6b7280;">Separe por vírgula. Ex.: <code>2026, 2027</code></small>
+                        </div>
+                        <div>
+                            <label style="font-weight: 600; display: block; margin-bottom: 5px;">Ano letivo vigente</label>
+                            <select id="anoLetivo_vigente" class="form-control"
+                                    style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #e5e7eb;"></select>
+                            <small style="color: #6b7280;">É o ano padrão de quem abre o painel.</small>
+                        </div>
+                        <div>
+                            <label style="font-weight: 600; display: block; margin-bottom: 5px;">Turmas do cadastro de alunos correspondem a</label>
+                            <select id="anoLetivo_base" class="form-control"
+                                    style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #e5e7eb;"></select>
+                            <small style="color: #6b7280;">
+                                Ano das turmas que estão hoje no cadastro dos alunos. Se for anterior ao ano escolhido,
+                                o sistema converte automaticamente (101 → 201, 201 → 301).
+                                Depois de realocar os alunos no cadastro, escolha o ano novo aqui.
+                            </small>
+                        </div>
+                        <div>
+                            <label style="font-weight: 600; display: block; margin-bottom: 5px;">Maior série da escola</label>
+                            <input type="number" id="anoLetivo_serieMaxima" class="form-control" min="1" max="9" value="3"
+                                   style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #e5e7eb;">
+                            <small style="color: #6b7280;">Quem passa dessa série (ex.: 301 em 2027) aparece como concluinte.</small>
+                        </div>
+                    </div>
+
+                    <div style="margin-top: 20px;">
+                        <button onclick="admin.salvarAnoLetivoConfig()" id="btnSalvarAnoLetivo"
+                                style="background: #10b981; color: white; border: none; padding: 10px 22px; border-radius: 8px; cursor: pointer; font-weight: 600;">
+                            <i class="fas fa-save"></i> Salvar ano letivo
+                        </button>
+                        <small id="anoLetivoStatus" style="margin-left: 12px; color: #6b7280;"></small>
+                    </div>
+                </div>
+            </div>
+        `;
+    },
+
+    _anosDigitadosAnoLetivo() {
+        const txt = document.getElementById('anoLetivo_anos')?.value || '';
+        return [...new Set(txt.split(/[,;\s]+/).map(a => parseInt(a, 10)).filter(a => a >= 2000 && a <= 2100))].sort((a, b) => a - b);
+    },
+
+    // Reconstrói os selects de "vigente" e "ano-base" a partir da lista digitada
+    atualizarOpcoesAnoLetivo(vigente, base) {
+        const anos = this._anosDigitadosAnoLetivo();
+        const selV = document.getElementById('anoLetivo_vigente');
+        const selB = document.getElementById('anoLetivo_base');
+        if (!selV || !selB) return;
+        const vAtual = vigente || parseInt(selV.value, 10);
+        const bAtual = base || parseInt(selB.value, 10);
+        const opcoes = anos.map(a => `<option value="${a}">${a}</option>`).join('');
+        selV.innerHTML = opcoes;
+        selB.innerHTML = opcoes;
+        selV.value = anos.includes(vAtual) ? vAtual : (anos[anos.length - 1] || '');
+        selB.value = anos.includes(bAtual) ? bAtual : (anos[0] || '');
+    },
+
+    async carregarAnoLetivoConfig() {
+        const carregando = document.getElementById('anoLetivoCarregando');
+        const form = document.getElementById('anoLetivoForm');
+        try {
+            const token = localStorage.getItem('auth_token');
+            const response = await fetch('/api/admin/configuracoes/ano-letivo', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            const data = await response.json();
+            if (!data.success) throw new Error(data.error || 'Erro ao carregar ano letivo');
+
+            const cfg = data.configuracao;
+            document.getElementById('anoLetivo_habilitado').checked = cfg.habilitado === true;
+            document.getElementById('anoLetivo_anos').value = (cfg.anos || []).join(', ');
+            document.getElementById('anoLetivo_serieMaxima').value = cfg.serieMaxima || 3;
+            this.atualizarOpcoesAnoLetivo(cfg.anoVigente, cfg.anoBaseTurmas);
+
+            if (carregando) carregando.style.display = 'none';
+            if (form) form.style.display = 'block';
+        } catch (error) {
+            console.error('❌ Erro ao carregar ano letivo:', error);
+            if (carregando) carregando.innerHTML = `<span style="color:#dc2626;"><i class="fas fa-exclamation-triangle"></i> ${error.message}</span>`;
+        }
+    },
+
+    async salvarAnoLetivoConfig() {
+        const btn = document.getElementById('btnSalvarAnoLetivo');
+        const status = document.getElementById('anoLetivoStatus');
+        try {
+            if (btn) btn.disabled = true;
+            if (status) status.textContent = 'Salvando...';
+
+            const corpo = {
+                habilitado: document.getElementById('anoLetivo_habilitado').checked,
+                anos: this._anosDigitadosAnoLetivo(),
+                anoVigente: parseInt(document.getElementById('anoLetivo_vigente').value, 10),
+                anoBaseTurmas: parseInt(document.getElementById('anoLetivo_base').value, 10),
+                serieMaxima: parseInt(document.getElementById('anoLetivo_serieMaxima').value, 10) || 3
+            };
+
+            const token = localStorage.getItem('auth_token');
+            const response = await fetch('/api/admin/configuracoes/ano-letivo', {
+                method: 'PUT',
+                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify(corpo)
+            });
+            const data = await response.json();
+            if (!data.success) throw new Error(data.error || 'Erro ao salvar');
+
+            if (status) {
+                status.style.color = '#059669';
+                status.textContent = data.configuracao.habilitado
+                    ? `Salvo! Ano vigente: ${data.configuracao.anoVigente}. Quem já está com o painel aberto precisa recarregar a página.`
+                    : 'Salvo! Ano letivo desabilitado.';
+            }
+        } catch (error) {
+            console.error('❌ Erro ao salvar ano letivo:', error);
+            if (status) { status.style.color = '#dc2626'; status.textContent = error.message; }
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     },
 
     // ============ RENDERIZAR CONFIGURAÇÃO DE PERFIS ADMINISTRATIVOS ============
@@ -2415,6 +2575,7 @@
             'sistema': 'config-sistema',
             'seguranca': 'config-seguranca',
             'perfis-administrativos': 'config-perfis-administrativos', // 🔥 NOVA ABA
+            'ano-letivo': 'config-ano-letivo',
             'provas': 'config-provas',
             'notificacoes': 'config-notificacoes',
             'email': 'config-email',
@@ -2464,6 +2625,11 @@
         if (tab === 'perfis-administrativos') {
             setTimeout(() => this.carregarPerfisAdministrativos(), 100);
         }
+
+        // 📅 Ano letivo: carregar a configuração salva
+        if (tab === 'ano-letivo') {
+            setTimeout(() => this.carregarAnoLetivoConfig(), 100);
+        }
         
         // 🔥 NOVA PARTE: Se for a tab de banco-dados, inicializar o módulo
         if (tab === 'banco-dados') {
@@ -2503,7 +2669,7 @@
         
         // Lista de todas as abas (INCLUINDO perfis-administrativos)
         const tabs = [
-            'aparencia', 'sistema', 'seguranca', 'perfis-administrativos',
+            'aparencia', 'sistema', 'seguranca', 'perfis-administrativos', 'ano-letivo',
             'provas', 'notificacoes', 'email', 'logs', 'banco-dados',
             'backups', 'desempenho', 'api'
         ];
@@ -2521,6 +2687,9 @@
                     break;
                 case 'perfis-administrativos':
                     html += this.renderConfigPerfisAdministrativos(config);
+                    break;
+                case 'ano-letivo':
+                    html += this.renderConfigAnoLetivo(config);
                     break;
                 case 'provas':
                     html += this.renderConfigProvas(config);
@@ -2579,6 +2748,11 @@
         // 🔥 NOVO: Se for perfis-administrativos, carregar perfis
         if (tabAtiva === 'perfis-administrativos') {
             setTimeout(() => this.carregarPerfisAdministrativos(), 100);
+        }
+
+        // 📅 Ano letivo: carregar a configuração salva
+        if (tabAtiva === 'ano-letivo') {
+            setTimeout(() => this.carregarAnoLetivoConfig(), 100);
         }
         
         // 🔥 NOVO: Se for banco-dados, inicializar módulo

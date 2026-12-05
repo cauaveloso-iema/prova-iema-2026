@@ -115,6 +115,8 @@ class AdminSimples {
 
     async init() {
         console.log('🚀 Inicializando admin simples v2.0...');
+        this.iniciarMenuMobileAutoFechar();
+        this.iniciarTabelasResponsivas();
         await this.verificarAuth();
         this.atualizarDataHora();
         setInterval(() => this.atualizarDataHora(), 1000);
@@ -275,6 +277,9 @@ class AdminSimples {
     // ============================================================================
     async mudarAba(aba) {
         this.abaAtual = aba;
+
+        // 📱 No mobile o menu é um "bottom sheet": fecha assim que a pessoa escolhe uma aba
+        this.fecharMenuMobileSeAberto();
 
         document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
         document.querySelectorAll('.nav-item[data-section="' + aba + '"]').forEach(item => item.classList.add('active'));
@@ -454,10 +459,86 @@ class AdminSimples {
 
     fecharMenuLateral() {
         const sidebar = document.getElementById('sidebar');
-        const overlay = document.getElementById('sidebarOverlay');
         if (sidebar) sidebar.classList.remove('active');
-        if (overlay) overlay.classList.remove('active');
+        // cobre tanto #sidebarOverlay quanto .sidebar-overlay
+        document.querySelectorAll('#sidebarOverlay, .sidebar-overlay').forEach(o => o.classList.remove('active'));
         document.body.style.overflow = '';
+    }
+
+    // Fecha o menu só no mobile e só se estiver aberto
+    fecharMenuMobileSeAberto() {
+        if (!window.matchMedia('(max-width: 768px)').matches) return;
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar && sidebar.classList.contains('active')) this.fecharMenuLateral();
+    }
+
+    // Qualquer toque num item do menu (inclusive os que não passam por mudarAba) fecha o menu
+    iniciarMenuMobileAutoFechar() {
+        if (this._menuAutoFecharAtivo) return;
+        this._menuAutoFecharAtivo = true;
+        document.addEventListener('click', (e) => {
+            const item = e.target.closest && e.target.closest('#sidebar .nav-item');
+            if (!item) return;
+            // setTimeout: deixa o onclick do próprio item rodar primeiro
+            setTimeout(() => this.fecharMenuMobileSeAberto(), 0);
+        });
+    }
+
+    // ============================================================================
+    // 📱 TABELAS → CARDS EM GRADE NO MOBILE
+    // Copia o texto de cada <th> para o atributo data-label das <td> da mesma coluna
+    // (o CSS usa isso para mostrar "rótulo: valor" dentro de cada card). Roda de novo
+    // sozinho sempre que uma aba (usuários, provas, resultados...) re-renderiza a tabela.
+    // ============================================================================
+    rotularTabelas(raiz) {
+        const escopo = raiz || document;
+        escopo.querySelectorAll('#contentArea table:not(.tabela-original), .tab-content table:not(.tabela-original)').forEach(tabela => {
+            const ths = tabela.querySelectorAll('thead tr:first-child th');
+            if (!ths.length) return;
+
+            const rotulos = Array.from(ths).map(th => (th.textContent || '').replace(/\s+/g, ' ').trim());
+            // coluna-título = primeira coluna com texto (pula colunas só de checkbox)
+            const idxTitulo = rotulos.findIndex(r => r !== '');
+            const idxAcoes = rotulos.findIndex(r => /^a[cç][õo]es$/i.test(r));
+
+            tabela.classList.add('tabela-cards');
+
+            tabela.querySelectorAll('tbody tr').forEach(tr => {
+                const tds = Array.from(tr.children).filter(c => c.tagName === 'TD');
+                // linha de "carregando"/"nenhum resultado" (colspan) fica como está
+                if (tds.length === 1 && tds[0].colSpan > 1) {
+                    tr.classList.add('linha-aviso');
+                    return;
+                }
+                tds.forEach((td, i) => {
+                    if (td.dataset.label === undefined) td.dataset.label = rotulos[i] || '';
+                    if (i === idxTitulo) td.classList.add('td-titulo');
+                    else if (i === idxAcoes || (idxAcoes === -1 && i === tds.length - 1 && td.querySelector('button, a.btn'))) td.classList.add('td-acoes');
+                    else if (!rotulos[i]) td.classList.add('td-sem-rotulo');
+                });
+            });
+        });
+    }
+
+    iniciarTabelasResponsivas() {
+        if (this._observadorTabelas) return;
+        const iniciar = () => {
+            const alvo = document.getElementById('contentArea') || document.querySelector('.main-content') || document.body;
+            let agendado = false;
+            const rodar = () => {
+                agendado = false;
+                try { this.rotularTabelas(); } catch (err) { console.warn('rotularTabelas:', err); }
+            };
+            this._observadorTabelas = new MutationObserver(() => {
+                if (agendado) return;
+                agendado = true;
+                requestAnimationFrame(rodar);
+            });
+            this._observadorTabelas.observe(alvo, { childList: true, subtree: true });
+            rodar();
+        };
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
+        else iniciar();
     }
 
     updateBottomNav(section) {

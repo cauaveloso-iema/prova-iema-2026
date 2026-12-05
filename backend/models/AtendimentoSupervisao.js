@@ -116,6 +116,9 @@ const AtendimentoSupervisaoSchema = new mongoose.Schema({
   alunoTurma: String,
   alunoCurso: String,
   alunoFoto: String,
+
+  // 🆕 ANO LETIVO (2026, 2027...). alunoTurma continua sendo a turma no momento do registro.
+  anoLetivo: { type: Number, index: true },
   
   tipoTarefa: {
     type: String,
@@ -208,6 +211,7 @@ AtendimentoSupervisaoSchema.virtual('tiposTarefaCompleto').get(function() {
 
 // Índices
 AtendimentoSupervisaoSchema.index({ alunoId: 1, status: 1 });
+AtendimentoSupervisaoSchema.index({ anoLetivo: 1, createdAt: -1 });
 AtendimentoSupervisaoSchema.index({ tipoTarefa: 1, createdAt: -1 });
 AtendimentoSupervisaoSchema.index({ alunoTurma: 1, createdAt: -1 });
 AtendimentoSupervisaoSchema.index({ createdAt: -1 });
@@ -236,6 +240,15 @@ AtendimentoSupervisaoSchema.pre('save', function(next) {
         if (temAssinaturaPart && !p.assinadaEm) p.assinadaEm = new Date();
       });
     }
+  }
+  
+  // 🆕 Ano letivo: se não informado, usa o ano da data do registro (fuso de Brasília)
+  if (!this.anoLetivo) {
+    const base = this.entrada?.dataHora || new Date();
+    this.anoLetivo = parseInt(
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric' }).format(base),
+      10
+    );
   }
   
   this.updatedAt = new Date();

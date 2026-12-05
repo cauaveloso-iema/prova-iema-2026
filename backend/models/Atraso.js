@@ -7,6 +7,9 @@ const AtrasoSchema = new mongoose.Schema({
   alunoTurma: String,
   alunoCurso: String,
   alunoFoto: String,
+
+  // 🆕 ANO LETIVO (2026, 2027...). alunoTurma continua sendo a turma no momento do registro.
+  anoLetivo: { type: Number, index: true },
   
   // Motivo principal (compatibilidade com filtros/relatórios antigos)
   motivo: {
@@ -75,6 +78,7 @@ const AtrasoSchema = new mongoose.Schema({
 });
 
 AtrasoSchema.index({ alunoId: 1, dataHora: -1 });
+AtrasoSchema.index({ anoLetivo: 1, dataHora: -1 });
 AtrasoSchema.index({ motivo: 1, dataHora: -1 });
 AtrasoSchema.index({ motivos: 1, dataHora: -1 });
 AtrasoSchema.index({ alunoTurma: 1, dataHora: -1 });
@@ -109,6 +113,15 @@ AtrasoSchema.pre('save', function(next) {
     this.statusAssinaturaAluno = 'pendente';
   } else if (!this.precisaAssinaturaAluno) {
     this.statusAssinaturaAluno = 'nao_necessaria';
+  }
+  
+  // 🆕 Ano letivo: se não informado, usa o ano da data do registro (fuso de Brasília)
+  if (!this.anoLetivo) {
+    const base = this.dataHora || new Date();
+    this.anoLetivo = parseInt(
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric' }).format(base),
+      10
+    );
   }
   
   this.updatedAt = new Date();

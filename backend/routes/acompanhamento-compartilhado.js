@@ -10,6 +10,7 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 
 const User = require('../models/User');
+const anoSvc = require('../services/ano-letivo-service'); // 🆕 ano letivo (configurado pelo admin)
 const AtendimentoBiblioteca = require('../models/AtendimentoBiblioteca');
 
 // ============================================================================
@@ -71,6 +72,26 @@ function fimDoDiaBrasil(dataStr) {
   return new Date(dataStr + 'T23:59:59.999-03:00');
 }
 
+// ============================================================================
+// 🆕 ANO LETIVO (habilitado pelo admin em Configurações > Ano Letivo)
+// Só filtra quando a página MANDA o ano (seletor). Telas sem o seletor (ex.: professor,
+// biblioteca) continuam vendo o histórico completo, como antes.
+// ============================================================================
+router.use(anoSvc.middleware);
+
+function anoDaRequisicao(req) {
+  const explicito = req.query.anoLetivo || req.headers['x-ano-letivo'];
+  return explicito ? req.anoLetivo : null; // null = sem filtro de ano
+}
+
+// Campo de data de cada model (para registros antigos sem o campo anoLetivo)
+const CAMPO_DATA_ATRASO = 'dataHora';
+const CAMPO_DATA_ENTRADA = 'entrada.dataHora';
+
+function comAno(filtro, ano, campoData) {
+  return anoSvc.comAno(filtro, ano, { campoData });
+}
+
 function getMotivoBibliotecaLabel(motivo, motivoOutros) {
   const labels = {
     'ler_livro': 'Ler um Livro',
@@ -85,7 +106,7 @@ function getMotivoBibliotecaLabel(motivo, motivoOutros) {
 // ============================================================================
 // HELPER: Resumo do dia atual (COM BIBLIOTECA) - Rápido pois busca só do dia
 // ============================================================================
-async function getResumoDia() {
+async function getResumoDia(ano) {
   const hojeStr = new Date().toISOString().split('T')[0];
   const inicio = inicioDoDiaBrasil(hojeStr);
   const fim = fimDoDiaBrasil(hojeStr);
@@ -108,11 +129,11 @@ async function getResumoDia() {
 
   // Busca tudo em paralelo
   const [atrasos, atendsAS, atendsPsi, atendsSup, visitasBib] = await Promise.all([
-    Atraso ? Atraso.find({ dataHora: { $gte: inicio, $lte: fim } }).lean() : [],
-    AtendimentoAssistenteSocial ? AtendimentoAssistenteSocial.find({ 'entrada.dataHora': { $gte: inicio, $lte: fim } }).lean() : [],
-    AtendimentoPsicologia ? AtendimentoPsicologia.find({ 'entrada.dataHora': { $gte: inicio, $lte: fim } }).lean() : [],
-    AtendimentoSupervisao ? AtendimentoSupervisao.find({ 'entrada.dataHora': { $gte: inicio, $lte: fim } }).lean() : [],
-    AtendimentoBiblioteca ? AtendimentoBiblioteca.find({ 'entrada.dataHora': { $gte: inicio, $lte: fim } }).lean() : []
+    Atraso ? Atraso.find(comAno({ dataHora: { $gte: inicio, $lte: fim } }, ano, CAMPO_DATA_ATRASO)).lean() : [],
+    AtendimentoAssistenteSocial ? AtendimentoAssistenteSocial.find(comAno({ 'entrada.dataHora': { $gte: inicio, $lte: fim } }, ano, CAMPO_DATA_ENTRADA)).lean() : [],
+    AtendimentoPsicologia ? AtendimentoPsicologia.find(comAno({ 'entrada.dataHora': { $gte: inicio, $lte: fim } }, ano, CAMPO_DATA_ENTRADA)).lean() : [],
+    AtendimentoSupervisao ? AtendimentoSupervisao.find(comAno({ 'entrada.dataHora': { $gte: inicio, $lte: fim } }, ano, CAMPO_DATA_ENTRADA)).lean() : [],
+    AtendimentoBiblioteca ? AtendimentoBiblioteca.find(comAno({ 'entrada.dataHora': { $gte: inicio, $lte: fim } }, ano, CAMPO_DATA_ENTRADA)).lean() : []
   ]);
 
   atrasos.forEach(a => {
@@ -169,7 +190,7 @@ async function getResumoDia() {
 // HELPER: Agrega dados por aluno — OTIMIZADO PARA O MONGO
 // ============================================================================
 async function agregarPorAluno(filtros = {}) {
-  const { turma, dataInicio, dataFim, alunoId } = filtros;
+  const { turma, dataInicio, dataFim, alunoId, ano } = filtros;
 
   const matchBase = {};
   if (alunoId && mongoose.Types.ObjectId.isValid(alunoId)) {
@@ -187,8 +208,9 @@ async function agregarPorAluno(filtros = {}) {
   // Função auxiliar para rodar aggregations em paralelo
   const runAgg = async (Model, dateField, typeField, labelFn) => {
     if (!Model) return [];
-    const match = { ...matchBase };
+    let match = { ...matchBase };
     if (temFiltroData) match[dateField] = matchData;
+    match = comAno(match, ano, dateField); // 🆕 ano letivo
 
     const pipeline = [
       { $match: match },
@@ -357,7 +379,7 @@ router.get('/health', (req, res) => {
 
 router.get('/resumo-dia', authenticateToken, verificarAcesso, async (req, res) => {
   try {
-    const resumo = await getResumoDia();
+    const resumo = await getResumoDia(anoDaRequisicao(req));
     res.json({ success: true, resumo, timestamp: new Date().toISOString() });
   } catch (error) {
     console.error('❌ Erro resumo-dia:', error);
@@ -368,7 +390,7 @@ router.get('/resumo-dia', authenticateToken, verificarAcesso, async (req, res) =
 router.get('/alunos', authenticateToken, verificarAcesso, async (req, res) => {
   try {
     const { turma, dataInicio, dataFim, alunoId, busca, limit = 100 } = req.query;
-    let alunos = await agregarPorAluno({ turma, dataInicio, dataFim, alunoId });
+    let alunos = await agregarPorAluno({ turma, dataInicio, dataFim, alunoId, ano: anoDaRequisicao(req) });
 
     if (busca) {
       const termo = String(busca).toLowerCase();
@@ -408,7 +430,7 @@ router.get('/aluno/:alunoId', authenticateToken, verificarAcesso, async (req, re
     if (!mongoose.Types.ObjectId.isValid(alunoId)) {
       return res.status(400).json({ success: false, error: 'ID inválido' });
     }
-    const alunos = await agregarPorAluno({ alunoId, dataInicio, dataFim });
+    const alunos = await agregarPorAluno({ alunoId, dataInicio, dataFim, ano: anoDaRequisicao(req) });
     if (alunos.length === 0) {
       return res.status(404).json({ success: false, error: 'Aluno não encontrado' });
     }
@@ -422,19 +444,28 @@ router.get('/aluno/:alunoId', authenticateToken, verificarAcesso, async (req, re
 router.get('/turmas', authenticateToken, verificarAcesso, async (req, res) => {
   try {
     const turmasSet = new Set();
-    const turmasAlunos = await User.distinct('turma', {
-      role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] }
-    });
-    turmasAlunos.forEach(t => turmasSet.add(t));
+    const ano = anoDaRequisicao(req);
+    const cfg = req.anoLetivoConfig;
+
+    // Turmas do cadastro de alunos (convertidas para o ano escolhido)
+    if (!ano || !cfg || ano >= cfg.anoBaseTurmas) {
+      const turmasAlunos = await User.distinct('turma', {
+        role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] }
+      });
+      turmasAlunos
+        .map(t => anoSvc.turmaParaAno(t, ano, cfg))
+        .filter(Boolean)
+        .forEach(t => turmasSet.add(t));
+    }
 
     const models = [
-      { m: Atraso, campo: 'alunoTurma' }, { m: AtendimentoAssistenteSocial, campo: 'alunoTurma' },
-      { m: AtendimentoPsicologia, campo: 'alunoTurma' }, { m: AtendimentoSupervisao, campo: 'alunoTurma' },
-      { m: AtendimentoBiblioteca, campo: 'alunoTurma' }
+      { m: Atraso, campo: 'alunoTurma', data: CAMPO_DATA_ATRASO }, { m: AtendimentoAssistenteSocial, campo: 'alunoTurma', data: CAMPO_DATA_ENTRADA },
+      { m: AtendimentoPsicologia, campo: 'alunoTurma', data: CAMPO_DATA_ENTRADA }, { m: AtendimentoSupervisao, campo: 'alunoTurma', data: CAMPO_DATA_ENTRADA },
+      { m: AtendimentoBiblioteca, campo: 'alunoTurma', data: CAMPO_DATA_ENTRADA }
     ];
-    for (const { m, campo } of models) {
+    for (const { m, campo, data } of models) {
       if (!m) continue;
-      const turmas = await m.distinct(campo);
+      const turmas = await m.distinct(campo, comAno({}, ano, data));
       turmas.filter(t => t && t !== 'Não informada').forEach(t => turmasSet.add(t));
     }
 
@@ -447,7 +478,7 @@ router.get('/turmas', authenticateToken, verificarAcesso, async (req, res) => {
 router.get('/ranking', authenticateToken, verificarAcesso, async (req, res) => {
   try {
     const { limit = 10, dataInicio, dataFim } = req.query;
-    const alunos = await agregarPorAluno({ dataInicio, dataFim });
+    const alunos = await agregarPorAluno({ dataInicio, dataFim, ano: anoDaRequisicao(req) });
     const top = alunos.slice(0, parseInt(limit));
     res.json({
       success: true, total: alunos.length,
@@ -466,7 +497,7 @@ router.get('/ranking', authenticateToken, verificarAcesso, async (req, res) => {
 router.get('/estatisticas', authenticateToken, verificarAcesso, async (req, res) => {
   try {
     const { dataInicio, dataFim } = req.query;
-    const alunos = await agregarPorAluno({ dataInicio, dataFim });
+    const alunos = await agregarPorAluno({ dataInicio, dataFim, ano: anoDaRequisicao(req) });
     const motivosGestao = {}, tiposAS = {}, tiposPsico = {}, motivosSupervisao = {}, motivosBiblioteca = {}, porTurma = {};
 
     alunos.forEach(a => {

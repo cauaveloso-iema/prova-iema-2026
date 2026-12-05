@@ -1815,3 +1815,572 @@
         flex-shrink: 0 !important;
     }
 }
+
+/* ============================================================================
+   🆕 CORREÇÕES MOBILE — CURSOS/TURMAS E QR CODES (painel admin)
+   Escopo: só telas ≤ 768px. Seletores prefixados (.curso-card, .qrcode-header)
+   para não afetar as outras telas que usam as mesmas classes.
+   ============================================================================ */
+@media screen and (max-width: 768px) {
+
+    /* ---------- CURSOS ---------- */
+    .cursos-container {
+        padding: 12px 0 !important;
+    }
+
+    .curso-card {
+        padding: 14px !important;
+    }
+
+    .curso-card .curso-header {
+        align-items: flex-start !important;
+        gap: 10px !important;
+    }
+
+    .curso-card .curso-title {
+        flex: 1 1 auto;
+        min-width: 0;
+        gap: 8px !important;
+    }
+
+    .curso-card .curso-title h3 {
+        font-size: 16px !important;
+        overflow-wrap: anywhere;
+    }
+
+    .curso-card .curso-actions {
+        flex-shrink: 0;
+    }
+
+    .curso-card .curso-actions .btn-icon {
+        width: 36px !important;
+        height: 36px !important;
+        min-height: 36px !important;
+    }
+
+    .curso-card .turmas-section {
+        padding: 12px !important;
+    }
+
+    /* O .turmas-header global (tela de Turmas) vazava o fundo roxo, o padding de 20px
+       e o layout em coluna para dentro do card do curso. Aqui ele volta a ser uma
+       linha simples: título à esquerda, botão "Nova Turma" à direita. */
+    .curso-card .turmas-section .turmas-header {
+        background: none !important;
+        box-shadow: none !important;
+        color: inherit !important;
+        border-radius: 0 !important;
+        padding: 0 !important;
+        margin-bottom: 12px !important;
+        overflow: visible !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 8px !important;
+    }
+
+    .curso-card .turmas-section .turmas-header::before {
+        display: none !important;
+    }
+
+    .curso-card .btn-add-turma {
+        min-height: 36px !important;
+        padding: 6px 12px !important;
+        flex-shrink: 0;
+    }
+
+    /* Linha da turma: código + ações na 1ª linha; série, vagas e status na 2ª.
+       Antes os 5 itens ficavam numa linha só e os botões saíam da tela. */
+    .curso-card .turma-item {
+        flex-wrap: wrap !important;
+        gap: 8px !important;
+        padding: 10px 12px !important;
+    }
+
+    .curso-card .turma-item .turma-codigo {
+        order: 1;
+        flex: 1 1 calc(100% - 90px);
+        min-width: 0 !important;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .curso-card .turma-item .turma-actions {
+        order: 2;
+        flex: 0 0 auto;
+        margin-left: 0 !important;
+    }
+
+    .curso-card .turma-item .turma-periodo,
+    .curso-card .turma-item .turma-vagas,
+    .curso-card .turma-item .turma-status {
+        order: 3;
+    }
+
+    .curso-card .turma-item .btn-icon-small {
+        width: 36px !important;
+        height: 36px !important;
+        min-height: 36px !important;
+    }
+
+    .curso-card .curso-footer {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    /* ---------- QR CODES ---------- */
+    .qrcode-container {
+        padding: 8px 0 !important;
+    }
+
+    .qrcode-header .header-left {
+        gap: 14px !important;
+    }
+
+    .qrcode-header .header-icon {
+        width: 56px !important;
+        height: 56px !important;
+        font-size: 26px !important;
+        flex-shrink: 0;
+    }
+
+    .qrcode-header .header-text h1 {
+        font-size: 20px !important;
+    }
+
+    /* Os 8 botões ficavam espremidos numa linha só (min-width:0 + nowrap) e o texto
+       se sobrepunha. Agora viram uma grade de 2 colunas, com o texto visível. */
+    .qrcode-header .header-actions {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 8px !important;
+        width: 100% !important;
+        margin-top: 4px !important;
+    }
+
+    .qrcode-header .header-actions .btn-header {
+        flex: none !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        min-height: 44px !important;
+        justify-content: center !important;
+        text-align: center;
+        white-space: normal !important;
+        line-height: 1.2 !important;
+        padding: 10px 8px !important;
+        font-size: 12.5px !important;
+        gap: 6px !important;
+    }
+
+    .qrcode-header .header-actions .btn-header i {
+        flex-shrink: 0;
+        margin: 0 !important;
+        font-size: 13px !important;
+    }
+}
+
+/* ============================================================================
+   🆕 CORREÇÕES MOBILE — MODAIS "USUÁRIOS ONLINE" E "HISTÓRICO DE CONEXÕES"
+   Escopo: só telas ≤ 768px, sempre dentro de .modal-content.
+   ============================================================================ */
+@media screen and (max-width: 768px) {
+
+    /* ---------- USUÁRIOS ONLINE ---------- */
+    /* O banner verde vinha em linha: o chip "Super Admin" saía da tela e a altura
+       era espremida. Agora empilha (total em cima, perfis embaixo) e não encolhe. */
+    .modal-content .usuarios-online-header {
+        flex-direction: column !important;
+        flex-wrap: nowrap !important;
+        align-items: stretch !important;
+        gap: 12px !important;
+        padding: 16px !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        flex-shrink: 0 !important;
+        overflow: visible !important;
+        box-sizing: border-box !important;
+        max-width: 100% !important;
+        border-radius: 14px !important;
+    }
+
+    .modal-content .usuarios-online-stat {
+        gap: 12px !important;
+    }
+
+    .modal-content .usuarios-online-header .stat-icon-wrapper {
+        width: 44px !important;
+        height: 44px !important;
+        font-size: 20px !important;
+        flex-shrink: 0 !important;
+    }
+
+    .modal-content .usuarios-online-header .stat-valor {
+        font-size: 26px !important;
+    }
+
+    .modal-content .usuarios-online-perfis {
+        width: 100% !important;
+        max-width: 100% !important;
+        justify-content: flex-start !important;
+        gap: 6px !important;
+    }
+
+    .modal-content .usuarios-online-perfis .perfil-chip {
+        white-space: normal !important;
+        max-width: 100% !important;
+    }
+
+    .modal-content .usuarios-online-lista {
+        padding: 12px !important;
+    }
+
+    /* ---------- USUÁRIOS ONLINE (layout mobile profissional) ----------
+       Causa do visual quebrado: o seletor [class*="online-header"] casava também com
+       .online-header-main/-icon/-text/-value/-label/-chips e aplicava padding 16px,
+       raio 14px e flex-direction:column em TODOS eles (número deslocado, banner enorme,
+       lista empurrada para fora da tela). Agora cada peça tem regra própria. */
+
+    /* Modal vira uma coluna: cabeçalho/filtros fixos, só a lista rola */
+    .modal-content:has(.online-modal) {
+        width: calc(100% - 20px) !important;
+        max-width: 480px !important;
+        height: calc(100dvh - 40px) !important;
+        max-height: calc(100dvh - 40px) !important;
+        margin: 20px auto !important;
+        display: flex !important;
+        flex-direction: column !important;
+        overflow: hidden !important;
+        border-radius: 18px !important;
+    }
+
+    .modal-content:has(.online-modal) .modal-header {
+        flex-shrink: 0 !important;
+        padding: 14px 16px !important;
+    }
+
+    .modal-content:has(.online-modal) .modal-header h2,
+    .modal-content:has(.online-modal) .modal-header h3 {
+        font-size: 17px !important;
+    }
+
+    .modal-content:has(.online-modal) .modal-body {
+        flex: 1 1 auto !important;
+        min-height: 0 !important;
+        padding: 0 !important;
+        overflow: hidden !important;
+        display: flex !important;
+        flex-direction: column !important;
+    }
+
+    .modal-content:has(.online-modal) .modal-footer {
+        flex-shrink: 0 !important;
+        padding: 10px 16px !important;
+    }
+
+    .modal-content:has(.online-modal) .modal-footer button {
+        min-height: 42px !important;
+    }
+
+    .online-modal {
+        flex: 1 1 auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        height: 100% !important;
+    }
+
+    /* Banner compacto: [ícone] total/label   +   chips de perfil logo abaixo */
+    .online-modal .online-header {
+        flex-direction: column !important;
+        flex-wrap: nowrap !important;
+        align-items: stretch !important;
+        flex-shrink: 0 !important;
+        gap: 12px !important;
+        padding: 14px 16px !important;
+        border-radius: 0 !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        overflow: hidden !important;
+    }
+
+    .online-modal .online-header::before {
+        width: 120px !important;
+        height: 120px !important;
+        top: -40px !important;
+        right: -30px !important;
+    }
+
+    .online-modal .online-header-main {
+        flex-direction: row !important;
+        align-items: center !important;
+        gap: 12px !important;
+        padding: 0 !important;
+        border-radius: 0 !important;
+        min-height: 0 !important;
+    }
+
+    .online-modal .online-header-icon {
+        width: 42px !important;
+        height: 42px !important;
+        min-width: 42px !important;
+        padding: 0 !important;
+        border-radius: 12px !important;
+        font-size: 18px !important;
+        flex-shrink: 0 !important;
+    }
+
+    .online-modal .online-header-text {
+        padding: 0 !important;
+        margin: 0 !important;
+        min-width: 0 !important;
+        display: flex !important;
+        align-items: baseline !important;
+        gap: 8px !important;
+        flex-wrap: wrap !important;
+    }
+
+    .online-modal .online-header-value {
+        padding: 0 !important;
+        margin: 0 !important;
+        font-size: 28px !important;
+        line-height: 1 !important;
+    }
+
+    .online-modal .online-header-label {
+        padding: 0 !important;
+        margin: 0 !important;
+        font-size: 11px !important;
+        letter-spacing: 0.6px !important;
+        line-height: 1.2 !important;
+    }
+
+    .online-modal .online-header-chips {
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        gap: 6px !important;
+        padding: 0 !important;
+        width: 100% !important;
+        border-radius: 0 !important;
+        min-height: 0 !important;
+    }
+
+    .online-modal .online-chip {
+        padding: 5px 10px !important;
+        font-size: 11.5px !important;
+        gap: 5px !important;
+        max-width: 100% !important;
+    }
+
+    /* Filtros: busca em linha cheia, selects em 2 colunas, botão "Limpar" discreto */
+    .online-modal .online-filters {
+        flex-shrink: 0 !important;
+        padding: 12px 16px !important;
+        gap: 8px !important;
+    }
+
+    .online-modal .online-filters-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 8px !important;
+    }
+
+    .online-modal .online-search {
+        grid-column: 1 / -1 !important;
+    }
+
+    .online-modal .online-search input,
+    .online-modal .online-select {
+        height: 40px !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+        font-size: 16px !important; /* evita zoom automático do iOS ao focar */
+    }
+
+    .online-modal .online-search input {
+        padding-left: 36px !important;
+    }
+
+    .online-modal .online-select {
+        font-size: 13px !important;
+    }
+
+    .online-modal .online-clear-btn {
+        grid-column: 1 / -1 !important;
+        width: 100% !important;
+        height: 36px !important;
+        gap: 8px !important;
+        font-size: 12.5px !important;
+        font-weight: 600 !important;
+        order: 99;
+    }
+
+    .online-modal .online-clear-btn::after {
+        content: "Limpar filtros";
+    }
+
+    .online-modal .online-filters-info {
+        justify-content: flex-start !important;
+    }
+
+    /* Lista: única área que rola */
+    .online-modal .online-list {
+        flex: 1 1 auto !important;
+        min-height: 0 !important;
+        padding: 12px 16px !important;
+        gap: 10px !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+        background: #f8fafc;
+    }
+
+    .online-modal .online-card {
+        grid-template-columns: 44px minmax(0, 1fr) !important;
+        grid-template-areas:
+            "avatar content"
+            "footer footer" !important;
+        gap: 8px 12px !important;
+        padding: 12px !important;
+        border-radius: 14px !important;
+    }
+
+    .online-modal .online-card:hover {
+        transform: none;
+    }
+
+    .online-modal .online-avatar {
+        grid-area: avatar;
+        width: 44px !important;
+        height: 44px !important;
+        font-size: 15px !important;
+        align-self: start;
+    }
+
+    .online-modal .online-content {
+        grid-area: content;
+    }
+
+    .online-modal .online-content-header {
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        gap: 4px !important;
+        margin-bottom: 4px !important;
+    }
+
+    .online-modal .online-name {
+        max-width: 100% !important;
+        font-size: 14px !important;
+    }
+
+    .online-modal .online-role {
+        font-size: 10.5px !important;
+        padding: 2px 8px !important;
+    }
+
+    .online-modal .online-email {
+        font-size: 12px !important;
+    }
+
+    .online-modal .online-detalhes {
+        gap: 4px 10px !important;
+        font-size: 11px !important;
+    }
+
+    .online-modal .online-detalhes span {
+        white-space: normal !important;
+    }
+
+    .online-modal .online-footer-info {
+        grid-area: footer;
+        flex-direction: row !important;
+        justify-content: space-between !important;
+        align-items: center !important;
+        width: 100% !important;
+        padding-top: 8px !important;
+        border-top: 1px solid #f1f5f9 !important;
+    }
+
+    .online-modal .online-footer {
+        flex-shrink: 0 !important;
+        padding: 8px 16px !important;
+        font-size: 11px !important;
+        text-align: left !important;
+        justify-content: flex-start !important;
+        align-items: flex-start !important;
+    }
+
+    .online-modal .online-footer i {
+        margin-top: 2px;
+    }
+
+    /* ---------- HISTÓRICO DE CONEXÕES ---------- */
+    /* Antes: rolagem dupla (o wrapper tinha max-height próprio dentro do modal) e o
+       cabeçalho "grudado" competia com o cabeçalho azul do modal. */
+    .modal-content .historico-modal-wrapper {
+        max-height: none !important;
+        overflow-x: hidden !important;
+        max-width: 100% !important;
+    }
+
+    /* Banner roxo mais compacto (o título já aparece no cabeçalho azul do modal) */
+    .historico-modal-wrapper .historico-modal-header {
+        position: static !important;
+        padding: 14px 16px !important;
+        gap: 12px !important;
+        border-radius: 14px !important;
+    }
+
+    .historico-modal-wrapper .historico-header-icon {
+        width: 44px !important;
+        height: 44px !important;
+        font-size: 20px !important;
+        border-radius: 12px !important;
+    }
+
+    .historico-modal-wrapper .historico-header-text h2 {
+        font-size: 1.1rem !important;
+        margin-bottom: 2px !important;
+    }
+
+    .historico-modal-wrapper .historico-header-text p {
+        font-size: 0.78rem !important;
+    }
+
+    /* Cards de estatística: 2 colunas compactas; o 5º card (ímpar) ocupa a linha toda
+       em vez de ficar sozinho e cortado. */
+    .historico-modal-wrapper .historico-stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 10px !important;
+        padding: 12px 0 !important;
+        background: transparent !important;
+    }
+
+    .historico-modal-wrapper .historico-stat-card {
+        padding: 10px !important;
+        gap: 10px !important;
+        min-width: 0 !important;
+    }
+
+    .historico-modal-wrapper .historico-stat-card:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+
+    .historico-modal-wrapper .historico-stat-card .stat-icon {
+        width: 38px !important;
+        height: 38px !important;
+        font-size: 16px !important;
+        flex-shrink: 0 !important;
+    }
+
+    .historico-modal-wrapper .historico-stat-card .stat-value {
+        font-size: 1.4rem !important;
+    }
+
+    .historico-modal-wrapper .historico-stat-card .stat-label,
+    .historico-modal-wrapper .historico-stat-card .stat-detail {
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}

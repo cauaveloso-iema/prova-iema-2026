@@ -16,6 +16,9 @@ const RegistroAtendimentoProtagonismoSchema = new mongoose.Schema({
   alunoTurma: { type: String, default: '' },
   alunoCurso: { type: String, default: '' },
 
+  // 🆕 ANO LETIVO (2026, 2027...). alunoTurma continua sendo a turma no momento do registro.
+  anoLetivo: { type: Number, index: true },
+
   // Detalhes do Atendimento
   dataAtendimento: { type: Date, required: true },
   categoriaAtendimento: { 
@@ -42,7 +45,22 @@ const RegistroAtendimentoProtagonismoSchema = new mongoose.Schema({
 });
 
 RegistroAtendimentoProtagonismoSchema.index({ alunoId: 1, dataAtendimento: -1 });
+RegistroAtendimentoProtagonismoSchema.index({ anoLetivo: 1, dataAtendimento: -1 });
 RegistroAtendimentoProtagonismoSchema.index({ registradoPor: 1, dataAtendimento: -1 });
 RegistroAtendimentoProtagonismoSchema.index({ dataAtendimento: -1 });
+
+
+// 🆕 Ano letivo padrão (se o registro não vier com o ano, usa o ano da data)
+RegistroAtendimentoProtagonismoSchema.pre('save', function(next) {
+  // 🆕 Ano letivo: se não informado, usa o ano da data do registro (fuso de Brasília)
+  if (!this.anoLetivo) {
+    const base = this.dataAtendimento || new Date();
+    this.anoLetivo = parseInt(
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric' }).format(base),
+      10
+    );
+  }
+  next();
+});
 
 module.exports = mongoose.model('RegistroAtendimentoProtagonismo', RegistroAtendimentoProtagonismoSchema);

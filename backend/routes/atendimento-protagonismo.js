@@ -3,6 +3,7 @@ const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const anoSvc = require('../services/ano-letivo-service'); // 🆕 ano letivo (configurado pelo admin)
 const RegistroAtendimentoProtagonismo = require('../models/RegistroAtendimentoProtagonismo');
 
 const authenticateToken = (req, res, next) => {
@@ -53,12 +54,63 @@ function inicioDoMes(d) {
   return new Date(x.getFullYear(), x.getMonth(), 1, 0, 0, 0, 0);
 }
 
+
+function getDataHojeBR() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric', month: '2-digit', day: '2-digit'
+  }).format(new Date());
+}
+
+// ============================================
+// 🆕 ANO LETIVO (habilitado pelo admin em Configurações > Ano Letivo)
+// req.anoLetivo = null  -> recurso desabilitado: tudo funciona como antes
+// ============================================
+const CAMPO_DATA_ANO = 'dataAtendimento';
+const turmaParaAno = (turma, req) => anoSvc.turmaParaAno(turma, req.anoLetivo, req.anoLetivoConfig);
+const turmaOrigemParaAno = (turma, req) => anoSvc.turmaOrigemParaAno(turma, req.anoLetivo, req.anoLetivoConfig);
+function exibirTurma(turma, req) {
+  const r = turmaParaAno(turma, req);
+  return r === null ? `Sem turma em ${req.anoLetivo}` : r;
+}
+const filtroAnoReq = (req) => anoSvc.filtroAnoLetivo(req.anoLetivo, { campoData: CAMPO_DATA_ANO });
+const comAno = (filtro, req) => anoSvc.comAno(filtro, req.anoLetivo, { campoData: CAMPO_DATA_ANO });
+
+// Turmas do ano: as que já tiveram atendimento + as do cadastro (convertidas)
+async function listarTurmasDoAno(req) {
+  const ano = req.anoLetivo;
+  const doAno = await RegistroAtendimentoProtagonismo.distinct('alunoTurma', filtroAnoReq(req));
+  let doCadastro = [];
+  if (!ano || ano >= req.anoLetivoConfig.anoBaseTurmas) {
+    const turmasUsuarios = await User.distinct('turma', {
+      role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] }
+    });
+    doCadastro = turmasUsuarios.map(t => turmaParaAno(t, req)).filter(Boolean);
+  }
+  return [...new Set([
+    ...doAno.filter(t => t && t !== 'Não informada'),
+    ...doCadastro
+  ])].sort();
+}
+
+// Data de referência do dashboard: ano passado => 31/12 daquele ano; ano futuro => 01/01
+function dataReferenciaDashboard(req) {
+  const ano = req.anoLetivo;
+  const hoje = getDataHojeBR();
+  const anoAtual = parseInt(hoje.substring(0, 4), 10);
+  if (!ano || ano === anoAtual) return hoje;
+  return ano < anoAtual ? `${ano}-12-31` : `${ano}-01-01`;
+}
+
+// 🆕 Define req.anoLetivo a partir de ?anoLetivo= (só se o admin habilitou o recurso)
+router.use(anoSvc.middleware);
+
 // ============================================
 // LISTAR TURMAS DISPONÍVEIS (para o select)
 // ============================================
 router.get('/turmas', authenticateToken, verificarProtagonismo, async (req, res) => {
   try {
-    const turmas = await User.distinct('turma', { role: 'aluno', ativo: true });
+    const turmas = await listarTurmasDoAno(req);
     const turmasValidas = (turmas || [])
       .filter(t => t && String(t).trim() !== '')
       .map(t => String(t).trim())
@@ -109,7 +161,10 @@ router.get('/buscar-alunos', authenticateToken, verificarProtagonismo, async (re
       .limit(20)
       .sort({ nome: 1 });
 
-    res.json({ success: true, alunos });
+    res.json({
+      success: true,
+      alunos: alunos.map(a => ({ ...(a.toObject ? a.toObject() : a), turma: exibirTurma(a.turma, req) }))
+    });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -125,7 +180,9 @@ router.get('/alunos-por-turma', authenticateToken, verificarProtagonismo, async 
     const query = { role: 'aluno', ativo: true };
 
     if (turma && String(turma).trim() !== '') {
-      query.turma = String(turma).trim();
+      // 🆕 a turma escolhida no ano corresponde a outra turma no cadastro (201 em 2027 = 101 em 2026)
+      const turmaOrigem = turmaOrigemParaAno(String(turma).trim(), req);
+      query.turma = turmaOrigem === null ? '__sem_turma_neste_ano__' : turmaOrigem;
     }
     if (curso && String(curso).trim() !== '') {
       query.curso = String(curso).trim();
@@ -144,7 +201,10 @@ router.get('/alunos-por-turma', authenticateToken, verificarProtagonismo, async 
       .limit(500)
       .lean();
 
-    res.json({ success: true, alunos });
+    res.json({
+      success: true,
+      alunos: alunos.map(a => ({ ...(a.toObject ? a.toObject() : a), turma: exibirTurma(a.turma, req) }))
+    });
   } catch (error) {
     console.error('[atendimento-protagonismo/alunos-por-turma]', error);
     res.status(500).json({ success: false, error: error.message });
@@ -186,6 +246,7 @@ router.post('/registrar', authenticateToken, verificarProtagonismo, async (req, 
       alunoMatricula: alunoMatricula || '',
       alunoTurma: alunoTurma || '',
       alunoCurso: alunoCurso || '',
+      anoLetivo: req.anoLetivo || undefined,
       dataAtendimento: new Date(dataAtendimento),
       categoriaAtendimento,
       categoriaOutrosDescricao: categoriaAtendimento === 'outros' ? categoriaOutrosDescricao : '',
@@ -230,8 +291,8 @@ router.get('/listar', authenticateToken, verificarProtagonismo, async (req, res)
       query.dataAtendimento = { $gte: inicio, $lte: fim };
     }
 
-    const totalRegistros = await RegistroAtendimentoProtagonismo.countDocuments(query);
-    const registros = await RegistroAtendimentoProtagonismo.find(query)
+    const totalRegistros = await RegistroAtendimentoProtagonismo.countDocuments(comAno(query, req));
+    const registros = await RegistroAtendimentoProtagonismo.find(comAno(query, req))
       .sort({ dataAtendimento: -1, createdAt: -1 })
       .skip(skip)
       .limit(parseInt(limiteRegistros));
@@ -256,21 +317,25 @@ router.get('/listar', authenticateToken, verificarProtagonismo, async (req, res)
 // ============================================
 router.get('/dashboard', authenticateToken, verificarProtagonismo, async (req, res) => {
   try {
-    const agora = new Date();
+    // 🆕 Ano letivo: em ano passado o "hoje" vira 31/12 daquele ano
+    const refStr = dataReferenciaDashboard(req);
+    const filtroAno = filtroAnoReq(req);
+    const agora = (!req.anoLetivo || refStr === getDataHojeBR()) ? new Date() : new Date(refStr + 'T12:00:00.000-03:00');
     const inicioHoje = inicioDoDia(agora);
     const inicioSemana = inicioDaSemana(agora);
     const inicioMes = inicioDoMes(agora);
 
     // Totais rápidos em paralelo
     const [totalHoje, totalSemana, totalMes, totalGeral] = await Promise.all([
-      RegistroAtendimentoProtagonismo.countDocuments({ dataAtendimento: { $gte: inicioHoje } }),
-      RegistroAtendimentoProtagonismo.countDocuments({ dataAtendimento: { $gte: inicioSemana } }),
-      RegistroAtendimentoProtagonismo.countDocuments({ dataAtendimento: { $gte: inicioMes } }),
-      RegistroAtendimentoProtagonismo.countDocuments({})
+      RegistroAtendimentoProtagonismo.countDocuments({ ...filtroAno, dataAtendimento: { $gte: inicioHoje, $lte: fimDoDia(agora) } }),
+      RegistroAtendimentoProtagonismo.countDocuments({ ...filtroAno, dataAtendimento: { $gte: inicioSemana, $lte: fimDoDia(agora) } }),
+      RegistroAtendimentoProtagonismo.countDocuments({ ...filtroAno, dataAtendimento: { $gte: inicioMes, $lte: fimDoDia(agora) } }),
+      RegistroAtendimentoProtagonismo.countDocuments(filtroAno)
     ]);
 
     // Por categoria
     const porCategoriaRaw = await RegistroAtendimentoProtagonismo.aggregate([
+      { $match: filtroAno },
       {
         $group: {
           _id: '$categoriaAtendimento',
@@ -283,7 +348,7 @@ router.get('/dashboard', authenticateToken, verificarProtagonismo, async (req, r
     // Por mês — últimos 6 meses (incluindo o atual)
     const seisMesesAtras = new Date(agora.getFullYear(), agora.getMonth() - 5, 1);
     const porMesRaw = await RegistroAtendimentoProtagonismo.aggregate([
-      { $match: { dataAtendimento: { $gte: seisMesesAtras } } },
+      { $match: { ...filtroAno, dataAtendimento: { $gte: seisMesesAtras, $lte: fimDoDia(agora) } } },
       {
         $group: {
           _id: {
@@ -297,7 +362,7 @@ router.get('/dashboard', authenticateToken, verificarProtagonismo, async (req, r
 
     // Por turma
     const porTurmaRaw = await RegistroAtendimentoProtagonismo.aggregate([
-      { $match: { alunoTurma: { $ne: '', $exists: true } } },
+      { $match: { ...filtroAno, alunoTurma: { $ne: '', $exists: true } } },
       {
         $group: {
           _id: '$alunoTurma',
@@ -310,7 +375,7 @@ router.get('/dashboard', authenticateToken, verificarProtagonismo, async (req, r
 
     // Alunos reincidentes (3+ atendimentos) — prioriza por matrícula; se não tiver, por nome
     const reincidentesRaw = await RegistroAtendimentoProtagonismo.aggregate([
-      { $match: { alunoNome: { $ne: '', $exists: true } } },
+      { $match: { ...filtroAno, alunoNome: { $ne: '', $exists: true } } },
       {
         $group: {
           _id: {
@@ -404,7 +469,7 @@ router.get('/relatorio', authenticateToken, verificarProtagonismo, async (req, r
     // Limite de segurança para não estourar memória em relatórios gigantes
     const LIMITE_SEGURANCA = 5000;
 
-    const registros = await RegistroAtendimentoProtagonismo.find(query)
+    const registros = await RegistroAtendimentoProtagonismo.find(comAno(query, req))
       .sort({ dataAtendimento: -1, createdAt: -1 })
       .limit(LIMITE_SEGURANCA)
       .lean();

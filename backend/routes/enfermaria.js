@@ -4,6 +4,7 @@ const router = express.Router();
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const anoSvc = require('../services/ano-letivo-service'); // 🆕 ano letivo (configurado pelo admin)
 const AtendimentoEnfermaria = require('../models/AtendimentoEnfermaria');
 const Notificacao = require('../models/Notificacao');
 const { descriptografar } = require('../utils/criptografia');
@@ -18,8 +19,8 @@ function getDataHojeBR() {
   }).format(new Date());
 }
 
-function getDataNDiasBR(n) {
-  const agora = new Date();
+function getDataNDiasBR(n, refStr) {
+  const agora = refStr ? new Date(refStr + 'T12:00:00.000-03:00') : new Date();
   const deslocada = new Date(agora.getTime() - n * 24 * 60 * 60 * 1000);
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Sao_Paulo',
@@ -27,16 +28,16 @@ function getDataNDiasBR(n) {
   }).format(deslocada);
 }
 
-function getInicioSemanaBR() {
-  const hojeBR = getDataHojeBR();
+function getInicioSemanaBR(refStr) {
+  const hojeBR = refStr || getDataHojeBR();
   const hojeUTC = new Date(hojeBR + 'T03:00:00.000Z');
   const diaSemana = hojeUTC.getUTCDay();
   const inicio = new Date(hojeUTC.getTime() - diaSemana * 24 * 60 * 60 * 1000);
   return inicio.toISOString().split('T')[0];
 }
 
-function getInicioMesBR() {
-  return getDataHojeBR().substring(0, 7) + '-01';
+function getInicioMesBR(refStr) {
+  return (refStr || getDataHojeBR()).substring(0, 7) + '-01';
 }
 
 // ============================================
@@ -228,8 +229,51 @@ function inicioDoDiaBrasil(dataStr) { return new Date(dataStr + 'T00:00:00.000-0
 function fimDoDiaBrasil(dataStr) { return new Date(dataStr + 'T23:59:59.999-03:00'); }
 
 // ============================================
+// 🆕 ANO LETIVO (habilitado pelo admin em Configurações > Ano Letivo)
+// req.anoLetivo = null  -> recurso desabilitado: tudo funciona como antes
+// ============================================
+const CAMPO_DATA_ANO = 'entrada.dataHora';
+const turmaParaAno = (turma, req) => anoSvc.turmaParaAno(turma, req.anoLetivo, req.anoLetivoConfig);
+const turmaOrigemParaAno = (turma, req) => anoSvc.turmaOrigemParaAno(turma, req.anoLetivo, req.anoLetivoConfig);
+function exibirTurma(turma, req) {
+  const r = turmaParaAno(turma, req);
+  return r === null ? `Sem turma em ${req.anoLetivo}` : r;
+}
+const filtroAnoReq = (req) => anoSvc.filtroAnoLetivo(req.anoLetivo, { campoData: CAMPO_DATA_ANO });
+const comAno = (filtro, req) => anoSvc.comAno(filtro, req.anoLetivo, { campoData: CAMPO_DATA_ANO });
+
+// Turmas do ano: as que já tiveram atendimento + as do cadastro (convertidas)
+async function listarTurmasDoAno(req) {
+  const ano = req.anoLetivo;
+  const doAno = await AtendimentoEnfermaria.distinct('alunoTurma', filtroAnoReq(req));
+  let doCadastro = [];
+  if (!ano || ano >= req.anoLetivoConfig.anoBaseTurmas) {
+    const turmasUsuarios = await User.distinct('turma', {
+      role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] }
+    });
+    doCadastro = turmasUsuarios.map(t => turmaParaAno(t, req)).filter(Boolean);
+  }
+  return [...new Set([
+    ...doAno.filter(t => t && t !== 'Não informada'),
+    ...doCadastro
+  ])].sort();
+}
+
+// Data de referência do dashboard: ano passado => 31/12 daquele ano; ano futuro => 01/01
+function dataReferenciaDashboard(req) {
+  const ano = req.anoLetivo;
+  const hoje = getDataHojeBR();
+  const anoAtual = parseInt(hoje.substring(0, 4), 10);
+  if (!ano || ano === anoAtual) return hoje;
+  return ano < anoAtual ? `${ano}-12-31` : `${ano}-01-01`;
+}
+
+// ============================================
 // HEALTH CHECK
 // ============================================
+// 🆕 Define req.anoLetivo a partir de ?anoLetivo= (só se o admin habilitou o recurso)
+router.use(anoSvc.middleware);
+
 router.get('/health', (req, res) => {
   res.json({ 
     success: true, status: 'online', service: 'Enfermaria',
@@ -262,10 +306,8 @@ router.post('/admin/migrar-alertas-24h', async (req, res) => {
 // ============================================
 router.get('/turmas', authenticateToken, verificarEnfermaria, async (req, res) => {
   try {
-    const turmas = await User.distinct('turma', { 
-      role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] } 
-    });
-    res.json({ success: true, turmas: turmas.sort() });
+    const turmas = await listarTurmasDoAno(req);
+    res.json({ success: true, turmas });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
 
@@ -273,13 +315,15 @@ router.get('/alunos-por-turma', authenticateToken, verificarEnfermaria, async (r
   try {
     const { turma } = req.query;
     if (!turma) return res.status(400).json({ success: false, error: 'Turma é obrigatória' });
-    const alunos = await User.find({ role: 'aluno', ativo: true, turma })
+    const turmaOrigem = turmaOrigemParaAno(turma, req);
+    if (!turmaOrigem) return res.json({ success: true, total: 0, alunos: [] });
+    const alunos = await User.find({ role: 'aluno', ativo: true, turma: turmaOrigem })
       .select('nome matricula turma curso fotoPerfil').sort({ nome: 1 });
     res.json({
       success: true, total: alunos.length,
       alunos: alunos.map(a => ({
         id: a._id, nome: a.nome, matricula: a.matricula,
-        turma: a.turma, curso: a.curso, fotoPerfil: a.fotoPerfil
+        turma: exibirTurma(a.turma, req), curso: a.curso, fotoPerfil: a.fotoPerfil
       }))
     });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
@@ -300,7 +344,7 @@ router.get('/aluno/:id', authenticateToken, verificarEnfermaria, async (req, res
       success: true,
       aluno: {
         id: aluno._id, nome: aluno.nome, matricula: aluno.matricula,
-        turma: aluno.turma, curso: aluno.curso, fotoPerfil: aluno.fotoPerfil || null
+        turma: exibirTurma(aluno.turma, req), curso: aluno.curso, fotoPerfil: aluno.fotoPerfil || null
       },
       emAtendimento,
       atendimentoAtivo: atendimentoAtivo ? {
@@ -351,7 +395,8 @@ router.post('/entrada', authenticateToken, verificarEnfermaria, async (req, res)
       alunoId: aluno._id,
       alunoNome: aluno.nome,
       alunoMatricula: aluno.matricula,
-      alunoTurma: aluno.turma || 'Não informada',
+      anoLetivo: req.anoLetivo || undefined,
+      alunoTurma: turmaParaAno(aluno.turma, req) || 'Não informada',
       alunoCurso: aluno.curso || 'Não informado',
       alunoFoto: aluno.fotoPerfil,
       entrada: {
@@ -523,12 +568,12 @@ router.get('/listar', authenticateToken, verificarEnfermaria, async (req, res) =
     const skip = (parseInt(page) - 1) * parseInt(limit);
     
     const [atendimentos, total] = await Promise.all([
-      AtendimentoEnfermaria.find(query)
+      AtendimentoEnfermaria.find(comAno(query, req))
         .sort({ 'entrada.dataHora': -1 })
         .skip(skip)
         .limit(parseInt(limit))
         .lean(),
-      AtendimentoEnfermaria.countDocuments(query)
+      AtendimentoEnfermaria.countDocuments(comAno(query, req))
     ]);
     
     const desfechoLabel = {
@@ -775,26 +820,27 @@ router.delete('/atendimento/:id', authenticateToken, verificarEnfermaria, async 
 // ============================================
 router.get('/dashboard', authenticateToken, verificarEnfermaria, async (req, res) => {
   try {
+    const refStr = dataReferenciaDashboard(req); // 🆕 ano letivo
+    const filtroAno = filtroAnoReq(req);
     // 🆕 Datas em BRT
-    const hojeStr = getDataHojeBR();
-    const inicioSemanaStr = getInicioSemanaBR();
-    const inicioMesStr = getInicioMesBR();
+    const hojeStr = refStr;
+    const inicioSemanaStr = getInicioSemanaBR(refStr);
+    const inicioMesStr = getInicioMesBR(refStr);
 
     const inicioHojeDate = inicioDoDiaBrasil(hojeStr);
     const fimHojeDate = fimDoDiaBrasil(hojeStr);
     const inicioSemanaDate = inicioDoDiaBrasil(inicioSemanaStr);
     const inicioMesDate = inicioDoDiaBrasil(inicioMesStr);
 
-    const atendimentosHoje = await AtendimentoEnfermaria.countDocuments({
+    const atendimentosHoje = await AtendimentoEnfermaria.countDocuments({ ...filtroAno,
       'entrada.dataHora': { $gte: inicioHojeDate, $lte: fimHojeDate }
     });
     
-    const atendimentosSemana = await AtendimentoEnfermaria.countDocuments({ 'entrada.dataHora': { $gte: inicioSemanaDate } });
-    const atendimentosMes = await AtendimentoEnfermaria.countDocuments({ 'entrada.dataHora': { $gte: inicioMesDate } });
-    const totalAtendimentos = await AtendimentoEnfermaria.countDocuments();
+    const atendimentosSemana = await AtendimentoEnfermaria.countDocuments({ ...filtroAno, 'entrada.dataHora': { $gte: inicioSemanaDate, $lte: fimDoDiaBrasil(refStr) } });
+    const atendimentosMes = await AtendimentoEnfermaria.countDocuments({ ...filtroAno, 'entrada.dataHora': { $gte: inicioMesDate, $lte: fimDoDiaBrasil(refStr) } });
+    const totalAtendimentos = await AtendimentoEnfermaria.countDocuments(filtroAno);
     
-    const ultimos30Dias = new Date();
-    ultimos30Dias.setDate(ultimos30Dias.getDate() - 30);
+    const ultimos30Dias = new Date(fimDoDiaBrasil(refStr).getTime() - 30 * 24 * 60 * 60 * 1000);
     
     const limite24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const atendimentosAntigos = await AtendimentoEnfermaria.countDocuments({
@@ -804,7 +850,7 @@ router.get('/dashboard', authenticateToken, verificarEnfermaria, async (req, res
     });
     
     const desfechos = await AtendimentoEnfermaria.aggregate([
-      { $match: { 'saida.desfecho': { $exists: true }, 'entrada.dataHora': { $gte: ultimos30Dias } } },
+      { $match: { ...filtroAno, 'saida.desfecho': { $exists: true }, 'entrada.dataHora': { $gte: ultimos30Dias, $lte: fimDoDiaBrasil(refStr) } } },
       { $group: { _id: '$saida.desfecho', count: { $sum: 1 } } },
       { $sort: { count: -1 } }
     ]);
@@ -812,8 +858,8 @@ router.get('/dashboard', authenticateToken, verificarEnfermaria, async (req, res
     // 🆕 Últimos 7 dias em BRT
     const ultimos7Dias = [];
     for (let i = 6; i >= 0; i--) {
-      const dataStr = getDataNDiasBR(i);
-      const count = await AtendimentoEnfermaria.countDocuments({
+      const dataStr = getDataNDiasBR(i, refStr);
+      const count = await AtendimentoEnfermaria.countDocuments({ ...filtroAno,
         'entrada.dataHora': {
           $gte: inicioDoDiaBrasil(dataStr),
           $lte: fimDoDiaBrasil(dataStr)
@@ -832,13 +878,13 @@ router.get('/dashboard', authenticateToken, verificarEnfermaria, async (req, res
     }
     
     const porTurma = await AtendimentoEnfermaria.aggregate([
-      { $match: { 'entrada.dataHora': { $gte: ultimos30Dias } } },
+      { $match: { ...filtroAno, 'entrada.dataHora': { $gte: ultimos30Dias, $lte: fimDoDiaBrasil(refStr) } } },
       { $group: { _id: '$alunoTurma', count: { $sum: 1 } } },
       { $sort: { count: -1 } }, { $limit: 5 }
     ]);
     
     const queixasRaw = await AtendimentoEnfermaria.aggregate([
-      { $match: { 'entrada.dataHora': { $gte: ultimos30Dias } } },
+      { $match: { ...filtroAno, 'entrada.dataHora': { $gte: ultimos30Dias, $lte: fimDoDiaBrasil(refStr) } } },
       { $group: { _id: '$entrada.queixa', count: { $sum: 1 } } },
       { $sort: { count: -1 } }, 
       { $limit: 20 }
@@ -866,7 +912,7 @@ router.get('/dashboard', authenticateToken, verificarEnfermaria, async (req, res
       : queixasOrdenadas;
     
     const porHora = await AtendimentoEnfermaria.aggregate([
-      { $match: { 'entrada.dataHora': { $gte: ultimos30Dias } } },
+      { $match: { ...filtroAno, 'entrada.dataHora': { $gte: ultimos30Dias, $lte: fimDoDiaBrasil(refStr) } } },
       { $group: { _id: { $hour: '$entrada.dataHora' }, count: { $sum: 1 } } },
       { $sort: { _id: 1 } }
     ]);
@@ -875,7 +921,7 @@ router.get('/dashboard', authenticateToken, verificarEnfermaria, async (req, res
     porHora.forEach(h => { horasDistribuicao[h._id] = h.count; });
     
     const tempoMedio = await AtendimentoEnfermaria.aggregate([
-      { $match: { 'saida.dataHora': { $exists: true } } },
+      { $match: { ...filtroAno, 'saida.dataHora': { $exists: true } } },
       { $project: { tempo: { $subtract: ['$saida.dataHora', '$entrada.dataHora'] } } },
       { $group: { _id: null, media: { $avg: '$tempo' } } }
     ]);
@@ -1070,7 +1116,7 @@ router.get('/relatorio/aluno/:alunoId', authenticateToken, verificarEnfermaria, 
       if (dataFim) query['entrada.dataHora'].$lte = fimDoDiaBrasil(dataFim);
     }
     
-    const atendimentos = await AtendimentoEnfermaria.find(query).sort({ 'entrada.dataHora': -1 });
+    const atendimentos = await AtendimentoEnfermaria.find(comAno(query, req)).sort({ 'entrada.dataHora': -1 });
     const desfechosCount = {};
     const queixasComuns = {};
     
@@ -1085,7 +1131,7 @@ router.get('/relatorio/aluno/:alunoId', authenticateToken, verificarEnfermaria, 
     
     res.json({
       success: true,
-      aluno: { id: aluno._id, nome: aluno.nome, matricula: aluno.matricula, turma: aluno.turma, curso: aluno.curso },
+      aluno: { id: aluno._id, nome: aluno.nome, matricula: aluno.matricula, turma: exibirTurma(aluno.turma, req), curso: aluno.curso },
       periodo: { dataInicio, dataFim },
       estatisticas: {
         totalAtendimentos: atendimentos.length,
@@ -1127,7 +1173,7 @@ router.get('/relatorio/turma/:turma', authenticateToken, verificarEnfermaria, as
       if (dataFim) query['entrada.dataHora'].$lte = fimDoDiaBrasil(dataFim);
     }
     
-    const atendimentos = await AtendimentoEnfermaria.find(query).sort({ 'entrada.dataHora': -1 });
+    const atendimentos = await AtendimentoEnfermaria.find(comAno(query, req)).sort({ 'entrada.dataHora': -1 });
     const porAluno = {};
     
     atendimentos.forEach(a => {
@@ -1179,7 +1225,7 @@ router.get('/relatorio/geral', authenticateToken, verificarEnfermaria, async (re
     }
     if (turma) query.alunoTurma = turma;
     
-    const atendimentos = await AtendimentoEnfermaria.find(query).sort({ 'entrada.dataHora': -1 });
+    const atendimentos = await AtendimentoEnfermaria.find(comAno(query, req)).sort({ 'entrada.dataHora': -1 });
     const porTurma = {};
     
     atendimentos.forEach(a => {
@@ -1194,7 +1240,7 @@ router.get('/relatorio/geral', authenticateToken, verificarEnfermaria, async (re
     
     Object.values(porTurma).forEach(t => { t.totalAlunos = t.alunos.size; delete t.alunos; });
     
-    const turmas = await AtendimentoEnfermaria.distinct('alunoTurma');
+    const turmas = await listarTurmasDoAno(req);
     
     res.json({
       success: true,

@@ -29,7 +29,7 @@
         <div class="card">
             <div class="header">
                 <h1><i class="fas fa-robot"></i> Correção</h1>
-                <p><strong style="color:#ff4444;">🔴 Alinhe os 4 quadrados vermelhos</strong></p>
+                <p><strong style="color:#10b981;">📸 Mostre o cartão inteiro: a leitura é automática</strong></p>
             </div>
 
             <div class="modo-selector">
@@ -155,7 +155,7 @@
             if (dicaScroll) dicaScroll.remove();
             dicaScroll = document.createElement('div');
             dicaScroll.className = 'scroll-dica';
-            dicaScroll.innerHTML = '<i class="fas fa-arrows-alt-v"></i> Deslize para alinhar o cartão';
+            dicaScroll.innerHTML = '<i class="fas fa-arrows-alt-v"></i> Mostre os 4 quadrados pretos do cartão';
             document.body.appendChild(dicaScroll);
             setTimeout(() => {
                 if (dicaScroll) dicaScroll.style.opacity = '0';
@@ -402,6 +402,67 @@
         let totalQuestoes = 0;           // total da prova (objetivas + discursivas)
         let gabarito = [];               // [{numero, respostaCorreta, valor}] — apenas objetivas
         let valorTotalObjetivas = 0;     // soma dos pesos das objetivas
+        let qtdLetrasCartao = 5;         // nº de colunas de alternativas do cartão (3 = adaptada, 5 = normal...)
+        let opcoesPorObjetiva = [];      // nº real de alternativas de cada objetiva (mesma ordem do cartão)
+
+        // ============================================
+        // 🔥 ANÁLISE DA PROVA — mesma regra da IMPRESSÃO
+        // O cartão impresso e a leitura precisam enxergar as questões do mesmo jeito:
+        //  - o que é objetiva / discursiva;
+        //  - quantas alternativas existem (prova adaptada = todas as objetivas com 3);
+        //  - quantas letras o cartão tem.
+        // ============================================
+        const LETRAS_PROVA = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+
+        function textoOpcaoCorrecao(op) {
+            if (op === null || op === undefined) return '';
+            if (typeof op === 'object') return String(op.texto ?? op.text ?? op.descricao ?? op.conteudo ?? op.label ?? '').trim();
+            return String(op).trim();
+        }
+
+        function normalizarQuestaoCorrecao(q, indice) {
+            q = q || {};
+            const candidatos = [q.opcoes, q.options, q.alternativas, q.alternatives];
+            let brutas = candidatos.find(c => (Array.isArray(c) && c.length > 0) || (typeof c === 'string' && c.trim())) || [];
+            if (typeof brutas === 'string') brutas = brutas.split('\n');
+            const opcoes = brutas.map(textoOpcaoCorrecao).slice(0, LETRAS_PROVA.length);
+            while (opcoes.length > 0 && opcoes[opcoes.length - 1] === '') opcoes.pop();
+
+            const tipoTxt = (q.tipo || q.tipoQuestao || '').toString().toLowerCase();
+            const tipoDiscursivo = ['discursiva', 'dissertativa', 'aberta'].includes(tipoTxt);
+            const tipoObjetivo = ['multipla_escolha', 'multipla escolha', 'objetiva', 'enem'].includes(tipoTxt);
+            const discursiva = tipoDiscursivo || (opcoes.length === 0 && !tipoObjetivo);
+
+            return { original: q, numero: indice + 1, tipo: discursiva ? 'discursiva' : 'objetiva', opcoes: discursiva ? [] : opcoes };
+        }
+
+        function analisarProvaCorrecao(prova, questoes) {
+            const itens = (Array.isArray(questoes) ? questoes : []).map((q, i) => normalizarQuestaoCorrecao(q, i));
+            const objetivas = itens.filter(i => i.tipo === 'objetiva');
+            const comOpcoes = objetivas.filter(i => i.opcoes.length > 0);
+            const isAdaptada = comOpcoes.length > 0
+                ? comOpcoes.every(i => i.opcoes.length === 3)
+                : (prova?.tipoProva === 'adaptada' || prova?.adaptada === true || prova?.tipo === 'adaptada');
+            const maxOpcoes = comOpcoes.reduce((m, i) => Math.max(m, i.opcoes.length), 0);
+            let qtdLetras;
+            if (comOpcoes.length === 0) qtdLetras = isAdaptada ? 3 : 5;
+            else qtdLetras = maxOpcoes <= 3 ? 3 : Math.max(5, maxOpcoes);
+            qtdLetras = Math.min(qtdLetras, LETRAS_PROVA.length);
+            return { itens, objetivas, discursivas: itens.filter(i => i.tipo === 'discursiva'), isAdaptada, qtdLetras };
+        }
+
+        // respostaCorreta pode vir como índice (2), índice em texto ("2") ou letra ("C", "C)")
+        function letraDaRespostaCorreta(v) {
+            if (v === null || v === undefined || v === '') return null;
+            let idx = null;
+            if (typeof v === 'number' && Number.isInteger(v)) idx = v;
+            else {
+                const t = String(v).trim().toUpperCase();
+                if (/^\d+$/.test(t)) idx = parseInt(t, 10);
+                else { const m = t.match(/^\(?([A-J])\)?/); return m ? m[1] : null; }
+            }
+            return (idx >= 0 && idx < LETRAS_PROVA.length) ? LETRAS_PROVA[idx] : null;
+        }
 
         let alunos = [];
         let alunosMap = new Map();
@@ -551,6 +612,8 @@
         }
 
         function tentarNovamente() {
+            tentativasOMR = 0;
+            ultimosMarcadores = null;
             console.log('🔄 Tentando nova captura...');
 
             document.getElementById('resultado').style.display = 'none';
@@ -914,49 +977,175 @@
             }
         }
 
-        function detectarQuadradosPretos(ctx, width, height) {
-            const imgData = ctx.getImageData(0, 0, width, height);
-            const data = imgData.data;
-            let sensibilidadeAjustada = sensibilidade;
-            let brilhoMaxAjustado = BRILHO_MAX_PRETO;
+        // ============================================
+        // ⚡ DETECÇÃO RÁPIDA E PRECISA DOS 4 MARCADORES DO CARTÃO
+        // Antes: contava "quanto de preto" havia em 4 zonas fixas e ainda esperava ~2,8 s
+        // (8 quadros + 2 s de contagem) porque nada media movimento de verdade.
+        // Agora: acha os 4 quadrados pretos EM QUALQUER POSIÇÃO do quadro, confere se formam
+        // o retângulo do cartão (tamanho igual, paralelogramo, proporção marcador/cartão),
+        // confirma que está parado (marcadores no mesmo lugar) e envia a foto mais nítida.
+        // ============================================
+        const ANALISE_LARGURA = 480;     // a análise roda numa cópia reduzida (rápida)
+        const FRAMES_ESTAVEIS = 3;       // ≈ 0,3 s parado e reconhecido
+        const MOVIMENTO_MAX = 0.15;      // deslocamento máx. entre quadros (× lado do marcador)
+        const MELHOR_DE = 3;             // tira até 3 fotos e envia a mais nítida
+        const MAX_TENTATIVAS_OMR = 3;    // se o leitor não conseguir ler, tenta de novo sozinho
+        const LADO_MIN_PX = 21;          // marcador mínimo na foto cheia (abaixo disso o leitor erra)
+        let tentativasOMR = 0;
+        let ultimosMarcadores = null;
+        const analiseCanvas = document.createElement('canvas');
+        const analiseCtx = analiseCanvas.getContext('2d', { willReadFrequently: true });
 
-            let margemHorPx = Math.min(width, height) * margemHorizontal;
-            let margemVerPx = Math.min(width, height) * margemVertical;
-            let tamanhoPx = Math.min(width, height) * tamanhoGuia;
+        // abertura morfológica 3x3 (remove fios finos e ruído; o marcador sólido sobrevive)
+        function abrir3x3(mask, w, h) {
+            const tmp = new Uint8Array(w * h), out = new Uint8Array(w * h);
+            // erosão horizontal -> vertical
+            for (let y = 0; y < h; y++) { const r = y * w; for (let x = 1; x < w - 1; x++) tmp[r + x] = mask[r + x - 1] & mask[r + x] & mask[r + x + 1]; }
+            for (let y = 1; y < h - 1; y++) { const r = y * w; for (let x = 0; x < w; x++) out[r + x] = tmp[r - w + x] & tmp[r + x] & tmp[r + w + x]; }
+            // dilatação horizontal -> vertical
+            tmp.fill(0);
+            for (let y = 0; y < h; y++) { const r = y * w; for (let x = 1; x < w - 1; x++) tmp[r + x] = out[r + x - 1] | out[r + x] | out[r + x + 1]; }
+            for (let y = 1; y < h - 1; y++) { const r = y * w; for (let x = 0; x < w; x++) out[r + x] = tmp[r - w + x] | tmp[r + x] | tmp[r + w + x]; }
+            return out;
+        }
 
-            const areas = [
-                { nome: 'TL', x: margemHorPx, y: margemVerPx, w: tamanhoPx, h: tamanhoPx, elemento: document.getElementById('guiaTL'), posicao: 0 },
-                { nome: 'TR', x: width - margemHorPx - tamanhoPx, y: margemVerPx, w: tamanhoPx, h: tamanhoPx, elemento: document.getElementById('guiaTR'), posicao: 1 },
-                { nome: 'BL', x: margemHorPx, y: height - margemVerPx - tamanhoPx, w: tamanhoPx, h: tamanhoPx, elemento: document.getElementById('guiaBL'), posicao: 2 },
-                { nome: 'BR', x: width - margemHorPx - tamanhoPx, y: height - margemVerPx - tamanhoPx, w: tamanhoPx, h: tamanhoPx, elemento: document.getElementById('guiaBR'), posicao: 3 }
-            ];
-            let todosDetectados = true;
-            for (const area of areas) {
-                try {
-                    let pixelsEscuros = 0;
-                    let totalPixels = area.w * area.h;
-                    for (let y = 0; y < area.h; y++) { for (let x = 0; x < area.w; x++) { const px = Math.floor(area.x + x); const py = Math.floor(area.y + y); if (px >= 0 && px < width && py >= 0 && py < height) { const idx = (py * width + px) * 4; const brilho = (data[idx] + data[idx+1] + data[idx+2]) / 3; if (brilho < brilhoMaxAjustado) pixelsEscuros++; } } }
-                    const percentualEscuro = (pixelsEscuros / totalPixels) * 100;
-                    const detectado = percentualEscuro > sensibilidadeAjustada;
-                    if (!detectado) todosDetectados = false;
-                    if (detectado) { if (!area.elemento.classList.contains('encaixado')) area.elemento.classList.add('encaixado'); quadradosEncaixados[area.posicao] = true; } else { area.elemento.classList.remove('encaixado'); quadradosEncaixados[area.posicao] = false; }
-                } catch(e) { todosDetectados = false; area.elemento?.classList.remove('encaixado'); quadradosEncaixados[area.posicao] = false; }
+        // componentes conectados escuros com cara de QUADRADO (qualquer rotação).
+        // Quadrado x círculo: área / (maior largura medida em 4 direções)² vale ~0,50-0,59 num
+        // quadrado (em qualquer ângulo) e ~0,78 num disco (bolinha preenchida) -> não se confundem.
+        function acharCandidatosQuadrados(mask, w, h) {
+            const pilha = new Int32Array(w * h);
+            const ladoMax = 0.22 * Math.min(w, h);
+            const R2 = Math.SQRT1_2;
+            const cands = [];
+            for (let i = 0; i < mask.length; i++) {
+                if (mask[i] !== 1) continue;
+                let topo = 0; pilha[topo++] = i; mask[i] = 2;
+                let area = 0, sx = 0, sy = 0;
+                const x0 = i % w, y0 = (i / w) | 0;
+                let minx = x0, maxx = x0, miny = y0, maxy = y0;
+                let smin = x0 + y0, smax = x0 + y0, dmin = x0 - y0, dmax = x0 - y0;
+                while (topo > 0) {
+                    const p = pilha[--topo];
+                    const py = (p / w) | 0, px = p - py * w;
+                    area++; sx += px; sy += py;
+                    if (px < minx) minx = px; if (px > maxx) maxx = px;
+                    if (py < miny) miny = py; if (py > maxy) maxy = py;
+                    const sm = px + py, df = px - py;
+                    if (sm < smin) smin = sm; if (sm > smax) smax = sm;
+                    if (df < dmin) dmin = df; if (df > dmax) dmax = df;
+                    if (px > 0 && mask[p - 1] === 1) { mask[p - 1] = 2; pilha[topo++] = p - 1; }
+                    if (px < w - 1 && mask[p + 1] === 1) { mask[p + 1] = 2; pilha[topo++] = p + 1; }
+                    if (py > 0 && mask[p - w] === 1) { mask[p - w] = 2; pilha[topo++] = p - w; }
+                    if (py < h - 1 && mask[p + w] === 1) { mask[p + w] = 2; pilha[topo++] = p + w; }
+                }
+                if (area < 20) continue;
+                if (minx === 0 || miny === 0 || maxx === w - 1 || maxy === h - 1) continue; // encosta na borda: não é marcador
+                // larguras em 4 direções (0°, 90°, 45°, 135°)
+                const larg = [maxx - minx + 1, maxy - miny + 1, (smax - smin) * R2 + 1, (dmax - dmin) * R2 + 1];
+                const wmax = Math.max(...larg), wmin = Math.min(...larg);
+                if (wmax / wmin > 1.75) continue;                     // alongado (fio, texto, régua): não é quadrado
+                const razao = area / (wmax * wmax);
+                if (razao < 0.44 || razao > 0.68) continue;          // < 0,44 vazado/irregular; > 0,68 é disco
+                const lado = Math.sqrt(area);                        // área = lado² (independe da rotação)
+                if (lado < 5 || lado > ladoMax) continue;            // tamanho plausível
+                cands.push({ cx: sx / area + 0.5, cy: sy / area + 0.5, lado, area });
             }
-            const statusEl = document.getElementById('statusEncaixe');
-            const icons = quadradosEncaixados.map(e => e ? '⬛' : '⬜').join(' ');
-            statusEl.innerHTML = icons;
-            if (quadradosEncaixados.every(e => e === true)) { statusEl.style.background = 'rgba(0,255,0,0.9)'; statusEl.style.color = '#000'; } else { statusEl.style.background = 'rgba(0,0,0,0.8)'; statusEl.style.color = '#fff'; }
-            const todosEncaixados = quadradosEncaixados.every(e => e === true);
-            let retangulo = null;
-            if (todosEncaixados) {
-                retangulo = {
-                    x: margemHorPx,
-                    y: margemVerPx,
-                    width: width - (margemHorPx * 2),
-                    height: height - (margemVerPx * 2)
-                };
+            return cands;
+        }
+
+        function distPts(a, b) { return Math.hypot(a.cx - b.cx, a.cy - b.cy); }
+
+        // os 4 quadrados formam o retângulo do cartão?
+        function avaliarQuadrilatero(q) {
+            const lados = q.map(m => m.lado);
+            const mx = Math.max(...lados), mn = Math.min(...lados);
+            if (mx / mn > 1.45) return null;                                    // marcadores do mesmo tamanho
+            const mcx = q.reduce((a, m) => a + m.cx, 0) / 4, mcy = q.reduce((a, m) => a + m.cy, 0) / 4;
+            const o = [...q].sort((a, b) => Math.atan2(a.cy - mcy, a.cx - mcx) - Math.atan2(b.cy - mcy, b.cx - mcx));
+            let ini = 0, menor = Infinity;                                      // começa pelo canto "superior-esquerdo"
+            o.forEach((m, i) => { if (m.cx + m.cy < menor) { menor = m.cx + m.cy; ini = i; } });
+            const p = [0, 1, 2, 3].map(i => o[(ini + i) % 4]);                  // TL, TR, BR, BL
+            const d1 = distPts(p[0], p[2]), d2 = distPts(p[1], p[3]);
+            const dmax = Math.max(d1, d2);
+            const m1 = { cx: (p[0].cx + p[2].cx) / 2, cy: (p[0].cy + p[2].cy) / 2 };
+            const m2 = { cx: (p[1].cx + p[3].cx) / 2, cy: (p[1].cy + p[3].cy) / 2 };
+            if (distPts(m1, m2) > 0.06 * dmax) return null;                     // diagonais se cruzam no meio
+            if (Math.abs(d1 - d2) > 0.12 * dmax) return null;                   // ~retângulo (diagonais iguais)
+            const w1 = distPts(p[0], p[1]), w2 = distPts(p[3], p[2]);
+            const h1 = distPts(p[0], p[3]), h2 = distPts(p[1], p[2]);
+            if (Math.abs(w1 - w2) > 0.2 * Math.max(w1, w2) || Math.abs(h1 - h2) > 0.2 * Math.max(h1, h2)) return null;
+            const ladoMed = lados.reduce((a, b) => a + b, 0) / 4;
+            const razao = ladoMed / Math.max(w1, w2, h1, h2);                   // no cartão impresso: 25 px / (450~750 px)
+            if (razao < 0.022 || razao > 0.085) return null;
+            return { pts: p, ladoMed, score: ((w1 + w2) / 2) * ((h1 + h2) / 2) * (mn / mx) };
+        }
+
+        function melhorQuadrilatero(cands) {
+            if (cands.length < 4) return null;
+            const c = [...cands].sort((a, b) => b.area - a.area).slice(0, 10);
+            let melhor = null;
+            for (let a = 0; a < c.length - 3; a++) for (let b = a + 1; b < c.length - 2; b++)
+                for (let d = b + 1; d < c.length - 1; d++) for (let e = d + 1; e < c.length; e++) {
+                    const r = avaliarQuadrilatero([c[a], c[b], c[d], c[e]]);
+                    if (r && (!melhor || r.score > melhor.score)) melhor = r;
+                }
+            return melhor;
+        }
+
+        // "fonte" = <video> ou <canvas>; width/height = tamanho original da fonte
+        function detectarQuadradosPretos(fonte, width, height, atualizarUI = true) {
+            const esc = Math.min(1, ANALISE_LARGURA / width);
+            const w = Math.max(64, Math.round(width * esc)), h = Math.max(48, Math.round(height * esc));
+            if (analiseCanvas.width !== w || analiseCanvas.height !== h) { analiseCanvas.width = w; analiseCanvas.height = h; }
+            analiseCtx.drawImage(fonte || video, 0, 0, w, h);
+            const rgba = analiseCtx.getImageData(0, 0, w, h).data;
+
+            const n = w * h, gray = new Uint8Array(n), hist = new Uint32Array(256);
+            for (let i = 0, j = 0; i < n; i++, j += 4) { const g = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8; gray[i] = g; hist[g]++; }
+            let acum = 0, branco = 255; const alvo = n * 0.90;
+            for (let g = 0; g < 256; g++) { acum += hist[g]; if (acum >= alvo) { branco = g; break; } }   // papel = percentil 90
+            const limiar = Math.min(BRILHO_MAX_PRETO, Math.round(branco * 0.42));
+
+            let mask = new Uint8Array(n);
+            for (let i = 0; i < n; i++) mask[i] = gray[i] < limiar ? 1 : 0;
+            mask = abrir3x3(mask, w, h);
+            const cands = acharCandidatosQuadrados(mask, w, h);
+            const quad = melhorQuadrilatero(cands);
+
+            // feedback por canto (quadrante do quadro), mesmo com 1~3 marcadores
+            const enc = [false, false, false, false];
+            const marcadoresVistos = quad ? quad.pts : cands;
+            marcadoresVistos.forEach(m => { const pos = (m.cy < h / 2 ? 0 : 2) + (m.cx < w / 2 ? 0 : 1); enc[pos] = true; });
+
+            let sucesso = !!quad, retangulo = null, marcadores = null, ladoFull = 0, dica = '';
+            if (quad) {
+                marcadores = quad.pts.map(m => ({ cx: m.cx / esc, cy: m.cy / esc, lado: m.lado / esc }));
+                ladoFull = quad.ladoMed / esc;
+                const pad = 0.9 * ladoFull;
+                const xs = marcadores.map(m => m.cx), ys = marcadores.map(m => m.cy);
+                const x0 = Math.max(0, Math.min(...xs) - ladoFull / 2 - pad), y0 = Math.max(0, Math.min(...ys) - ladoFull / 2 - pad);
+                const x1 = Math.min(width, Math.max(...xs) + ladoFull / 2 + pad), y1 = Math.min(height, Math.max(...ys) + ladoFull / 2 + pad);
+                retangulo = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+                if (ladoFull < LADO_MIN_PX) { sucesso = false; dica = '🔍 Aproxime o cartão'; }
             }
-            return { sucesso: todosEncaixados, retangulo: retangulo, encaixados: [...quadradosEncaixados] };
+            if (!quad && cands.length >= 3) {
+                // 3 quadrados grandes visíveis e o 4º cortado/escondido: cartão saindo do quadro
+                const maiorArea = Math.max(...cands.map(c => c.area));
+                if (cands.filter(c => c.area >= 0.5 * maiorArea && c.lado >= 7).length === 3) dica = '↔️ Enquadre o cartão inteiro';
+            }
+            if (!sucesso && !dica && branco < 70) dica = '💡 Pouca luz';
+
+            if (atualizarUI) {
+                const guias = ['guiaTL', 'guiaTR', 'guiaBL', 'guiaBR'];
+                guias.forEach((id, k) => { const el = document.getElementById(id); if (el) el.classList.toggle('encaixado', enc[k]); });
+                quadradosEncaixados = enc.slice();
+                const statusEl = document.getElementById('statusEncaixe');
+                statusEl.innerHTML = enc.map(e => e ? '⬛' : '⬜').join(' ');
+                const tudo = enc.every(e => e);
+                statusEl.style.background = tudo ? 'rgba(0,255,0,0.9)' : 'rgba(0,0,0,0.8)';
+                statusEl.style.color = tudo ? '#000' : '#fff';
+            }
+            return { sucesso, retangulo, encaixados: enc.slice(), marcadores, ladoFull, dica, branco, candidatos: cands.length };
         }
 
         function desenharRetanguloCartao(retangulo, overlayWidth, overlayHeight, canvasWidth, canvasHeight) {
@@ -975,195 +1164,245 @@
 
         let ultimoRetangulo = null;
 
-        function iniciarCorrecaoAutomatica() {
-            if (autoCorrectionTimer) return;
-            if (capturaRealizada) return;
-            autoCorrectionCountdown = 2;
-            autoStatusDiv.style.display = 'block';
-            autoStatusDiv.innerHTML = `📸 ${autoCorrectionCountdown}s`;
-            autoCorrectionTimer = setInterval(() => {
-                autoCorrectionCountdown--;
-                if (autoCorrectionCountdown > 0) { autoStatusDiv.innerHTML = `📸 ${autoCorrectionCountdown}s`; } else { clearInterval(autoCorrectionTimer); autoCorrectionTimer = null; autoStatusDiv.style.display = 'none'; if (!capturaRealizada) { capturaRealizada = true; capturarImagem(); } }
-            }, 1000);
-        }
+        // mantidos por compatibilidade (a contagem de 2 s não existe mais)
+        function iniciarCorrecaoAutomatica() { if (!capturaRealizada && !capturando) capturarImagem(); }
+        function cancelarCorrecaoAutomatica() { if (autoCorrectionTimer) { clearInterval(autoCorrectionTimer); autoCorrectionTimer = null; } if (!capturando) autoStatusDiv.style.display = 'none'; }
 
-        function cancelarCorrecaoAutomatica() { if (autoCorrectionTimer) { clearInterval(autoCorrectionTimer); autoCorrectionTimer = null; } autoStatusDiv.style.display = 'none'; }
+        // os marcadores estão no mesmo lugar do quadro anterior? (cada um casa com o mais próximo)
+        function marcadoresParados(atual, anterior, ladoFull) {
+            if (!anterior) return false;
+            let max = 0;
+            for (const m of atual) {
+                let melhor = Infinity;
+                for (const a of anterior) melhor = Math.min(melhor, Math.hypot(m.cx - a.cx, m.cy - a.cy));
+                max = Math.max(max, melhor);
+            }
+            return max <= MOVIMENTO_MAX * ladoFull;
+        }
 
         function analisarFrame() {
             if (!video.videoWidth || !video.videoHeight) return;
-            if (capturaRealizada) return;
-            const ctx = canvas.getContext('2d');
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            if (capturaRealizada || capturando) return;
+            const vw = video.videoWidth, vh = video.videoHeight;
             const container = document.getElementById('cameraContainer');
             const containerRect = container.getBoundingClientRect();
-            atualizarPosicaoGuias(containerRect.width, containerRect.height, canvas.width, canvas.height);
-            const resultado = detectarQuadradosPretos(ctx, canvas.width, canvas.height);
+            atualizarPosicaoGuias(containerRect.width, containerRect.height, vw, vh);
+            const resultado = detectarQuadradosPretos(video, vw, vh);
+
             const feedback = document.getElementById('feedback');
             const infoBar = document.getElementById('infoBar');
             const encaixadosCount = resultado.encaixados.filter(e => e).length;
+
             if (resultado.sucesso && resultado.retangulo) {
-                if (ultimoRetangulo && Math.abs(ultimoRetangulo.x - resultado.retangulo.x) < 20 && Math.abs(ultimoRetangulo.y - resultado.retangulo.y) < 20) { estabilidade++; } else { estabilidade = Math.max(0, estabilidade - 1); cancelarCorrecaoAutomatica(); }
-                ultimoRetangulo = resultado.retangulo;
+                const parado = marcadoresParados(resultado.marcadores, ultimosMarcadores, resultado.ladoFull);
+                estabilidade = parado ? estabilidade + 1 : 1;       // 1º quadro bom já conta
+                ultimosMarcadores = resultado.marcadores;
                 retanguloAtual = resultado.retangulo;
-                const containerRect2 = document.getElementById('cameraContainer').getBoundingClientRect();
-                desenharRetanguloCartao(resultado.retangulo, containerRect2.width, containerRect2.height, canvas.width, canvas.height);
-                const estabilidadeMinima = 8;
-                if (estabilidade >= estabilidadeMinima && !capturaRealizada) {
-                    feedback.innerHTML = `✅ ${encaixadosCount}/4`;
+                ultimoRetangulo = resultado.retangulo;
+                desenharRetanguloCartao(resultado.retangulo, containerRect.width, containerRect.height, vw, vh);
+
+                if (estabilidade >= FRAMES_ESTAVEIS) {
+                    feedback.innerHTML = '📸 Lendo...';
                     feedback.style.background = '#10b981';
-                    if (!autoCorrectionTimer && !capturando && !capturaRealizada) { iniciarCorrecaoAutomatica(); }
-                } else { feedback.innerHTML = `🎯 ${encaixadosCount}/4`; feedback.style.background = '#f59e0b'; cancelarCorrecaoAutomatica(); }
-                infoBar.innerHTML = `<i class="fas fa-check-circle"></i> ${encaixadosCount}/4`;
-            } else { desenharRetanguloCartao(null); retanguloAtual = null; estabilidade = Math.max(0, estabilidade - 2); ultimoRetangulo = null; cancelarCorrecaoAutomatica(); feedback.innerHTML = `🎯 ${encaixadosCount}/4`; feedback.style.background = '#f59e0b'; infoBar.innerHTML = `<i class="fas fa-camera"></i> ${encaixadosCount}/4`; btnCapturar.disabled = true; }
+                    capturaRealizada = true;
+                    capturarImagem();
+                } else {
+                    feedback.innerHTML = parado ? `✅ ${estabilidade}/${FRAMES_ESTAVEIS}` : '✋ Segure firme';
+                    feedback.style.background = '#f59e0b';
+                }
+                infoBar.innerHTML = '<i class="fas fa-check-circle"></i> 4/4';
+            } else {
+                desenharRetanguloCartao(null);
+                retanguloAtual = null; ultimoRetangulo = null; ultimosMarcadores = null;
+                estabilidade = 0;
+                feedback.innerHTML = resultado.dica || `🎯 ${encaixadosCount}/4`;
+                feedback.style.background = '#f59e0b';
+                infoBar.innerHTML = `<i class="fas fa-camera"></i> ${encaixadosCount}/4`;
+            }
+        }
+
+        // nitidez no tamanho real da câmera (variância do Laplaciano / contraste): maior = mais nítida
+        function medirNitidez(ctx, rect) {
+            const pw = Math.max(32, Math.min(320, Math.floor(rect.width * 0.5)));
+            const ph = Math.max(32, Math.min(240, Math.floor(rect.height * 0.5)));
+            const px = Math.max(0, Math.floor(rect.x + (rect.width - pw) / 2));
+            const py = Math.max(0, Math.floor(rect.y + (rect.height - ph) / 2));
+            const d = ctx.getImageData(px, py, pw, ph).data;
+            const g = new Float32Array(pw * ph);
+            let soma = 0, soma2 = 0;
+            for (let i = 0, j = 0; i < g.length; i++, j += 4) { const v = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) / 256; g[i] = v; soma += v; soma2 += v * v; }
+            const nPix = g.length, varG = soma2 / nPix - (soma / nPix) ** 2;
+            let ls = 0, ls2 = 0, cnt = 0;
+            for (let y = 1; y < ph - 1; y++) for (let x = 1; x < pw - 1; x++) {
+                const i = y * pw + x, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - pw] - g[i + pw];
+                ls += l; ls2 += l * l; cnt++;
+            }
+            return (ls2 / cnt - (ls / cnt) ** 2) / (varG + 1);
+        }
+
+        // tira até MELHOR_DE fotos seguidas e devolve a mais nítida (já recortada em volta do cartão)
+        async function capturarMelhorQuadro() {
+            let melhor = null;
+            for (let i = 0; i < MELHOR_DE; i++) {
+                if (i > 0) await new Promise(r => setTimeout(r, 60));
+                const vw = video.videoWidth, vh = video.videoHeight;
+                if (!vw || !vh) continue;
+                canvas.width = vw; canvas.height = vh;
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                ctx.drawImage(video, 0, 0, vw, vh);
+                const det = detectarQuadradosPretos(canvas, vw, vh, false);
+                if (!det.sucesso || !det.retangulo) continue;
+                const nitidez = medirNitidez(ctx, det.retangulo);
+                if (melhor && nitidez <= melhor.nitidez) continue;
+                const r = det.retangulo;
+                const escala = Math.min(1, 2000 / Math.max(r.width, r.height));   // limita a 2000 px (câmeras 4K)
+                const c = document.createElement('canvas');
+                c.width = Math.round(r.width * escala); c.height = Math.round(r.height * escala);
+                c.getContext('2d').drawImage(canvas, r.x, r.y, r.width, r.height, 0, 0, c.width, c.height);
+                melhor = { canvas: c, nitidez, retangulo: r, ladoFull: det.ladoFull * escala };
+            }
+            return melhor ? { imgData: melhor.canvas.toDataURL('image/jpeg', 0.92), nitidez: melhor.nitidez, retangulo: melhor.retangulo, ladoFull: melhor.ladoFull } : null;
+        }
+
+        function finalizarCamera() {
+            pararCamera();
+            cameraContainer.style.display = 'none';
+            if (isMobile && modoFullscreen) sairTelaCheia();
+        }
+
+        // câmera continua ligada durante o envio: se o leitor pedir outra foto, volta a escanear na hora
+        async function retomarEscaneamento() {
+            cameraContainer.style.display = 'block';
+            try { if (stream) { if (video.paused) await video.play(); } else { await iniciarCamera(); } } catch (e) { /* tenta seguir */ }
+            estabilidade = 0; ultimosMarcadores = null; retanguloAtual = null;
+            if (stream && !analiseInterval) analiseInterval = setInterval(analisarFrame, 100);
         }
 
         async function capturarImagem() {
             console.log('📸 Iniciando captura...');
-
             if (capturando) { return; }
             if (!alunoSelecionado) {
                 mostrarAlerta('Selecione um aluno primeiro!', 'error');
                 capturaRealizada = false;
                 return;
             }
-            if (!retanguloAtual) {
-                const ctx = canvas.getContext('2d');
-                canvas.width = video.videoWidth;
-                canvas.height = video.videoHeight;
-                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-                const resultado = detectarQuadradosPretos(ctx, canvas.width, canvas.height);
-                if (resultado.sucesso && resultado.retangulo) {
-                    retanguloAtual = resultado.retangulo;
-                    quadradosEncaixados = resultado.encaixados;
-                    estabilidade = 10;
-                } else {
-                    mostrarAlerta('Posicione o cartão nos 4 quadrados vermelhos!', 'warning');
-                    capturaRealizada = false;
-                    return;
-                }
-            }
-
-            const estabilidadeMinima = 8;
-            if (estabilidade < estabilidadeMinima) {
-                mostrarAlerta(`Aguarde o cartão estabilizar! (${estabilidade}/${estabilidadeMinima})`, 'warning');
-                capturaRealizada = false;
-                return;
-            }
-            const quadradosVerdes = quadradosEncaixados.filter(q => q === true).length;
-            if (quadradosVerdes < 4) {
-                mostrarAlerta(`Alinhe os 4 quadrados! (${quadradosVerdes}/4)`, 'warning');
-                capturaRealizada = false;
-                return;
-            }
 
             capturando = true;
+            capturaRealizada = true;          // pausa a análise ao vivo enquanto lê/envia
+            let retomar = false;
+            autoStatusDiv.style.display = 'block';
+            autoStatusDiv.innerHTML = '📸 Lendo...';
 
             try {
-                const ctx = canvas.getContext('2d');
-                canvas.width = video.videoWidth;
-                canvas.height = video.videoHeight;
-                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-                let cartaoX = Math.max(0, retanguloAtual.x);
-                let cartaoY = Math.max(0, retanguloAtual.y);
-                let cartaoW = retanguloAtual.width;
-                let cartaoH = retanguloAtual.height;
-
-                if (cartaoX + cartaoW > canvas.width) cartaoW = canvas.width - cartaoX;
-                if (cartaoY + cartaoH > canvas.height) cartaoH = canvas.height - cartaoY;
-
-                if (cartaoW <= 0 || cartaoH <= 0) {
-                    mostrarAlerta('Erro ao recortar. Tente aproximar mais o cartão.', 'error');
-                    capturando = false;
-                    capturaRealizada = false;
+                const foto = await capturarMelhorQuadro();
+                if (!foto) {
+                    mostrarAlerta('Segure o cartão firme, com os 4 quadrados pretos visíveis.', 'warning');
+                    retomar = true;
                     return;
                 }
-                if (cartaoW < 100 || cartaoH < 100) {
-                    mostrarAlerta('Aproxime mais o cartão da câmera!', 'warning');
-                    capturando = false;
-                    capturaRealizada = false;
-                    return;
-                }
+                console.log(`📸 Foto escolhida: nitidez ${foto.nitidez.toFixed(2)} | marcador ${Math.round(foto.ladoFull)}px | ${Math.round(foto.retangulo.width)}x${Math.round(foto.retangulo.height)}`);
 
-                const imagemCartao = ctx.getImageData(cartaoX, cartaoY, cartaoW, cartaoH);
-                const tempCanvas = document.createElement('canvas');
-                tempCanvas.width = cartaoW;
-                tempCanvas.height = cartaoH;
-                tempCanvas.getContext('2d').putImageData(imagemCartao, 0, 0);
-                const imgData = tempCanvas.toDataURL('image/jpeg', 0.9);
-
-                pararCamera();
+                // esconde a câmera (o stream segue ligado para uma eventual nova tentativa)
                 cameraContainer.style.display = 'none';
-                if (isMobile && modoFullscreen) sairTelaCheia();
-
                 document.getElementById('processando').style.display = 'block';
                 document.getElementById('resultado').style.display = 'none';
 
                 // 🔥 A API OMR recebe apenas as questões OBJETIVAS
                 const dadosEnvio = {
-                    image: imgData,
-                    questions: totalObjetivas,
-                    choices: 5,
+                    image: foto.imgData,
+                    questions: totalObjetivas,            // só as objetivas (discursivas não têm linha no cartão)
+                    choices: qtdLetrasCartao,             // 3 (adaptada) ou 5+
+                    choices_per_question: opcoesPorObjetiva,
                     gabarito: gabarito.map(g => g.respostaCorreta)
                 };
-
-                console.log('📤 Enviando para OMR:', { questions: totalObjetivas, gabarito: dadosEnvio.gabarito });
+                console.log('📤 Enviando para OMR:', { questions: totalObjetivas, choices: qtdLetrasCartao, gabarito: dadosEnvio.gabarito });
 
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 30000);
+                const cabecalhos = { 'Content-Type': 'application/json' };
+                if (authToken) cabecalhos['Authorization'] = `Bearer ${authToken}`;
 
                 const omrResponse = await fetch(OMR_URL, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: cabecalhos,
                     body: JSON.stringify(dadosEnvio),
                     signal: controller.signal
                 });
 
                 clearTimeout(timeoutId);
-                const data = await omrResponse.json();
-
+                let data = null;
+                try { data = await omrResponse.json(); } catch (e) { /* resposta sem JSON */ }
                 document.getElementById('processando').style.display = 'none';
 
-                if (data.success && data.answers) {
-                    criarInterfaceRespostas(data.answers);
+                if (data && data.success && data.answers) {
+                    tentativasOMR = 0;
+                    finalizarCamera();
+                    criarInterfaceRespostas(data.answers, data.details || []);
                     document.getElementById('resultado').style.display = 'block';
                     btnTentarNovamente.style.display = 'block';
-                    mostrarAlerta(`✅ Correção concluída!`, 'success');
+                    const paraRevisar = data.review_questions || 0;
+                    if (Array.isArray(data.warnings) && data.warnings.length) console.warn('OMR avisos:', data.warnings);
+                    if (paraRevisar > 0) {
+                        mostrarAlerta(`⚠️ Leitura concluída. Confira ${paraRevisar} questão(ões) marcada(s) com ⚠️`, 'warning');
+                    } else {
+                        mostrarAlerta(`✅ Correção concluída!`, 'success');
+                    }
+                } else if (data && data.success === false && omrResponse.ok) {
+                    // o leitor respondeu, mas não conseguiu ler esta foto: tenta outra automaticamente
+                    const falha = new Error(data.error || 'Falha na detecção das respostas');
+                    falha.leitura = true;
+                    throw falha;
                 } else {
-                    throw new Error(data.error || 'Falha na detecção das respostas');
+                    throw new Error((data && data.error) || `Erro ${omrResponse.status} no leitor`);
                 }
 
             } catch (error) {
                 console.error('❌ Erro na captura:', error);
                 document.getElementById('processando').style.display = 'none';
-                pararCamera();
-                cameraContainer.style.display = 'none';
-                if (isMobile && modoFullscreen) sairTelaCheia();
 
-                if (error.name === 'AbortError') {
-                    mostrarAlerta(`⚠️ Tempo limite excedido. Tente novamente.`, 'warning');
+                if (error.leitura && tentativasOMR < MAX_TENTATIVAS_OMR && stream) {
+                    tentativasOMR++;
+                    mostrarAlerta(`⚠️ ${error.message} (nova tentativa ${tentativasOMR}/${MAX_TENTATIVAS_OMR})`, 'warning');
+                    retomar = true;
+                    await retomarEscaneamento();
                 } else {
-                    mostrarAlerta(`⚠️ Erro: ${error.message}. Usando modo manual.`, 'warning');
+                    tentativasOMR = 0;
+                    finalizarCamera();
+                    if (error.name === 'AbortError') {
+                        mostrarAlerta(`⚠️ Tempo limite excedido. Tente novamente.`, 'warning');
+                    } else {
+                        mostrarAlerta(`⚠️ Erro: ${error.message}. Usando modo manual.`, 'warning');
+                    }
+                    criarInterfaceManual();
+                    document.getElementById('resultado').style.display = 'block';
+                    btnTentarNovamente.style.display = 'block';
                 }
-
-                criarInterfaceManual();
-                document.getElementById('resultado').style.display = 'block';
-                btnTentarNovamente.style.display = 'block';
 
             } finally {
                 capturando = false;
-                capturaRealizada = true;
+                capturaRealizada = !retomar;     // só volta a escanear se for uma nova tentativa
+                if (!capturando) autoStatusDiv.style.display = 'none';
+                if (retomar && !stream) capturaRealizada = true;
             }
         }
 
         // ============================================
         // 🔥 INTERFACE DE RESPOSTAS — apenas OBJETIVAS
         // ============================================
-        function criarInterfaceRespostas(sugestoes) {
+        function botoesOpcao(i, letras, modo) {
+            // só habilita as letras que a questão realmente tem (prova adaptada = A, B, C)
+            const validas = opcoesPorObjetiva[i] || letras.length;
+            return letras.map((l, idx) => {
+                const off = idx >= validas ? ' disabled style="opacity:.25;cursor:not-allowed;"' : '';
+                return modo === 'auto'
+                    ? `<button class="btn-opcao" data-q="${i}" data-opcao="${l}"${off}>${l}</button>`
+                    : `<button class="btn-opcao" onclick="setResposta(${i}, '${l}')"${off}>${l}</button>`;
+            }).join('');
+        }
+
+        function criarInterfaceRespostas(sugestoes, detalhes = []) {
             respostasAtuais = [...sugestoes];
-            const letras = ['A', 'B', 'C', 'D', 'E'];
+            const letras = LETRAS_PROVA.slice(0, qtdLetrasCartao);
             const grid = document.getElementById('respostasGrid');
             grid.innerHTML = '';
             for (let i = 0; i < totalObjetivas; i++) {
@@ -1173,8 +1412,14 @@
                 const valorQuestao = gab?.valor || 1;
 
                 const isAnulada = respostaAluno === null || respostaAluno === undefined;
-                const respostaExibida = isAnulada ? '🚫 ANULADA' : (respostaAluno || '—');
+                const det = detalhes[i] || null;
+                // "em branco" e "mais de uma marcação" são coisas diferentes para o professor
+                let rotuloVazio = '🚫 ANULADA';
+                if (det && det.status === 'blank') rotuloVazio = '⬜ EM BRANCO';
+                else if (det && det.status === 'multiple') rotuloVazio = `🚫 ANULADA (${(det.marks || []).join('+')})`;
+                const respostaExibida = isAnulada ? rotuloVazio : (respostaAluno || '—');
                 const isCorreta = !isAnulada && respostaAluno === respostaGabarito;
+                const revisar = det && det.review;
 
                 let classeCard = '';
                 if (isAnulada) {
@@ -1188,9 +1433,9 @@
                 const div = document.createElement('div');
                 div.className = `resposta-card ${classeCard}`;
                 div.innerHTML = `
-                    <div class="questao-num">Q${i+1} <span style="font-size:9px;color:#6b7280;">(${valorQuestao}pt)</span></div>
+                    <div class="questao-num">Q${i+1} <span style="font-size:9px;color:#6b7280;">(${valorQuestao}pt)</span>${revisar ? ' <span title="Leitura incerta: confira no cartão" style="font-size:11px;">⚠️</span>' : ''}</div>
                     <div class="resposta-valor ${isAnulada ? 'anulada' : ''}">${respostaExibida}</div>
-                    <div>${letras.map(l => `<button class="btn-opcao" data-q="${i}" data-opcao="${l}">${l}</button>`).join('')}<button class="btn-opcao" data-q="${i}" data-opcao="">✗</button></div>
+                    <div>${botoesOpcao(i, letras, 'auto')}<button class="btn-opcao" data-q="${i}" data-opcao="">✗</button></div>
                     <small>Gabarito: ${respostaGabarito}</small>
                 `;
                 grid.appendChild(div);
@@ -1201,7 +1446,7 @@
 
         function criarInterfaceManual() {
             respostasAtuais = new Array(totalObjetivas).fill(null);
-            const letras = ['A', 'B', 'C', 'D', 'E'];
+            const letras = LETRAS_PROVA.slice(0, qtdLetrasCartao);
             const grid = document.getElementById('respostasGrid');
             grid.innerHTML = '';
             for (let i = 0; i < totalObjetivas; i++) {
@@ -1212,7 +1457,7 @@
                 div.innerHTML = `
                     <div class="questao-num">Q${i+1} <span style="font-size:9px;color:#6b7280;">(${valorQuestao}pt)</span></div>
                     <div class="resposta-valor" id="resp-${i}">—</div>
-                    <div>${letras.map(l => `<button class="btn-opcao" onclick="setResposta(${i}, '${l}')">${l}</button>`).join('')}<button class="btn-opcao" onclick="setResposta(${i}, null)">✗</button></div>
+                    <div>${botoesOpcao(i, letras, 'manual')}<button class="btn-opcao" onclick="setResposta(${i}, null)">✗</button></div>
                     <small>Gabarito: ${gab?.respostaCorreta || '?'}</small>
                 `;
                 grid.appendChild(div);
@@ -1354,18 +1599,23 @@
                     provaInfo = provaData.prova;
                     totalQuestoes = provaInfo.quantidadeQuestoes || (provaData.questoes ? provaData.questoes.length : 10);
 
-                    const letras = ['A', 'B', 'C', 'D', 'E'];
-                    const todasQuestoes = provaData.questoes || [];
+                    const todasQuestoes = Array.isArray(provaData.questoes) && provaData.questoes.length > 0
+                        ? provaData.questoes
+                        : (Array.isArray(provaInfo.questoes) ? provaInfo.questoes : []);
 
-                    // 🔥 SEPARAR OBJETIVAS e DISCURSIVAS
+                    // 🔥 SEPARAR OBJETIVAS e DISCURSIVAS (mesma regra da impressão)
+                    const analiseProva = analisarProvaCorrecao(provaInfo, todasQuestoes);
+                    if (todasQuestoes.length > 0) totalQuestoes = todasQuestoes.length; // usa as questões salvas agora (inclui edições)
+                    qtdLetrasCartao = analiseProva.qtdLetras;
+                    opcoesPorObjetiva = analiseProva.objetivas.map(o => o.opcoes.length || qtdLetrasCartao);
+
                     questoesObjetivas = [];
                     questoesDiscursivas = [];
                     gabarito = [];
 
-                    todasQuestoes.forEach((q, i) => {
-                        const tipo = (q.tipo || q.tipoQuestao || '').toString().toLowerCase();
-                        const isDisc = tipo === 'discursiva' || tipo === 'dissertativa' || tipo === 'aberta'
-                            || ((!q.opcoes || q.opcoes.length === 0) && !q.alternativas && tipo === '');
+                    analiseProva.itens.forEach((item, i) => {
+                        const q = item.original;
+                        const isDisc = item.tipo === 'discursiva';
                         const valorQuestao = Number(q.valor != null ? q.valor : (isDisc ? (q.pontuacaoMaxima || 10) : 1));
 
                         if (isDisc) {
@@ -1383,12 +1633,12 @@
                                 numero: i + 1,
                                 tipo: 'multipla_escolha',
                                 valor: valorQuestao,
-                                respostaCorreta: letras[q.respostaCorreta] || null,
+                                respostaCorreta: letraDaRespostaCorreta(q.respostaCorreta),
                                 pergunta: q.pergunta
                             });
                             gabarito.push({
                                 numero: i + 1,
-                                respostaCorreta: letras[q.respostaCorreta] || null,
+                                respostaCorreta: letraDaRespostaCorreta(q.respostaCorreta),
                                 valor: valorQuestao
                             });
                         }
@@ -1525,6 +1775,7 @@
                 if (qrScanner && scannerIniciado) { try { await qrScanner.stop(); scannerIniciado = false; } catch(e) {} }
                 capturaRealizada = false;
                 estabilidade = 0;
+                ultimosMarcadores = null;
                 quadradosEncaixados = [false, false, false, false];
                 const constraints = getVideoConstraints();
                 stream = await navigator.mediaDevices.getUserMedia(constraints).catch(() => navigator.mediaDevices.getUserMedia({ video: true }));
@@ -1539,7 +1790,7 @@
 
                 setTimeout(() => aplicarConfiguracaoCompleta(), 500);
 
-                mostrarAlerta('📷 Câmera iniciada! Deslize para alinhar o cartão.', 'info');
+                mostrarAlerta('📷 Câmera iniciada! Mostre o cartão inteiro (4 quadrados pretos visíveis) e segure firme: a leitura é automática.', 'info');
             } catch (error) { mostrarAlerta('❌ Erro ao acessar câmera', 'error'); }
         }
 

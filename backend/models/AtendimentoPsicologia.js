@@ -103,6 +103,11 @@ const AtendimentoPsicologiaSchema = new mongoose.Schema({
   alunoTurma: String,
   alunoCurso: String,
   alunoFoto: String,
+
+  // 🆕 ANO LETIVO (2026, 2027...). Separa os dados por ano sem apagar nada.
+  // alunoTurma continua sendo o "retrato" da turma no momento do registro:
+  // quem era 101 em 2026 permanece 101 nos registros de 2026.
+  anoLetivo: { type: Number, index: true },
   
   tipoTarefa: {
     type: String,
@@ -200,6 +205,7 @@ AtendimentoPsicologiaSchema.virtual('tiposTarefaCompleto').get(function() {
 
 // Índices
 AtendimentoPsicologiaSchema.index({ alunoId: 1, status: 1 });
+AtendimentoPsicologiaSchema.index({ anoLetivo: 1, status: 1, createdAt: -1 });
 AtendimentoPsicologiaSchema.index({ tipoTarefa: 1, createdAt: -1 });
 AtendimentoPsicologiaSchema.index({ alunoTurma: 1, createdAt: -1 });
 AtendimentoPsicologiaSchema.index({ createdAt: -1 });
@@ -222,9 +228,25 @@ AtendimentoPsicologiaSchema.pre('save', function(next) {
     }
   }
   
+  // 🆕 Se o ano letivo não foi informado, usa o ano da data de entrada (fuso de Brasília)
+  if (!this.anoLetivo) {
+    const base = this.entrada?.dataHora || this.createdAt || new Date();
+    this.anoLetivo = parseInt(
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric' }).format(base),
+      10
+    );
+  }
+  
   this.updatedAt = new Date();
   next();
 });
+
+// 🆕 Filtro de ano letivo. Também pega registros antigos que ainda não têm
+// o campo anoLetivo, usando o ano de criação (fuso de Brasília).
+AtendimentoPsicologiaSchema.statics.filtroAno = function(ano) {
+  // delega ao serviço compartilhado (sem ano = sem filtro)
+  return require('../services/ano-letivo-service').filtroAnoLetivo(ano);
+};
 
 // Métodos estáticos
 AtendimentoPsicologiaSchema.statics.alunoEmAtendimento = async function(alunoId) {
