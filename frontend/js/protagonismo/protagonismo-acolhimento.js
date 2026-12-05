@@ -52,6 +52,22 @@
     // ============================================
     // CONFIGURAÇÃO
     // ============================================
+    // Converte data do banco (UTC) para o formato do input datetime-local, no horário local
+    function toDatetimeLocal(valor) {
+        if (!valor) return '';
+        const d = new Date(valor);
+        if (isNaN(d)) return '';
+        const pad = n => String(n).padStart(2, '0');
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    // Converte o valor do input datetime-local (horário local) para ISO/UTC
+    function fromDatetimeLocal(valor) {
+        if (!valor) return null;
+        const d = new Date(valor);
+        return isNaN(d) ? null : d.toISOString();
+    }
+
     async function carregarConfigAcolhimento() {
         const token = getToken();
         if (!token) return;
@@ -65,12 +81,10 @@
                 if ($('configAcolhimento')) $('configAcolhimento').checked = c.acolhimentoAberto === true;
                 if ($('configAvisoAcolhimento')) $('configAvisoAcolhimento').value = c.avisoAcolhimento || '';
                 if ($('configDataAberturaAcolhimento')) {
-                    $('configDataAberturaAcolhimento').value = c.dataAberturaAcolhimento
-                        ? new Date(c.dataAberturaAcolhimento).toISOString().slice(0, 16) : '';
+                    $('configDataAberturaAcolhimento').value = toDatetimeLocal(c.dataAberturaAcolhimento);
                 }
                 if ($('configDataFechamentoAcolhimento')) {
-                    $('configDataFechamentoAcolhimento').value = c.dataFechamentoAcolhimento
-                        ? new Date(c.dataFechamentoAcolhimento).toISOString().slice(0, 16) : '';
+                    $('configDataFechamentoAcolhimento').value = toDatetimeLocal(c.dataFechamentoAcolhimento);
                 }
             }
         } catch (e) {
@@ -85,8 +99,8 @@
         const dados = {
             acolhimentoAberto: !!$('configAcolhimento')?.checked,
             avisoAcolhimento: $('configAvisoAcolhimento')?.value || '',
-            dataAberturaAcolhimento: $('configDataAberturaAcolhimento')?.value || null,
-            dataFechamentoAcolhimento: $('configDataFechamentoAcolhimento')?.value || null
+            dataAberturaAcolhimento: fromDatetimeLocal($('configDataAberturaAcolhimento')?.value),
+            dataFechamentoAcolhimento: fromDatetimeLocal($('configDataFechamentoAcolhimento')?.value)
         };
 
         try {
