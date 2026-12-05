@@ -746,6 +746,22 @@ router.get('/admin', autenticarJWT, exigirAdmin, async (req, res) => {
 
         const rolesDisponiveis = await BiometriaSistema.distinct('userRole', { userRole: { $ne: '' } });
 
+        // Fotos de perfil dos usuários desta página (uma única consulta, sem repetir usuários)
+        const fotosPorUsuario = {};
+        if (User) {
+            try {
+                const idsUnicos = [...new Set(docs.map(d => String(d.userId)).filter(Boolean))];
+                if (idsUnicos.length) {
+                    const usuarios = await User.find({ _id: { $in: idsUnicos } })
+                        .select('fotoPerfil')
+                        .lean();
+                    usuarios.forEach(u => { fotosPorUsuario[String(u._id)] = u.fotoPerfil || ''; });
+                }
+            } catch (e) {
+                logger.warn(`⚠️ [BIOMETRIA-ADMIN] Não foi possível carregar fotos: ${e.message}`);
+            }
+        }
+
         res.json({
             success: true,
             biometrias: docs.map(d => ({
@@ -753,6 +769,7 @@ router.get('/admin', autenticarJWT, exigirAdmin, async (req, res) => {
                 userId: d.userId,
                 userNome: d.userNome || '—',
                 userRole: d.userRole || '—',
+                fotoPerfil: fotosPorUsuario[String(d.userId)] || '',
                 tipo: d.tipo || 'webauthn',
                 deviceLabel: d.deviceLabel || 'Dispositivo',
                 credentialId: d.credentialId,
