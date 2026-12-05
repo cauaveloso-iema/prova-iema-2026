@@ -26,6 +26,101 @@ function _stripHtml(html) {
     return String(html).replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
 }
 
+// ============================================
+// COLAGEM LIMPA (Ctrl+V nos editores de pergunta, alternativas, resposta e explicação)
+// Remove estilos/fontes/cores do texto copiado de sites, Word, Docs etc.
+// Se o conteúdo copiado for o CÓDIGO HTML (ex.: <span style="...">texto</span>),
+// ele é convertido em texto formatado em vez de aparecer como código.
+// ============================================
+
+// Converte HTML "sujo" (colado de sites/Word/Docs) em HTML limpo: mantém só
+// negrito, itálico, sublinhado, sub/sobrescrito, quebras, listas, tabelas e imagens.
+// Remove style/class/font/span (cores, fontes, tamanhos) e qualquer script.
+function limparHtmlColado(html) {
+    const doc = new DOMParser().parseFromString(String(html), 'text/html');
+    doc.querySelectorAll('script,style,head,meta,link,iframe,object,embed,noscript').forEach(n => n.remove());
+
+    const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const BLOCOS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'SECTION', 'ARTICLE']);
+
+    const percorrer = (pai) => {
+        let out = '';
+        pai.childNodes.forEach(no => {
+            if (no.nodeType === 3) { out += esc(no.nodeValue.replace(/\u00a0/g, ' ')); return; }
+            if (no.nodeType !== 1) return;
+
+            const tag = no.tagName;
+            if (tag === 'BR') { out += '<br>'; return; }
+            if (tag === 'IMG') {
+                const src = no.getAttribute('src') || '';
+                if (/^(data:image\/|https?:\/\/|\/)/i.test(src)) {
+                    out += '<img src="' + src.replace(/"/g, '&quot;') + '" style="max-width:100%;">';
+                }
+                return;
+            }
+
+            let r = percorrer(no);
+            const st = (no.getAttribute('style') || '').toLowerCase();
+
+            if (tag === 'TABLE') return void (out += '<table border="1" style="border-collapse:collapse;">' + r + '</table>');
+            if (tag === 'THEAD' || tag === 'TBODY') return void (out += '<' + tag.toLowerCase() + '>' + r + '</' + tag.toLowerCase() + '>');
+            if (tag === 'TR') return void (out += '<tr>' + r + '</tr>');
+            if (tag === 'TD' || tag === 'TH') return void (out += '<' + tag.toLowerCase() + ' style="padding:4px;">' + r + '</' + tag.toLowerCase() + '>');
+            if (tag === 'UL' || tag === 'OL' || tag === 'LI') return void (out += '<' + tag.toLowerCase() + '>' + r + '</' + tag.toLowerCase() + '>');
+
+            if (r.trim() !== '') {
+                const negrito = (tag === 'B' || tag === 'STRONG') ? !/font-weight:\s*(normal|400)/.test(st) : /font-weight:\s*(bold|[6-9]00)/.test(st);
+                const italico = tag === 'I' || tag === 'EM' || /font-style:\s*italic/.test(st);
+                const sublinhado = tag === 'U' || /text-decoration[^;]*underline/.test(st);
+                const sub = tag === 'SUB' || /vertical-align:\s*sub/.test(st);
+                const sup = tag === 'SUP' || /vertical-align:\s*super/.test(st);
+                if (sub) r = '<sub>' + r + '</sub>';
+                if (sup) r = '<sup>' + r + '</sup>';
+                if (sublinhado) r = '<u>' + r + '</u>';
+                if (italico) r = '<i>' + r + '</i>';
+                if (negrito) r = '<b>' + r + '</b>';
+                if (BLOCOS.has(tag)) r += '<br>';
+            }
+            out += r;
+        });
+        return out;
+    };
+
+    return percorrer(doc.body).replace(/^(\s|<br>)+|(\s|<br>)+$/g, '');
+}
+
+(function instalarColagemLimpaEditor() {
+    if (window.__colagemLimpaEditorInstalada) return;
+    window.__colagemLimpaEditorInstalada = true;
+
+    document.addEventListener('paste', function (ev) {
+        const alvo = ev.target && ev.target.closest ? ev.target.closest('[contenteditable="true"]') : null;
+        if (!alvo || !/^editor-/.test(alvo.id || '')) return;
+
+        const cd = ev.clipboardData;
+        if (!cd) return;
+        const html = cd.getData('text/html');
+        const texto = cd.getData('text/plain') || '';
+        const pareceCodigoHtml = /<\/?[a-z][a-z0-9]*(\s[^>]*)?>/i.test(texto);
+
+        let limpo;
+        if (pareceCodigoHtml) {
+            limpo = limparHtmlColado(texto.replace(/&nbsp;/g, ' '));
+        } else if (html) {
+            limpo = limparHtmlColado(html);
+        } else if (texto) {
+            limpo = texto.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
+        } else {
+            return; // nada de texto (ex.: imagem): deixa o comportamento padrão
+        }
+
+        ev.preventDefault();
+        document.execCommand('insertHTML', false, limpo);
+        // os listeners "input" existentes atualizam questao.pergunta / opcoes / etc.
+        alvo.dispatchEvent(new Event('input', { bubbles: true }));
+    }, true);
+})();
+
 function _isDiscursiva(questao) {
     return questao && questao.tipo === 'discursiva';
 }

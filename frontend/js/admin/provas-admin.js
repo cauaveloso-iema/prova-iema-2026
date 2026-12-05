@@ -10,6 +10,91 @@
 // EDITOR DE QUESTÕES DO ADMIN (independente, não usa arquivos do professor)
 // 🔥 Agora com atribuição de VALOR (peso/nota) por questão
 // ============================================================================
+    // ============================================================================
+    // HTML DE QUESTÃO: limpeza e exibição (compartilhado por editor, preview e telas de prova)
+    // ============================================================================
+    // Converte HTML "sujo" (colado de sites/Word/Docs) em HTML limpo: mantém só
+    // negrito, itálico, sublinhado, sub/sobrescrito, quebras, listas, tabelas e imagens.
+    // Remove style/class/font/span (cores, fontes, tamanhos) e qualquer script.
+    function limparHtmlColado(html) {
+        const doc = new DOMParser().parseFromString(String(html), 'text/html');
+        doc.querySelectorAll('script,style,head,meta,link,iframe,object,embed,noscript').forEach(n => n.remove());
+
+        const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const BLOCOS = new Set(['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE', 'SECTION', 'ARTICLE']);
+
+        const percorrer = (pai) => {
+            let out = '';
+            pai.childNodes.forEach(no => {
+                if (no.nodeType === 3) { out += esc(no.nodeValue.replace(/\u00a0/g, ' ')); return; }
+                if (no.nodeType !== 1) return;
+
+                const tag = no.tagName;
+                if (tag === 'BR') { out += '<br>'; return; }
+                if (tag === 'IMG') {
+                    const src = no.getAttribute('src') || '';
+                    if (/^(data:image\/|https?:\/\/|\/)/i.test(src)) {
+                        out += '<img src="' + src.replace(/"/g, '&quot;') + '" style="max-width:100%;">';
+                    }
+                    return;
+                }
+
+                let r = percorrer(no);
+                const st = (no.getAttribute('style') || '').toLowerCase();
+
+                if (tag === 'TABLE') return void (out += '<table border="1" style="border-collapse:collapse;">' + r + '</table>');
+                if (tag === 'THEAD' || tag === 'TBODY') return void (out += '<' + tag.toLowerCase() + '>' + r + '</' + tag.toLowerCase() + '>');
+                if (tag === 'TR') return void (out += '<tr>' + r + '</tr>');
+                if (tag === 'TD' || tag === 'TH') return void (out += '<' + tag.toLowerCase() + ' style="padding:4px;">' + r + '</' + tag.toLowerCase() + '>');
+                if (tag === 'UL' || tag === 'OL' || tag === 'LI') return void (out += '<' + tag.toLowerCase() + '>' + r + '</' + tag.toLowerCase() + '>');
+
+                if (r.trim() !== '') {
+                    const negrito = (tag === 'B' || tag === 'STRONG') ? !/font-weight:\s*(normal|400)/.test(st) : /font-weight:\s*(bold|[6-9]00)/.test(st);
+                    const italico = tag === 'I' || tag === 'EM' || /font-style:\s*italic/.test(st);
+                    const sublinhado = tag === 'U' || /text-decoration[^;]*underline/.test(st);
+                    const sub = tag === 'SUB' || /vertical-align:\s*sub/.test(st);
+                    const sup = tag === 'SUP' || /vertical-align:\s*super/.test(st);
+                    if (sub) r = '<sub>' + r + '</sub>';
+                    if (sup) r = '<sup>' + r + '</sup>';
+                    if (sublinhado) r = '<u>' + r + '</u>';
+                    if (italico) r = '<i>' + r + '</i>';
+                    if (negrito) r = '<b>' + r + '</b>';
+                    if (BLOCOS.has(tag)) r += '<br>';
+                }
+                out += r;
+            });
+            return out;
+        };
+
+        return percorrer(doc.body).replace(/^(\s|<br>)+|(\s|<br>)+$/g, '');
+    }
+
+    const QUESTAO_REGEX_TAG = /<\/?(?:span|p|div|font|b|strong|i|em|u|sub|sup|br|table|thead|tbody|tr|td|th|ul|ol|li|img|a|h[1-6]|blockquote|section|article)(?=[\s\/>])[^>]*>/i;
+    const QUESTAO_REGEX_TAG_ESCAPADA = /&lt;\/?(?:span|p|div|font|b|strong|i|em|u|sub|sup|br|table|thead|tbody|tr|td|th|ul|ol|li|img|a|h[1-6]|blockquote|section|article)(?=[\s\/]|&gt;)[\s\S]*?&gt;/i;
+
+    // Texto/HTML de questão -> HTML seguro para EXIBIR (mostra imagens e formatação,
+    // nunca o código). Texto simples é escapado e mantém as quebras de linha.
+    function renderQuestaoHtmlAdmin(valor) {
+        let texto = String(valor ?? '');
+        if (!QUESTAO_REGEX_TAG.test(texto) && QUESTAO_REGEX_TAG_ESCAPADA.test(texto)) {
+            const ta = document.createElement('textarea');
+            ta.innerHTML = texto;
+            texto = ta.value;
+        }
+        if (QUESTAO_REGEX_TAG.test(texto)) {
+            if (!/<(p|div|br|li|tr|h[1-6])[\s/>]/i.test(texto)) texto = texto.replace(/\r?\n/g, '<br>');
+            return limparHtmlColado(texto);
+        }
+        return texto.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
+    }
+
+    // Lê um campo editável rico: texto puro se não há formatação, senão o HTML.
+    function lerCampoRicoAdmin(el) {
+        if (!el) return '';
+        if (!el.querySelector('*')) return (el.textContent || '').replace(/\u00a0/g, ' ').trim();
+        return el.innerHTML.trim();
+    }
+
 const EditorAdmin = (function () {
 let provaGerada = null;
 let aoAplicar = () => {};
@@ -27,6 +112,45 @@ function _stripHtml(html) {
     if (!html) return '';
     return String(html).replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
 }
+
+// ============================================
+// COLAGEM LIMPA (Ctrl+V nos editores de pergunta, alternativas, resposta e explicação)
+// Remove estilos/fontes/cores do texto copiado de sites, Word, Docs etc.
+// Se o conteúdo copiado for o CÓDIGO HTML (ex.: <span style="...">texto</span>),
+// ele é convertido em texto formatado em vez de aparecer como código.
+// ============================================
+
+(function instalarColagemLimpaEditor() {
+    if (window.__colagemLimpaEditorInstalada) return;
+    window.__colagemLimpaEditorInstalada = true;
+
+    document.addEventListener('paste', function (ev) {
+        const alvo = ev.target && ev.target.closest ? ev.target.closest('[contenteditable="true"]') : null;
+        if (!alvo || !/^(editor-|edit_pergunta_|edit_disc_pergunta_)/.test(alvo.id || '')) return;
+
+        const cd = ev.clipboardData;
+        if (!cd) return;
+        const html = cd.getData('text/html');
+        const texto = cd.getData('text/plain') || '';
+        const pareceCodigoHtml = /<\/?[a-z][a-z0-9]*(\s[^>]*)?>/i.test(texto);
+
+        let limpo;
+        if (pareceCodigoHtml) {
+            limpo = limparHtmlColado(texto.replace(/&nbsp;/g, ' '));
+        } else if (html) {
+            limpo = limparHtmlColado(html);
+        } else if (texto) {
+            limpo = texto.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
+        } else {
+            return; // nada de texto (ex.: imagem): deixa o comportamento padrão
+        }
+
+        ev.preventDefault();
+        document.execCommand('insertHTML', false, limpo);
+        // os listeners "input" existentes atualizam questao.pergunta / opcoes / etc.
+        alvo.dispatchEvent(new Event('input', { bubbles: true }));
+    }, true);
+})();
 
 function _isDiscursiva(questao) {
     return questao && questao.tipo === 'discursiva';
@@ -2807,6 +2931,10 @@ window.EditorAdmin = EditorAdmin;
                             <i class="fas fa-paper-plane"></i>
                             Publicar Prova
                         </button>
+                        <button class="btn-preview btn-draft" onclick="admin.salvarComoRascunhoAdmin()">
+                            <i class="fas fa-save"></i>
+                            Salvar como Rascunho
+                        </button>
                         <button class="btn-preview btn-edit" onclick="admin.abrirEdicaoQuestoesPreview()">
                             <i class="fas fa-edit"></i>
                             Editar Questões
@@ -3576,6 +3704,11 @@ window.EditorAdmin = EditorAdmin;
 
                 .btn-publish {
                     background: linear-gradient(135deg, #10b981, #059669);
+                    color: white;
+                }
+
+                .btn-draft {
+                    background: linear-gradient(135deg, #6366f1, #4f46e5);
                     color: white;
                 }
 
@@ -4356,7 +4489,7 @@ window.EditorAdmin = EditorAdmin;
                                 <i class="fas fa-pen-fancy"></i> DISCURSIVA • valor ${fmt(valor)} (${fmt(ptsNota)} pt na nota)
                             </span>
                         </div>
-                        <div class="questao-pergunta">${txt(q.pergunta || q.enunciado || '')}</div>
+                        <div class="questao-pergunta">${renderQuestaoHtmlAdmin(q.pergunta || q.enunciado || '')}</div>
 
                         <textarea readonly rows="${q.linhasResposta || 5}"
                             style="width:100%;padding:10px;border:2px dashed #fde68a;border-radius:8px;font-family:inherit;font-size:13px;color:#9ca3af;background:#fffbeb;resize:vertical;margin-top:10px;box-sizing:border-box;"
@@ -4365,7 +4498,7 @@ window.EditorAdmin = EditorAdmin;
                         ${q.respostaEsperada ? `
                             <details style="margin-top:10px;font-size:12px;">
                                 <summary style="cursor:pointer;color:#1e3a8a;font-weight:600;">Ver gabarito esperado</summary>
-                                <div style="margin-top:6px;padding:10px;background:#f9fafb;border-radius:8px;">${txt(q.respostaEsperada)}</div>
+                                <div style="margin-top:6px;padding:10px;background:#f9fafb;border-radius:8px;">${renderQuestaoHtmlAdmin(q.respostaEsperada)}</div>
                             </details>` : ''}
 
                         ${chaves ? `<div style="margin-top:8px;font-size:11px;color:#6b7280;">Palavras-chave: ${chaves}</div>` : ''}
@@ -4387,11 +4520,11 @@ window.EditorAdmin = EditorAdmin;
                             valor ${fmt(valor)} (${fmt(ptsNota)} pt na nota)
                         </span>
                     </div>
-                    <div class="questao-pergunta">${txt(q.pergunta || q.enunciado || '')}</div>
+                    <div class="questao-pergunta">${renderQuestaoHtmlAdmin(q.pergunta || q.enunciado || '')}</div>
                     <div class="opcoes-preview">
                         ${(q.opcoes || []).map((opcao, idx) => `
                             <div class="opcao-preview ${idx === q.respostaCorreta ? 'correta' : ''}">
-                                ${txt(opcao)}
+                                ${renderQuestaoHtmlAdmin(opcao)}
                                 ${idx === q.respostaCorreta ? ' ✓' : ''}
                             </div>
                         `).join('')}
@@ -4625,6 +4758,140 @@ window.EditorAdmin = EditorAdmin;
                 btnPublicar.innerHTML = '<i class="fas fa-paper-plane"></i> Publicar Prova';
                 btnPublicar.disabled = false;
             }
+        }
+    },
+
+    // ============ SALVAR COMO RASCUNHO (igual ao fluxo do professor) ============
+    // Mantém a prova de cada turma como rascunho (não publicada, sem notificar alunos).
+    // Se as questões foram editadas, grava as edições antes.
+    async salvarComoRascunhoAdmin() {
+        const gerada = this.provaGeradaAdmin;
+        if (!gerada?.provasPorTurma?.length || !gerada.provasPorTurma.every(p => p.provaId)) {
+            this.mostrarAlertaAdmin('⚠️ Nenhuma prova válida para salvar', 'info');
+            return;
+        }
+        if (this._publicandoProva) return;
+        this._publicandoProva = true;
+
+        const btnRascunho = document.querySelector('#previewQuestoesAdmin .btn-draft');
+        const btnPublicar = document.querySelector('#previewQuestoesAdmin .btn-publish');
+        const textoOriginal = '<i class="fas fa-save"></i> Salvar como Rascunho';
+        if (btnRascunho) {
+            btnRascunho.innerHTML = `<i class="fas fa-spinner fa-spin"></i> Salvando (${gerada.provasPorTurma.length})...`;
+            btnRascunho.disabled = true;
+        }
+        if (btnPublicar) btnPublicar.disabled = true;
+
+        try {
+            const token = localStorage.getItem('auth_token');
+            const json = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+            const foiEditada = JSON.stringify(gerada.questoes) !== gerada.questoesOriginaisJSON;
+
+            const questoes = (gerada.questoes || []).map(q => {
+                const tipoQ = q.tipo === 'discursiva' ? 'discursiva' : 'multipla_escolha';
+                let valorQ = Number(q.valor);
+                if (!(valorQ > 0) && tipoQ === 'discursiva') valorQ = Number(q.pontuacaoMaxima);
+                if (!(valorQ > 0)) valorQ = tipoQ === 'discursiva' ? 10 : 1;
+
+                const base = {
+                    tipo: tipoQ,
+                    pergunta: q.pergunta,
+                    explicacao: q.explicacao || '',
+                    dificuldade: q.dificuldade || 'media',
+                    valor: valorQ
+                };
+                if (q._id && !String(q._id).startsWith('temp-')) base._id = q._id;
+                if (q.contexto) base.contexto = q.contexto;
+                if (q.imagens) base.imagens = q.imagens;
+                if (q.tags) base.tags = q.tags;
+                if (q.temLatex) base.temLatex = true;
+
+                if (base.tipo === 'discursiva') {
+                    base.respostaEsperada = q.respostaEsperada || '';
+                    base.palavrasChave = q.palavrasChave || [];
+                    base.pontuacaoMaxima = valorQ;
+                    base.linhasResposta = q.linhasResposta ?? 8;
+                } else {
+                    base.opcoes = q.opcoes;
+                    base.respostaCorreta = q.respostaCorreta;
+                }
+                return base;
+            });
+
+            // true só se o servidor responder JSON com success
+            const chamar = async (url, opcoes) => {
+                try {
+                    const r = await fetch(url, opcoes);
+                    const d = await r.json();
+                    return r.ok && d.success === true;
+                } catch (err) {
+                    console.warn(`⚠️ Falha em ${url}:`, err.message);
+                    return false;
+                }
+            };
+
+            const sucessos = [];
+            const falhas = [];
+
+            for (const p of gerada.provasPorTurma) {
+                if (foiEditada) {
+                    const salvou = await chamar(`/api/provas/${p.provaId}/questoes`, {
+                        method: 'PUT', headers: json, body: JSON.stringify({ questoes })
+                    });
+                    if (!salvou) { falhas.push(p); continue; }
+                }
+
+                const ok = await chamar(`/api/provas/${p.provaId}`, {
+                    method: 'PUT', headers: json,
+                    body: JSON.stringify({ publicada: false, cancelada: false })
+                });
+                (ok ? sucessos : falhas).push(p);
+            }
+
+            if (sucessos.length === 0) {
+                throw new Error('Não foi possível salvar o rascunho em nenhuma turma');
+            }
+
+            if (falhas.length > 0) {
+                // Mantém só as que falharam: clicar de novo tenta apenas elas
+                gerada.provasPorTurma = falhas;
+                gerada.id = falhas[0].provaId;
+                this.mostrarAlertaAdmin(
+                    `⚠️ Rascunho salvo em ${sucessos.length} turma(s). Falhou em: ${falhas.map(f => f.turmaNome).join(', ')}. Clique em Salvar como Rascunho para tentar de novo.`,
+                    'error'
+                );
+                return;
+            }
+
+            this.mostrarAlertaAdmin(`✅ ${sucessos.length} prova(s) salva(s) como Rascunho! Acesse em Provas.`, 'success');
+
+            document.getElementById('formNovaProvaAdmin')?.reset();
+            this.renderizarTurmasDoProfessor();
+            const preview = document.getElementById('previewQuestoesAdmin');
+            if (preview) preview.style.display = 'none';
+
+            this.anexosAdmin = [];
+            this.arquivosParaUploadAdmin = [];
+            this.atualizarListaAnexosAdmin();
+            this.provaGeradaAdmin = null;
+
+            ['step1', 'step2', 'step3', 'step4'].forEach(id =>
+                document.getElementById(id)?.classList.toggle('active', id === 'step1'));
+
+            setTimeout(() => {
+                this.switchSection('provas');
+                this.loadProvas();
+            }, 1500);
+
+        } catch (error) {
+            console.error('❌ Erro ao salvar rascunho:', error);
+            this.mostrarAlertaAdmin('❌ ' + error.message, 'error');
+
+        } finally {
+            this._publicandoProva = false;
+            if (btnRascunho) { btnRascunho.innerHTML = textoOriginal; btnRascunho.disabled = false; }
+            if (btnPublicar) btnPublicar.disabled = false;
         }
     },
 
@@ -5213,7 +5480,7 @@ window.EditorAdmin = EditorAdmin;
                                 return `
                                     <div style="margin-bottom: 15px; padding: 12px; background: #fffbeb; border-radius: 6px; border-left: 3px solid #f59e0b;">
                                         <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px;">
-                                            <strong>${idx + 1}. ${esc(q.pergunta)}</strong>
+                                            <strong>${idx + 1}. ${renderQuestaoHtmlAdmin(q.pergunta)}</strong>
                                             ${badges}
                                         </div>
                                         ${q.respostaEsperada ? `
@@ -5221,11 +5488,11 @@ window.EditorAdmin = EditorAdmin;
                                                 <summary style="cursor:pointer;color:#1e3a8a;font-weight:600;">
                                                     <i class="fas fa-check-double"></i> Ver gabarito esperado
                                                 </summary>
-                                                <div style="margin-top:6px;padding:10px;background:#fff;border-radius:6px;white-space:pre-wrap;">${esc(q.respostaEsperada)}</div>
+                                                <div style="margin-top:6px;padding:10px;background:#fff;border-radius:6px;white-space:pre-wrap;">${renderQuestaoHtmlAdmin(q.respostaEsperada)}</div>
                                             </details>
                                         ` : ''}
                                         ${chaves ? `<div style="margin-top:8px;font-size:0.75rem;color:#6b7280;"><strong>Palavras-chave:</strong> ${chaves}</div>` : ''}
-                                        ${q.explicacao ? `<div style="margin-top:8px;font-size:0.8rem;color:#6b7280;"><em>${esc(q.explicacao)}</em></div>` : ''}
+                                        ${q.explicacao ? `<div style="margin-top:8px;font-size:0.8rem;color:#6b7280;"><em>${renderQuestaoHtmlAdmin(q.explicacao)}</em></div>` : ''}
                                     </div>
                                 `;
                             }
@@ -5234,17 +5501,17 @@ window.EditorAdmin = EditorAdmin;
                             return `
                                 <div style="margin-bottom: 15px; padding: 10px; background: #f8f9fa; border-radius: 6px;">
                                     <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px;">
-                                        <strong>${idx + 1}. ${esc(q.pergunta)}</strong>
+                                        <strong>${idx + 1}. ${renderQuestaoHtmlAdmin(q.pergunta)}</strong>
                                         ${badges}
                                     </div>
                                     <div style="margin-top: 8px; font-size: 0.9rem;">
                                         ${(q.opcoes || []).map((opcao, optIdx) => `
                                             <div style="padding: 3px 0; ${optIdx === q.respostaCorreta ? 'color: #198754; font-weight: 500;' : ''}">
-                                                ${esc(opcao)} ${optIdx === q.respostaCorreta ? ' ✓' : ''}
+                                                ${renderQuestaoHtmlAdmin(opcao)} ${optIdx === q.respostaCorreta ? ' ✓' : ''}
                                             </div>
                                         `).join('')}
                                     </div>
-                                    ${q.explicacao ? `<div style="margin-top:8px;font-size:0.8rem;color:#6b7280;"><em>${esc(q.explicacao)}</em></div>` : ''}
+                                    ${q.explicacao ? `<div style="margin-top:8px;font-size:0.8rem;color:#6b7280;"><em>${renderQuestaoHtmlAdmin(q.explicacao)}</em></div>` : ''}
                                 </div>
                             `;
                         }).join('')}
@@ -6901,8 +7168,8 @@ window.EditorAdmin = EditorAdmin;
                                                     <label style="display: block; font-size: 0.8rem; color: #64748b; margin-bottom: 5px;">
                                                         <i class="fas fa-question-circle"></i> Pergunta
                                                     </label>
-                                                    <textarea id="edit_disc_pergunta_${idx}" rows="3"
-                                                        style="width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; resize: vertical; box-sizing: border-box;">${esc(q.pergunta || '')}</textarea>
+                                                    <div id="edit_disc_pergunta_${idx}" contenteditable="true"
+                                                        style="width: 100%; min-height: 60px; max-height: 420px; overflow-y: auto; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; line-height: 1.4; box-sizing: border-box; background: white; outline: none;">${renderQuestaoHtmlAdmin(q.pergunta || '')}</div>
                                                 </div>
  
                                                 <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px; margin-bottom: 15px;">
@@ -6982,8 +7249,8 @@ window.EditorAdmin = EditorAdmin;
                                                 <label style="display: block; font-size: 0.8rem; color: #64748b; margin-bottom: 5px;">
                                                     <i class="fas fa-question-circle"></i> Pergunta
                                                 </label>
-                                                <textarea id="edit_pergunta_${idx}" rows="2"
-                                                    style="width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; resize: vertical; box-sizing: border-box;">${esc(q.pergunta || '')}</textarea>
+                                                <div id="edit_pergunta_${idx}" contenteditable="true"
+                                                    style="width: 100%; min-height: 48px; max-height: 420px; overflow-y: auto; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; line-height: 1.4; box-sizing: border-box; background: white; outline: none;">${renderQuestaoHtmlAdmin(q.pergunta || '')}</div>
                                             </div>
  
                                             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px;">
@@ -7195,7 +7462,7 @@ window.EditorAdmin = EditorAdmin;
  
                 // ---------- DISCURSIVA ----------
                 if (isDisc) {
-                    const pergunta = document.getElementById(`edit_disc_pergunta_${i}`)?.value || '';
+                    const pergunta = lerCampoRicoAdmin(document.getElementById(`edit_disc_pergunta_${i}`));
                     let linhasResposta = parseInt(
                         document.getElementById(`edit_disc_linhas_${i}`)?.value
                     );
@@ -7226,7 +7493,7 @@ window.EditorAdmin = EditorAdmin;
                 }
  
                 // ---------- MÚLTIPLA ESCOLHA ----------
-                const pergunta = document.getElementById(`edit_pergunta_${i}`)?.value || '';
+                const pergunta = lerCampoRicoAdmin(document.getElementById(`edit_pergunta_${i}`));
                 const explicacao = document.getElementById(`edit_explicacao_${i}`)?.value || '';
  
                 let respostaCorretaOriginal = 0;

@@ -3,6 +3,18 @@
 // por isso este arquivo precisa ser carregado ANTES dele.
 'use strict';
 
+// Exibição/edição de HTML de questão (imagem colada, negrito etc.).
+// As funções reais vêm do provas-criar.js (window.renderQuestaoHtmlAdmin / lerCampoRicoAdmin);
+// sem ele, cai no comportamento antigo (texto escapado).
+const _paRenderQuestao = (valor) => (typeof window.renderQuestaoHtmlAdmin === 'function')
+    ? window.renderQuestaoHtmlAdmin(valor)
+    : String(valor ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
+const _paLerCampoRico = (el) => {
+    if (!el) return '';
+    if (typeof window.lerCampoRicoAdmin === 'function') return window.lerCampoRicoAdmin(el);
+    return (el.value ?? el.textContent ?? '');
+};
+
 window.__adminSimplesMixins = window.__adminSimplesMixins || {};
 window.__adminSimplesMixins['provas-acoes'] = {
     editarProvaSimples(provaId) {
@@ -331,7 +343,7 @@ window.__adminSimplesMixins['provas-acoes'] = {
                                 return `
                                     <div style="margin-bottom: 15px; padding: 12px; background: #fffbeb; border-radius: 6px; border-left: 3px solid #f59e0b;">
                                         <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px;">
-                                            <strong>${idx + 1}. ${esc(q.pergunta)}</strong>
+                                            <strong>${idx + 1}. ${_paRenderQuestao(q.pergunta)}</strong>
                                             ${badges}
                                         </div>
                                         ${q.respostaEsperada ? `
@@ -339,11 +351,11 @@ window.__adminSimplesMixins['provas-acoes'] = {
                                                 <summary style="cursor:pointer;color:#1e3a8a;font-weight:600;">
                                                     <i class="fas fa-check-double"></i> Ver gabarito esperado
                                                 </summary>
-                                                <div style="margin-top:6px;padding:10px;background:#fff;border-radius:6px;white-space:pre-wrap;">${esc(q.respostaEsperada)}</div>
+                                                <div style="margin-top:6px;padding:10px;background:#fff;border-radius:6px;white-space:pre-wrap;">${_paRenderQuestao(q.respostaEsperada)}</div>
                                             </details>
                                         ` : ''}
                                         ${chaves ? `<div style="margin-top:8px;font-size:0.75rem;color:#6b7280;"><strong>Palavras-chave:</strong> ${chaves}</div>` : ''}
-                                        ${q.explicacao ? `<div style="margin-top:8px;font-size:0.8rem;color:#6b7280;"><em>${esc(q.explicacao)}</em></div>` : ''}
+                                        ${q.explicacao ? `<div style="margin-top:8px;font-size:0.8rem;color:#6b7280;"><em>${_paRenderQuestao(q.explicacao)}</em></div>` : ''}
                                     </div>
                                 `;
                             }
@@ -352,17 +364,17 @@ window.__adminSimplesMixins['provas-acoes'] = {
                             return `
                                 <div style="margin-bottom: 15px; padding: 10px; background: #f8f9fa; border-radius: 6px;">
                                     <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px;">
-                                        <strong>${idx + 1}. ${esc(q.pergunta)}</strong>
+                                        <strong>${idx + 1}. ${_paRenderQuestao(q.pergunta)}</strong>
                                         ${badges}
                                     </div>
                                     <div style="margin-top: 8px; font-size: 0.9rem;">
                                         ${(q.opcoes || []).map((opcao, optIdx) => `
                                             <div style="padding: 3px 0; ${optIdx === q.respostaCorreta ? 'color: #198754; font-weight: 500;' : ''}">
-                                                ${esc(opcao)} ${optIdx === q.respostaCorreta ? ' ✓' : ''}
+                                                ${_paRenderQuestao(opcao)} ${optIdx === q.respostaCorreta ? ' ✓' : ''}
                                             </div>
                                         `).join('')}
                                     </div>
-                                    ${q.explicacao ? `<div style="margin-top:8px;font-size:0.8rem;color:#6b7280;"><em>${esc(q.explicacao)}</em></div>` : ''}
+                                    ${q.explicacao ? `<div style="margin-top:8px;font-size:0.8rem;color:#6b7280;"><em>${_paRenderQuestao(q.explicacao)}</em></div>` : ''}
                                 </div>
                             `;
                         }).join('')}
@@ -631,8 +643,8 @@ window.__adminSimplesMixins['provas-acoes'] = {
                                                     <label style="display: block; font-size: 0.8rem; color: #64748b; margin-bottom: 5px;">
                                                         <i class="fas fa-question-circle"></i> Pergunta
                                                     </label>
-                                                    <textarea id="edit_disc_pergunta_${idx}" rows="3"
-                                                        style="width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; resize: vertical; box-sizing: border-box;">${esc(q.pergunta || '')}</textarea>
+                                                    <div id="<built-in function id>" contenteditable="true"
+                                                    style="width: 100%; min-height: 60px; max-height: 420px; overflow-y: auto; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; line-height: 1.4; box-sizing: border-box; background: white; outline: none;">${_paRenderQuestao(q.pergunta || '')}</div>
                                                 </div>
 
                                                 <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px; margin-bottom: 15px;">
@@ -712,8 +724,8 @@ window.__adminSimplesMixins['provas-acoes'] = {
                                                 <label style="display: block; font-size: 0.8rem; color: #64748b; margin-bottom: 5px;">
                                                     <i class="fas fa-question-circle"></i> Pergunta
                                                 </label>
-                                                <textarea id="edit_pergunta_${idx}" rows="2"
-                                                    style="width: 100%; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; resize: vertical; box-sizing: border-box;">${esc(q.pergunta || '')}</textarea>
+                                                <div id="<built-in function id>" contenteditable="true"
+                                                    style="width: 100%; min-height: 48px; max-height: 420px; overflow-y: auto; padding: 10px 12px; border: 2px solid #e2e8f0; border-radius: 8px; font-size: 0.9rem; line-height: 1.4; box-sizing: border-box; background: white; outline: none;">${_paRenderQuestao(q.pergunta || '')}</div>
                                             </div>
 
                                             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px;">
@@ -879,7 +891,7 @@ window.__adminSimplesMixins['provas-acoes'] = {
 
                 // ---------- DISCURSIVA ----------
                 if (isDisc) {
-                    const pergunta = document.getElementById(`edit_disc_pergunta_${i}`)?.value || '';
+                    const pergunta = _paLerCampoRico(document.getElementById(`edit_disc_pergunta_${i}`));
                     let linhasResposta = parseInt(
                         document.getElementById(`edit_disc_linhas_${i}`)?.value
                     );
@@ -910,7 +922,7 @@ window.__adminSimplesMixins['provas-acoes'] = {
                 }
 
                 // ---------- MÚLTIPLA ESCOLHA ----------
-                const pergunta = document.getElementById(`edit_pergunta_${i}`)?.value || '';
+                const pergunta = _paLerCampoRico(document.getElementById(`edit_pergunta_${i}`));
                 const explicacao = document.getElementById(`edit_explicacao_${i}`)?.value || '';
 
                 let respostaCorretaOriginal = 0;
