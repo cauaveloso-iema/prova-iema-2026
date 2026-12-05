@@ -322,11 +322,20 @@
             const ativa = b.ativo !== false;
             const nomeEsc = this.escapeHtmlAdmin(b.userNome);
 
+            // Foto de perfil (quando existir). Se falhar ao carregar, volta para a inicial.
+            const fotoBruta = b.fotoPerfil || b.userFoto || b.userFotoPerfil || b.user?.fotoPerfil || '';
+            const fotoUrl = fotoBruta && /^(\/|https?:\/\/|data:image\/)/.test(fotoBruta) ? fotoBruta : '';
+            const avatarHtml = fotoUrl
+                ? `<img src="${this.escapeHtmlAdmin(fotoUrl)}" alt="${nomeEsc}" data-inicial="${this.escapeHtmlAdmin(inicial)}"
+                        style="width:100%;height:100%;object-fit:cover;border-radius:50%;display:block;"
+                        onerror="this.parentNode.textContent=this.dataset.inicial;">`
+                : this.escapeHtmlAdmin(inicial);
+
             return `
                 <tr>
                     <td data-label="Usuário">
                         <div class="bio-user-cell">
-                            <div class="bio-user-avatar">${this.escapeHtmlAdmin(inicial)}</div>
+                            <div class="bio-user-avatar" style="overflow:hidden;">${avatarHtml}</div>
                             <div class="bio-user-info">
                                 <strong>${nomeEsc}</strong>
                                 <small title="${this.escapeHtmlAdmin(String(b.userId))}">
