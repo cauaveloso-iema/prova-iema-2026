@@ -20,6 +20,41 @@ Object.assign(window.AeeModule, {
     },
 
     // ============================================================================
+    // 🔥 ANÁLISE DA PROVA — mesma regra da impressão (provas-impressao-html.js)
+    // Prova ADAPTADA = TODAS as questões objetivas têm exatamente 3 alternativas
+    // (discursivas não contam). As flags da prova só valem quando não há objetiva
+    // para analisar. Assim o aviso do modal bate com o que será impresso, mesmo
+    // depois de a prova ter sido editada.
+    // ============================================================================
+    _analisarProvaAEE(prova, questoes) {
+        const letras = 10;
+        const itens = (Array.isArray(questoes) ? questoes : []).map((q, i) => {
+            q = q || {};
+            const candidatos = [q.opcoes, q.options, q.alternativas, q.alternatives];
+            let brutas = candidatos.find(c => (Array.isArray(c) && c.length > 0) || (typeof c === 'string' && c.trim())) || [];
+            if (typeof brutas === 'string') brutas = brutas.split('\n');
+            const opcoes = brutas.map(op => {
+                if (op === null || op === undefined) return '';
+                if (typeof op === 'object') return String(op.texto ?? op.text ?? op.descricao ?? op.conteudo ?? op.label ?? '').trim();
+                return String(op).trim();
+            }).slice(0, letras);
+            while (opcoes.length > 0 && opcoes[opcoes.length - 1] === '') opcoes.pop();
+
+            const tipoTxt = (q.tipo || q.tipoQuestao || '').toString().toLowerCase();
+            const tipoDiscursivo = ['discursiva', 'dissertativa', 'aberta'].includes(tipoTxt);
+            const tipoObjetivo = ['multipla_escolha', 'multipla escolha', 'objetiva', 'enem'].includes(tipoTxt);
+            const discursiva = tipoDiscursivo || (opcoes.length === 0 && !tipoObjetivo);
+            return { numero: i + 1, tipo: discursiva ? 'discursiva' : 'objetiva', opcoes: discursiva ? [] : opcoes };
+        });
+        const objetivas = itens.filter(i => i.tipo === 'objetiva');
+        const comOpcoes = objetivas.filter(i => i.opcoes.length > 0);
+        const isAdaptada = comOpcoes.length > 0
+            ? comOpcoes.every(i => i.opcoes.length === 3)
+            : (prova?.tipoProva === 'adaptada' || prova?.adaptada === true || prova?.tipo === 'adaptada');
+        return { itens, objetivas, discursivas: itens.filter(i => i.tipo === 'discursiva'), isAdaptada };
+    },
+
+    // ============================================================================
     // 🔥 BAIXAR / IMPRIMIR PROVA - Idêntico ao admin (com fallback de QR Code)
     // ============================================================================
     async baixarImprimirProva(provaId) {
@@ -63,7 +98,10 @@ Object.assign(window.AeeModule, {
             if (!data.success) throw new Error(data.error || 'Erro ao carregar prova');
 
             const prova = data.prova;
-            const questoes = data.questoes || [];
+            // Usa sempre as questões como estão salvas agora (inclui edições)
+            const questoes = (Array.isArray(data.questoes) && data.questoes.length > 0)
+                ? data.questoes
+                : (Array.isArray(prova?.questoes) ? prova.questoes : []);
 
             // 🔥 QR Code: tenta gerar, mas SILENCIOSAMENTE continua se falhar
             let qrCodeDataUrl = '';
@@ -410,8 +448,8 @@ Object.assign(window.AeeModule, {
             justify-content: center;
         `;
 
-        const { prova } = window.provaParaImpressao;
-        const isAdaptada = prova?.tipoProva === 'adaptada' || prova?.adaptada === true || prova?.tipo === 'adaptada';
+        const { prova, questoes } = window.provaParaImpressao;
+        const isAdaptada = this._analisarProvaAEE(prova, questoes).isAdaptada;
 
         modal.innerHTML = `
             <div class="modal-content" style="max-width: 580px; width: 90%; background: white; border-radius: 24px; padding: 0; max-height: 90vh; overflow-y: auto;">
