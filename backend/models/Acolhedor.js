@@ -79,6 +79,19 @@ AcolhedorSchema.index({ turma: 1, status: 1 });
 AcolhedorSchema.index({ curso: 1, status: 1 });
 AcolhedorSchema.index({ status: 1, createdAt: -1 });
 AcolhedorSchema.index({ nomeCompleto: 'text', turma: 'text', curso: 'text' });
+AcolhedorSchema.index({ dataNascimento: 1, status: 1 });
+AcolhedorSchema.index({ matricula: 1, status: 1 });
+
+// Travas únicas no banco: um mesmo aluno não pode ter duas inscrições ATIVAS
+// (pendente ou aprovada), mesmo com envios simultâneos. Rejeitadas/canceladas não contam.
+AcolhedorSchema.index(
+  { alunoId: 1 },
+  { unique: true, name: 'unico_aluno_pendente', partialFilterExpression: { alunoId: { $type: 'objectId' }, status: 'pendente' } }
+);
+AcolhedorSchema.index(
+  { alunoId: 1 },
+  { unique: true, name: 'unico_aluno_aprovado', partialFilterExpression: { alunoId: { $type: 'objectId' }, status: 'aprovado' } }
+);
 
 // Estáticos
 AcolhedorSchema.statics.jaInscrito = async function(alunoId) {
@@ -87,6 +100,42 @@ AcolhedorSchema.statics.jaInscrito = async function(alunoId) {
     alunoId,
     status: { $in: ['pendente', 'aprovado'] }
   });
+};
+
+// Normaliza texto: sem acentos, sem espaços repetidos, minúsculo
+AcolhedorSchema.statics.normalizarTexto = function(texto) {
+  return String(texto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+};
+
+// Procura inscrição ATIVA (pendente/aprovada) do mesmo aluno.
+// Retorna { registro, motivo } ('aluno' | 'matricula' | 'nome') ou null.
+AcolhedorSchema.statics.buscarDuplicada = async function({ alunoId, nomeCompleto, dataNascimento, matricula }) {
+  const ativos = { $in: ['pendente', 'aprovado'] };
+
+  if (alunoId) {
+    const r = await this.findOne({ alunoId, status: ativos });
+    if (r) return { registro: r, motivo: 'aluno' };
+  }
+
+  const matr = String(matricula || '').trim();
+  if (matr) {
+    const r = await this.findOne({ matricula: matr, status: ativos });
+    if (r) return { registro: r, motivo: 'matricula' };
+  }
+
+  if (nomeCompleto && dataNascimento) {
+    const alvo = this.normalizarTexto(nomeCompleto);
+    const candidatos = await this.find({ dataNascimento, status: ativos }).select('nomeCompleto status').lean();
+    const r = candidatos.find(c => this.normalizarTexto(c.nomeCompleto) === alvo);
+    if (r) return { registro: r, motivo: 'nome' };
+  }
+
+  return null;
 };
 
 AcolhedorSchema.statics.getStatusLabel = function(status) {

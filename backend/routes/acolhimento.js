@@ -215,15 +215,12 @@ router.post('/publico/inscrever', rateLimit(5, 5), async (req, res) => {
       }
     }
 
-    if (alunoId) {
-      const ja = await Acolhedor.jaInscrito(alunoId);
-      if (ja) return res.status(400).json({ success: false, error: `Você já possui uma inscrição (${Acolhedor.getStatusLabel(ja.status)}).` });
-    } else {
-      const jaNome = await Acolhedor.findOne({
-        nomeCompleto: { $regex: new RegExp(`^${nomeCompleto.trim()}$`, 'i') },
-        dataNascimento: dataNasc, turma, status: { $in: ['pendente', 'aprovado'] }
-      });
-      if (jaNome) return res.status(400).json({ success: false, error: 'Já existe uma inscrição com esses dados.' });
+    const dup = await Acolhedor.buscarDuplicada({ alunoId, nomeCompleto, dataNascimento: dataNasc, matricula });
+    if (dup) {
+      const msg = dup.motivo === 'aluno'
+        ? `Você já possui uma inscrição (${Acolhedor.getStatusLabel(dup.registro.status)}).`
+        : 'Já existe uma inscrição com esses dados.';
+      return res.status(400).json({ success: false, error: msg });
     }
 
     const acolhedor = new Acolhedor({
@@ -242,6 +239,9 @@ router.post('/publico/inscrever', rateLimit(5, 5), async (req, res) => {
     await acolhedor.save();
     res.json({ success: true, message: 'Inscrição enviada!', acolhedor: { id: acolhedor._id, nomeCompleto: acolhedor.nomeCompleto, turma: acolhedor.turma, curso: acolhedor.curso, status: acolhedor.status, createdAt: acolhedor.createdAt } });
   } catch (error) {
+    if (error && error.code === 11000) {
+      return res.status(400).json({ success: false, error: 'Já existe uma inscrição para este aluno.' });
+    }
     console.error('Erro ao inscrever:', error);
     res.status(500).json({ success: false, error: 'Erro ao processar inscrição.' });
   }
@@ -340,9 +340,9 @@ router.post('/', authenticateToken, verificarProtagonismo, async (req, res) => {
     const dataNasc = new Date(dataNascimento);
     if (isNaN(dataNasc.getTime())) return res.status(400).json({ success: false, error: 'Data inválida.' });
 
-    if (alunoId) {
-      const ja = await Acolhedor.jaInscrito(alunoId);
-      if (ja) return res.status(400).json({ success: false, error: `Este aluno já possui inscrição (${Acolhedor.getStatusLabel(ja.status)}).` });
+    const dup = await Acolhedor.buscarDuplicada({ alunoId, nomeCompleto, dataNascimento: dataNasc, matricula });
+    if (dup) {
+      return res.status(400).json({ success: false, error: `Este aluno já possui inscrição (${Acolhedor.getStatusLabel(dup.registro.status)}).` });
     }
 
     const acolhedor = new Acolhedor({
@@ -361,6 +361,9 @@ router.post('/', authenticateToken, verificarProtagonismo, async (req, res) => {
     await acolhedor.save();
     res.json({ success: true, message: 'Acolhedor cadastrado', acolhedor });
   } catch (error) {
+    if (error && error.code === 11000) {
+      return res.status(400).json({ success: false, error: 'Este aluno já possui inscrição.' });
+    }
     res.status(500).json({ success: false, error: error.message });
   }
 });
