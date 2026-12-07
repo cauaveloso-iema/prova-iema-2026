@@ -113,30 +113,47 @@ const MODELS_PATH = process.env.FACE_MODELS_PATH ||
 let modelsLoaded = false;
 let modelsLoading = null;
 
+// Cada modelo = 1 arquivo de configuração (manifesto) + 1 arquivo .bin de pesos.
+// Dependendo da versão do pacote, o manifesto se chama "<nome>.json" ou
+// "<nome>-weights_manifest.json"; aceitamos os dois.
+const MODELOS_NECESSARIOS = [
+    'tiny_face_detector_model',
+    'face_landmark_68_model',
+    'face_recognition_model'
+];
+
+function manifestoDoModelo(nome) {
+    const candidatos = [`${nome}-weights_manifest.json`, `${nome}.json`];
+    return candidatos.find(c => fs.existsSync(path.join(MODELS_PATH, c))) || null;
+}
+
 function verificarArquivosModelos() {
-    const arquivosNecessarios = [
-        'tiny_face_detector_model.json',
-        'tiny_face_detector_model.bin',
-        'face_landmark_68_model.json',
-        'face_landmark_68_model.bin',
-        'face_recognition_model.json',
-        'face_recognition_model.bin'
-    ];
-    return arquivosNecessarios.filter(a => !fs.existsSync(path.join(MODELS_PATH, a)));
+    const faltando = [];
+    for (const nome of MODELOS_NECESSARIOS) {
+        if (!manifestoDoModelo(nome)) faltando.push(`${nome}(.json|-weights_manifest.json)`);
+        if (!fs.existsSync(path.join(MODELS_PATH, `${nome}.bin`))) faltando.push(`${nome}.bin`);
+    }
+    return faltando;
 }
 
 async function carregarModelosInterno() {
     const faltando = verificarArquivosModelos();
     if (faltando.length > 0) {
+        let conteudo = '(pasta inexistente)';
+        try { conteudo = fs.readdirSync(MODELS_PATH).join(', '); } catch (_) { /* ignora */ }
         logger.error('❌ Arquivos de modelo ausentes em ' + MODELS_PATH + ': ' + faltando.join(', '));
+        logger.error('   Conteúdo da pasta: ' + conteudo);
         return false;
     }
     try {
         await faceapi.tf.setBackend('tensorflow');
         await faceapi.tf.ready();
-        await faceapi.nets.tinyFaceDetector.loadFromDisk(MODELS_PATH);
-        await faceapi.nets.faceLandmark68Net.loadFromDisk(MODELS_PATH);
-        await faceapi.nets.faceRecognitionNet.loadFromDisk(MODELS_PATH);
+
+        // Passa o caminho do manifesto explicitamente (funciona com qualquer um dos nomes)
+        const caminho = (nome) => path.join(MODELS_PATH, manifestoDoModelo(nome));
+        await faceapi.nets.tinyFaceDetector.loadFromDisk(caminho('tiny_face_detector_model'));
+        await faceapi.nets.faceLandmark68Net.loadFromDisk(caminho('face_landmark_68_model'));
+        await faceapi.nets.faceRecognitionNet.loadFromDisk(caminho('face_recognition_model'));
 
         // Aquecimento: a 1ª inferência é a mais lenta
         const t0 = Date.now();
