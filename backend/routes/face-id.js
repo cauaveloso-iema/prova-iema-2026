@@ -295,6 +295,65 @@ function calcularYaw(landmarks) {
     return (pts[30].x - pts[0].x) / largura - 0.5;
 }
 
+/**
+ * Detecta rosto + landmarks + descriptor. Se a 1ª tentativa não achar nada, tenta outras
+ * configurações (tensor em float, detector maior, limiar menor) antes de desistir.
+ */
+async function detectarRostosComFallback(img) {
+    const tentativas = [
+        { inputSize: CADASTRO.DET_INPUT_SIZE, scoreThreshold: 0.4, float: false },
+        { inputSize: CADASTRO.DET_INPUT_SIZE, scoreThreshold: 0.3, float: true },
+        { inputSize: 320, scoreThreshold: 0.3, float: false },
+        { inputSize: 416, scoreThreshold: 0.25, float: true }
+    ];
+
+    for (let i = 0; i < tentativas.length; i++) {
+        const t = tentativas[i];
+        const entrada = t.float ? img.toFloat() : img;
+        try {
+            const r = await faceapi
+                .detectAllFaces(entrada, new faceapi.TinyFaceDetectorOptions({ inputSize: t.inputSize, scoreThreshold: t.scoreThreshold }))
+                .withFaceLandmarks()
+                .withFaceDescriptors();
+            if (r.length > 0) {
+                if (i > 0) logger.info(`ℹ️ Rosto achado só na tentativa ${i + 1} (inputSize ${t.inputSize}, limiar ${t.scoreThreshold}, float ${t.float})`);
+                return r;
+            }
+        } finally {
+            if (t.float) entrada.dispose();
+        }
+    }
+    return [];
+}
+
+let ultimoDiagnostico = 0;
+/** Quando nenhuma tentativa acha rosto, registra no log o que o servidor "enxergou" (no máx. 1x/20 s). */
+async function diagnosticarSemRosto(img) {
+    if (Date.now() - ultimoDiagnostico < 20000) return;
+    ultimoDiagnostico = Date.now();
+    try {
+        const f = img.toFloat();
+        const stats = {
+            min: f.min().dataSync()[0],
+            max: f.max().dataSync()[0],
+            media: f.mean().dataSync()[0]
+        };
+        f.dispose();
+        logger.info(`🧪 SEM_ROSTO → tensor shape=[${img.shape}] dtype=${img.dtype} min=${stats.min} max=${stats.max} média=${stats.media.toFixed(1)}`);
+
+        for (const [inputSize, thr] of [[160, 0.1], [224, 0.1], [320, 0.1], [416, 0.1]]) {
+            const det = await faceapi.detectAllFaces(img, new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: thr }));
+            logger.info(`   detector ${inputSize}/${thr}: ${det.length} caixa(s) ${det.slice(0, 3).map(d => `score=${d.score.toFixed(2)} larg=${Math.round(d.box.width)}`).join(' | ')}`);
+        }
+        const comLm = await faceapi
+            .detectAllFaces(img, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.1 }))
+            .withFaceLandmarks();
+        logger.info(`   com landmarks: ${comLm.length} rosto(s)`);
+    } catch (e) {
+        logger.info('🧪 Falha no diagnóstico: ' + e.message);
+    }
+}
+
 async function analisarFrameCadastro(base64) {
     const img = carregarImagemBase64(base64);
     try {
@@ -305,17 +364,12 @@ async function analisarFrameCadastro(base64) {
 }
 
 async function analisarImagemCadastro(img, base64) {
-    const options = new faceapi.TinyFaceDetectorOptions({
-        inputSize: CADASTRO.DET_INPUT_SIZE,
-        scoreThreshold: 0.4
-    });
+    const resultados = await detectarRostosComFallback(img);
 
-    const resultados = await faceapi
-        .detectAllFaces(img, options)
-        .withFaceLandmarks()
-        .withFaceDescriptors();
-
-    if (resultados.length === 0) return { ok: false, codigo: 'SEM_ROSTO' };
+    if (resultados.length === 0) {
+        await diagnosticarSemRosto(img);
+        return { ok: false, codigo: 'SEM_ROSTO' };
+    }
 
     const area = (r) => r.detection.box.width * r.detection.box.height;
     resultados.sort((a, b) => area(b) - area(a));
