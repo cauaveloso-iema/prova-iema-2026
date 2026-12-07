@@ -4,6 +4,7 @@
     <!-- PWA Meta Tags -->
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#0d6efd">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="EducaPleno">
@@ -135,7 +136,7 @@
             LUZ_MAX: 210,
             MOV_MAX: 0.035,            // deslocamento entre detecções
 
-            TIMEOUT_ENVIO: 25000
+            TIMEOUT_ENVIO: 90000   // o servidor pode levar de 10 a 60 s analisando as imagens
         };
 
         const MODO_ATUALIZAR = new URLSearchParams(location.search).has('atualizar');
@@ -560,9 +561,10 @@
             setCirculo('ok');
             setProgresso(100);
             setBadge('Enviando');
-            setInstrucao('📤 Enviando seu cadastro...');
+            setInstrucao('📤 Enviando seu cadastro...', 'Pode levar até 1 minuto. Não feche esta tela.');
             setChecklist(null);
             qualityIndicator.textContent = '📤 Validando as imagens no servidor...';
+
             await enviar(estado.frames.slice());
         }
 
@@ -605,6 +607,8 @@
         async function enviar(frames) {
             if (estado.enviando || frames.length === 0) return;
             estado.enviando = true;
+            const t0Envio = performance.now();
+            console.info('[FaceID] Enviando', frames.length, 'frame(s) para o servidor');
 
             const ctrl = new AbortController();
             const timeout = setTimeout(() => ctrl.abort(), CFG.TIMEOUT_ENVIO);
@@ -625,6 +629,7 @@
 
                 let data = {};
                 try { data = await res.json(); } catch (_) { /* resposta sem JSON */ }
+                console.info('[FaceID] cadastrar-face respondeu HTTP', res.status, 'em', Math.round(performance.now() - t0Envio), 'ms', data);
 
                 if (res.status === 401 || res.status === 403) {
                     setInstrucao('Sessão expirada', 'Faça login novamente.');

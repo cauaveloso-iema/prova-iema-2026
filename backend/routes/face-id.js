@@ -40,18 +40,12 @@ const fs = require('fs');
 const crypto = require('crypto');
 const logger = require('../utils/logger');
 
-// OPCIONAL: tfjs-node acelera muito a inferência (se instalado e compatível).
-try {
-    require('@tensorflow/tfjs-node');
-    logger.info('⚡ tfjs-node ativo (reconhecimento facial acelerado)');
-} catch (e) {
-    logger.info('ℹ️ tfjs-node não instalado - reconhecimento facial em modo JS puro (mais lento)');
-}
-const faceapi = require('face-api.js');
-const canvas = require('canvas');
-
-const { Canvas, Image, ImageData } = canvas;
-faceapi.env.monkeyPatch({ Canvas, Image, ImageData });
+// Motor de reconhecimento: @vladmandic/face-api + @tensorflow/tfjs-node (código nativo).
+// O pacote antigo "face-api.js" trazia TensorFlow 1.7, incompatível com o tfjs-node no
+// Node 20, e por isso rodava em JavaScript puro (dezenas de segundos por imagem num
+// servidor pequeno). Aqui a imagem é decodificada direto em tensor (sem "canvas").
+const tf = require('@tensorflow/tfjs-node');
+const faceapi = require('@vladmandic/face-api');
 
 const FaceID = require('../models/FaceID');
 const User = require('../models/User');
@@ -112,38 +106,49 @@ const MENSAGENS = {
 // ============================================================================
 // MODELOS DE IA
 // ============================================================================
-const MODELS_PATH = path.join(__dirname, '..', '..', 'models');
+// Os modelos vêm dentro do pacote @vladmandic/face-api (pasta "model").
+// Para usar outra pasta: variável de ambiente FACE_MODELS_PATH.
+const MODELS_PATH = process.env.FACE_MODELS_PATH ||
+    path.join(path.dirname(require.resolve('@vladmandic/face-api/package.json')), 'model');
 let modelsLoaded = false;
 let modelsLoading = null;
 
 function verificarArquivosModelos() {
     const arquivosNecessarios = [
-        'tiny_face_detector_model-weights_manifest.json',
-        'tiny_face_detector_model-shard1',
-        'face_landmark_68_model-weights_manifest.json',
-        'face_landmark_68_model-shard1',
-        'face_recognition_model-weights_manifest.json',
-        'face_recognition_model-shard1',
-        'face_recognition_model-shard2'
+        'tiny_face_detector_model.json',
+        'tiny_face_detector_model.bin',
+        'face_landmark_68_model.json',
+        'face_landmark_68_model.bin',
+        'face_recognition_model.json',
+        'face_recognition_model.bin'
     ];
     return arquivosNecessarios.filter(a => !fs.existsSync(path.join(MODELS_PATH, a)));
 }
 
 async function carregarModelosInterno() {
-    if (!fs.existsSync(MODELS_PATH)) fs.mkdirSync(MODELS_PATH, { recursive: true });
-
     const faltando = verificarArquivosModelos();
     if (faltando.length > 0) {
-        logger.error('❌ Arquivos de modelo ausentes:', faltando.join(', '));
-        logger.info('💡 Execute: node download-models-complete.js');
+        logger.error('❌ Arquivos de modelo ausentes em ' + MODELS_PATH + ': ' + faltando.join(', '));
         return false;
     }
     try {
+        await faceapi.tf.setBackend('tensorflow');
+        await faceapi.tf.ready();
         await faceapi.nets.tinyFaceDetector.loadFromDisk(MODELS_PATH);
         await faceapi.nets.faceLandmark68Net.loadFromDisk(MODELS_PATH);
         await faceapi.nets.faceRecognitionNet.loadFromDisk(MODELS_PATH);
+
+        // Aquecimento: a 1ª inferência é a mais lenta
+        const t0 = Date.now();
+        const vazio = faceapi.tf.zeros([240, 240, 3], 'int32');
+        try {
+            await faceapi.detectAllFaces(vazio, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 }));
+        } finally {
+            vazio.dispose();
+        }
+
         modelsLoaded = true;
-        logger.info('✅ Modelos de reconhecimento facial carregados');
+        logger.info(`✅ Modelos faciais carregados (backend: ${faceapi.tf.getBackend()}, aquecimento ${Date.now() - t0}ms)`);
         return true;
     } catch (error) {
         logger.error('❌ Erro ao carregar modelos faciais:', error.message);
@@ -164,6 +169,7 @@ function getModelStatus() {
     return {
         modelsLoaded,
         modelsPath: MODELS_PATH,
+        backend: modelsLoaded ? faceapi.tf.getBackend() : null,
         arquivosPresentes: verificarArquivosModelos().length === 0,
         timestamp: new Date().toISOString()
     };
@@ -230,10 +236,13 @@ const limitePesado = limitarPorUsuario({ max: 12, janelaMs: 60 * 1000 });
 // ============================================================================
 // FUNÇÕES AUXILIARES DE RECONHECIMENTO
 // ============================================================================
+/**
+ * Decodifica o base64 (JPEG/PNG) em tensor. QUEM CHAMA deve liberar com img.dispose()
+ * (sempre em try/finally), senão a memória do servidor vaza a cada requisição.
+ */
 function carregarImagemBase64(base64) {
-    // Aceita tanto "data:image/jpeg;base64,xxxx" quanto só o base64
     const limpo = String(base64).replace(/^data:image\/\w+;base64,/, '');
-    return canvas.loadImage(Buffer.from(limpo, 'base64'));
+    return tf.node.decodeImage(Buffer.from(limpo, 'base64'), 3);
 }
 
 function mediaDescriptors(lista) {
@@ -270,7 +279,15 @@ function calcularYaw(landmarks) {
 }
 
 async function analisarFrameCadastro(base64) {
-    const img = await carregarImagemBase64(base64);
+    const img = carregarImagemBase64(base64);
+    try {
+        return await analisarImagemCadastro(img, base64);
+    } finally {
+        img.dispose();
+    }
+}
+
+async function analisarImagemCadastro(img, base64) {
     const options = new faceapi.TinyFaceDetectorOptions({
         inputSize: CADASTRO.DET_INPUT_SIZE,
         scoreThreshold: 0.4
@@ -524,7 +541,7 @@ router.post('/cadastrar-face', authenticateTokenLocal, limitePesado, async (req,
                 break;
             }
         }
-        logger.info(`🔍 Cadastro: ${validos.length} frame(s) válidos em ${Date.now() - t0}ms`);
+        logger.info(`🔍 Cadastro: ${validos.length}/${imagens.length} frame(s) válidos em ${Date.now() - t0}ms (backend ${faceapi.tf.getBackend()})`);
 
         const codigoMaisComum = (lista) => {
             const cont = {};
@@ -605,7 +622,7 @@ router.post('/testar-deteccao', authenticateTokenLocal, async (req, res) => {
             return res.status(503).json({ success: false, error: 'Modelos indisponíveis.' });
         }
 
-        const img = await carregarImagemBase64(imagem);
+        const img = carregarImagemBase64(imagem);
         const configuracoes = [
             { inputSize: 128, threshold: 0.2 },
             { inputSize: 160, threshold: 0.3 },
@@ -630,6 +647,7 @@ router.post('/testar-deteccao', authenticateTokenLocal, async (req, res) => {
                 descriptorLength: d ? d.descriptor.length : 0
             });
         }
+        img.dispose();
         res.json({ success: true, resultados });
     } catch (error) {
         logger.error('❌ Erro em testar-deteccao:', error);
@@ -834,14 +852,17 @@ router.post('/validar-camera', authenticateTokenLocal, limitePesado, async (req,
         const resultados = [];
         for (let i = 0; i < frames.length; i += 2) {
             const lote = frames.slice(i, i + 2).map(async (f) => {
+                let img = null;
                 try {
-                    const img = await carregarImagemBase64(f);
+                    img = carregarImagemBase64(f);
                     const calc = await calcularDescriptorFrame(img, versao);
                     if (!calc) return null;
                     if (calc.detection.box.width < VALIDACAO.FACE_LARGURA_MIN_PX) return null;
                     return { descriptor: calc.descriptor, distancia: menorDistancia(calc.descriptor, templates) };
                 } catch (err) {
                     return null;
+                } finally {
+                    if (img) img.dispose();
                 }
             });
             resultados.push(...(await Promise.all(lote)));
