@@ -100,6 +100,10 @@
                         <button class="tab-btn" onclick="admin.mudarTabConfig('ano-letivo')">
                             <i class="fas fa-calendar-check"></i> Ano Letivo
                         </button>
+                        <!-- 🎄 NOVA ABA: TEMAS COMEMORATIVOS -->
+                        <button class="tab-btn" onclick="admin.mudarTabConfig('temas-comemorativos')">
+                            <i class="fas fa-gift"></i> Temas Comemorativos
+                        </button>
                         <button class="tab-btn" onclick="admin.mudarTabConfig('provas')">
                             <i class="fas fa-file-alt"></i> Provas
                         </button>
@@ -1181,6 +1185,268 @@
                 </div>
             </div>
         `;
+    },
+
+    // ============ 🎄 TEMAS COMEMORATIVOS ============
+    renderConfigTemasComemorativos(config) {
+        const caixa = 'padding: 15px; background: #f8fafc; border-radius: 12px; margin-bottom: 15px;';
+        const linkAcao = 'background: none; border: none; color: #4f46e5; cursor: pointer; font-size: 13px; padding: 0; text-decoration: underline;';
+        return `
+            <div class="config-section" id="config-temas-comemorativos">
+                <h3 class="section-title">
+                    <i class="fas fa-gift"></i> Temas Comemorativos
+                </h3>
+
+                <div class="info-box" style="background: #eef2ff; border-left: 4px solid #6366f1; padding: 12px 15px; border-radius: 8px; margin-bottom: 20px;">
+                    <i class="fas fa-info-circle" style="color: #6366f1;"></i>
+                    <span>
+                        Em datas especiais as páginas ganham uma decoração discreta: enfeite na logo, uma faixa no topo e,
+                        <strong>uma única vez por dia para cada pessoa</strong>, uma animação rápida com a saudação da data
+                        (ex.: "Feliz Natal!"). Depois disso a página fica limpa.
+                        <strong>Só aparece nas páginas que carregam o script do tema e somente se estiver habilitado aqui.</strong>
+                    </span>
+                </div>
+
+                <div id="temasCarregando" style="text-align: center; padding: 30px; color: #6b7280;">
+                    <i class="fas fa-spinner fa-spin"></i> Carregando configuração...
+                </div>
+
+                <div id="temasForm" style="display: none;">
+                    <div id="temasStatusAtual" style="${caixa} border: 1px dashed #c7d2fe; font-weight: 600;"></div>
+
+                    <div style="${caixa}">
+                        <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600;">
+                            <input type="checkbox" id="temas_habilitado" style="width: 18px; height: 18px;">
+                            Habilitar temas comemorativos
+                        </label>
+                    </div>
+
+                    <div style="${caixa}">
+                        <div style="font-weight: 600; margin-bottom: 10px;">Como escolher o tema</div>
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 8px;">
+                            <input type="radio" name="temas_modo" value="automatico" onchange="admin.alternarModoTemas()">
+                            <span><strong>Automático</strong> — segue o calendário (o tema entra e sai sozinho)</span>
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                            <input type="radio" name="temas_modo" value="manual" onchange="admin.alternarModoTemas()">
+                            <span><strong>Manual</strong> — eu escolho o tema e ele fica até eu trocar</span>
+                        </label>
+                    </div>
+
+                    <div id="temasBlocoAutomatico" style="${caixa}">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
+                            <div style="font-weight: 600;">Datas que podem aparecer</div>
+                            <div style="display: flex; gap: 14px;">
+                                <button type="button" style="${linkAcao}" onclick="admin.marcarTodosTemas(true)">Marcar todas</button>
+                                <button type="button" style="${linkAcao}" onclick="admin.marcarTodosTemas(false)">Desmarcar todas</button>
+                            </div>
+                        </div>
+                        <div id="temasListaAutomatica"></div>
+                    </div>
+
+                    <div id="temasBlocoManual" style="${caixa} display: none;">
+                        <label style="font-weight: 600; display: block; margin-bottom: 6px;">Tema</label>
+                        <select id="temas_manual" class="form-control"
+                                style="width: 100%; max-width: 340px; padding: 10px; border-radius: 8px; border: 1px solid #e5e7eb;"></select>
+                    </div>
+
+                    <div style="${caixa}">
+                        <div style="font-weight: 600; margin-bottom: 10px;">O que mostrar</div>
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 6px;">
+                            <input type="checkbox" id="temas_acessorio"> Enfeite na logo (ex.: chapéu de Natal)
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 6px;">
+                            <input type="checkbox" id="temas_guirlanda"> Faixa decorativa no topo (luzes, bandeirinhas ou fita)
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 6px;">
+                            <input type="checkbox" id="temas_particulas"> Animação de abertura: neve, confete ou corações por alguns segundos (uma vez por dia)
+                        </label>
+                        <label style="display: flex; align-items: center; gap: 8px; cursor: pointer;">
+                            <input type="checkbox" id="temas_mensagem" onchange="admin.alternarMensagemTemas()"> Aviso com a saudação da data (some sozinho)
+                        </label>
+                    </div>
+
+                    <div id="temasBlocoMensagem" style="${caixa}">
+                        <label for="temas_mensagem_texto" style="font-weight: 600; display: block; margin-bottom: 6px;">
+                            Mensagem da escola (opcional)
+                        </label>
+                        <textarea id="temas_mensagem_texto" class="form-control" rows="2" maxlength="160"
+                                  oninput="admin.contarMensagemTemas()"
+                                  placeholder="Deixe em branco para usar a frase padrão de cada data"
+                                  style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #e5e7eb; resize: vertical; box-sizing: border-box;"></textarea>
+                        <small style="color: #6b7280; display: flex; justify-content: space-between; gap: 12px; margin-top: 6px;">
+                            <span>Substitui só a frase de baixo. O título (ex.: "Feliz Natal!") continua o da data.</span>
+                            <span id="temasMensagemContador">0/160</span>
+                        </small>
+                    </div>
+
+                    <div style="${caixa}">
+                        <div style="font-weight: 600; margin-bottom: 10px;">Pré-visualizar (não altera a configuração)</div>
+                        <div id="temasPreview" style="display: flex; flex-wrap: wrap; gap: 8px;"></div>
+                        <small style="color: #6b7280; display: block; margin-top: 8px;">
+                            Abre esta página em outra aba com o tema escolhido, sempre repetindo a animação e a saudação.
+                            Em qualquer página, dá para testar adicionando <code>?temaPreview=natal</code> ao endereço.
+                        </small>
+                    </div>
+
+                    <div>
+                        <button onclick="admin.salvarTemasComemorativos()" id="btnSalvarTemas"
+                                style="background: #10b981; color: white; border: none; padding: 10px 22px; border-radius: 8px; cursor: pointer; font-weight: 600;">
+                            <i class="fas fa-save"></i> Salvar temas
+                        </button>
+                        <small id="temasStatusSalvar" style="margin-left: 12px; color: #6b7280;"></small>
+                    </div>
+                </div>
+            </div>
+        `;
+    },
+
+    alternarModoTemas() {
+        const modo = document.querySelector('input[name="temas_modo"]:checked')?.value || 'automatico';
+        const auto = document.getElementById('temasBlocoAutomatico');
+        const manual = document.getElementById('temasBlocoManual');
+        if (auto) auto.style.display = modo === 'automatico' ? 'block' : 'none';
+        if (manual) manual.style.display = modo === 'manual' ? 'block' : 'none';
+    },
+
+    alternarMensagemTemas() {
+        const ligado = document.getElementById('temas_mensagem')?.checked;
+        const bloco = document.getElementById('temasBlocoMensagem');
+        if (bloco) bloco.style.display = ligado ? 'block' : 'none';
+    },
+
+    contarMensagemTemas() {
+        const campo = document.getElementById('temas_mensagem_texto');
+        const contador = document.getElementById('temasMensagemContador');
+        if (campo && contador) contador.textContent = `${campo.value.length}/160`;
+    },
+
+    marcarTodosTemas(marcar) {
+        document.querySelectorAll('.temas-ativo-check').forEach(el => { el.checked = marcar; });
+    },
+
+    _textoStatusTema(data) {
+        if (!data.configuracao.habilitado) return '⏸️ Temas desabilitados — nenhuma página mostra decoração.';
+        if (data.temaAtual) {
+            const origem = data.origem === 'manual' ? 'escolhido manualmente' : 'pelo calendário de hoje';
+            return `${data.temaAtual.emoji} Tema ativo agora: <strong>${data.temaAtual.nome}</strong> (${origem}).`;
+        }
+        return '📅 Habilitado, mas hoje não há nenhuma data comemorativa ativa. A decoração entra sozinha na próxima data.';
+    },
+
+    _htmlListaTemas(temas, ativos) {
+        const porMes = (a, b) => (a.mes - b.mes) || a.nome.localeCompare(b.nome, 'pt-BR');
+        const cartao = t => `
+            <label style="display: flex; align-items: flex-start; gap: 8px; cursor: pointer; background: white; border: 1px solid #e5e7eb; border-radius: 10px; padding: 8px 10px;">
+                <input type="checkbox" class="temas-ativo-check" value="${t.id}" ${ativos.includes(t.id) ? 'checked' : ''} style="margin-top: 3px;">
+                <span><strong>${t.emoji} ${t.nome}</strong><br><small style="color: #6b7280;">${t.janela}</small></span>
+            </label>`;
+        const grade = lista => `<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px;">${lista.map(cartao).join('')}</div>`;
+        const titulo = (texto, dica) => `
+            <div style="font-size: 13px; font-weight: 600; color: #475569; margin: 4px 0 8px;">${texto}
+                ${dica ? `<span style="font-weight: 400; color: #6b7280;"> — ${dica}</span>` : ''}
+            </div>`;
+
+        const datas = temas.filter(t => t.categoria !== 'campanha').sort(porMes);
+        const campanhas = temas.filter(t => t.categoria === 'campanha').sort(porMes);
+        return titulo('Datas comemorativas') + grade(datas) +
+            (campanhas.length
+                ? `<div style="margin-top: 16px;">${titulo('Campanhas de conscientização', 'desligadas por padrão; só entram nos dias sem outra data')}${grade(campanhas)}</div>`
+                : '');
+    },
+
+    async carregarTemasComemorativos() {
+        const carregando = document.getElementById('temasCarregando');
+        const form = document.getElementById('temasForm');
+        try {
+            const token = localStorage.getItem('auth_token');
+            const response = await fetch('/api/admin/configuracoes/tema-comemorativo', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            const data = await response.json();
+            if (!data.success) throw new Error(data.error || 'Erro ao carregar temas');
+
+            const cfg = data.configuracao;
+            this._temasDisponiveis = data.temasDisponiveis || [];
+
+            document.getElementById('temas_habilitado').checked = cfg.habilitado === true;
+            document.querySelectorAll('input[name="temas_modo"]').forEach(r => { r.checked = (r.value === cfg.modo); });
+            document.getElementById('temas_acessorio').checked = cfg.acessorio !== false;
+            document.getElementById('temas_guirlanda').checked = cfg.guirlanda !== false;
+            document.getElementById('temas_particulas').checked = cfg.particulas !== false;
+            document.getElementById('temas_mensagem').checked = cfg.mensagem !== false;
+            document.getElementById('temas_mensagem_texto').value = cfg.mensagemPersonalizada || '';
+
+            document.getElementById('temasListaAutomatica').innerHTML =
+                this._htmlListaTemas(this._temasDisponiveis, cfg.temasAtivos || []);
+
+            const porMes = (a, b) => (a.mes - b.mes) || a.nome.localeCompare(b.nome, 'pt-BR');
+            const ordenados = [...this._temasDisponiveis].sort(porMes);
+
+            document.getElementById('temas_manual').innerHTML =
+                '<option value="">Selecione...</option>' +
+                ordenados.map(t => `<option value="${t.id}" ${cfg.temaManual === t.id ? 'selected' : ''}>${t.emoji} ${t.nome}</option>`).join('');
+
+            document.getElementById('temasPreview').innerHTML = ordenados.map(t => `
+                <button type="button" onclick="window.open(window.location.pathname + '?temaPreview=${t.id}', '_blank')"
+                        style="background: white; border: 1px solid #e5e7eb; border-radius: 20px; padding: 6px 12px; cursor: pointer; font-size: 13px;">
+                    ${t.emoji} ${t.nome}
+                </button>
+            `).join('');
+
+            document.getElementById('temasStatusAtual').innerHTML = this._textoStatusTema(data);
+            this.alternarModoTemas();
+            this.alternarMensagemTemas();
+            this.contarMensagemTemas();
+
+            if (carregando) carregando.style.display = 'none';
+            if (form) form.style.display = 'block';
+        } catch (error) {
+            console.error('❌ Erro ao carregar temas comemorativos:', error);
+            if (carregando) carregando.innerHTML = `<span style="color:#dc2626;"><i class="fas fa-exclamation-triangle"></i> ${error.message}</span>`;
+        }
+    },
+
+    async salvarTemasComemorativos() {
+        const btn = document.getElementById('btnSalvarTemas');
+        const status = document.getElementById('temasStatusSalvar');
+        try {
+            if (btn) btn.disabled = true;
+            if (status) { status.style.color = '#6b7280'; status.textContent = 'Salvando...'; }
+
+            const corpo = {
+                habilitado: document.getElementById('temas_habilitado').checked,
+                modo: document.querySelector('input[name="temas_modo"]:checked')?.value || 'automatico',
+                temaManual: document.getElementById('temas_manual').value || null,
+                temasAtivos: Array.from(document.querySelectorAll('.temas-ativo-check:checked')).map(el => el.value),
+                acessorio: document.getElementById('temas_acessorio').checked,
+                guirlanda: document.getElementById('temas_guirlanda').checked,
+                particulas: document.getElementById('temas_particulas').checked,
+                mensagem: document.getElementById('temas_mensagem').checked,
+                mensagemPersonalizada: document.getElementById('temas_mensagem_texto').value
+            };
+
+            const token = localStorage.getItem('auth_token');
+            const response = await fetch('/api/admin/configuracoes/tema-comemorativo', {
+                method: 'PUT',
+                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify(corpo)
+            });
+            const data = await response.json();
+            if (!data.success) throw new Error(data.error || 'Erro ao salvar');
+
+            document.getElementById('temasStatusAtual').innerHTML = this._textoStatusTema(data);
+            try { sessionStorage.removeItem('tema_comemorativo_cache'); } catch (e) {}
+            if (status) {
+                status.style.color = '#059669';
+                status.textContent = 'Salvo! As páginas passam a mostrar o tema em até 1 minuto (ou ao recarregar).';
+            }
+        } catch (error) {
+            console.error('❌ Erro ao salvar temas comemorativos:', error);
+            if (status) { status.style.color = '#dc2626'; status.textContent = error.message; }
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     },
 
     // ============ 📅 ANO LETIVO ============
@@ -2576,6 +2842,7 @@
             'seguranca': 'config-seguranca',
             'perfis-administrativos': 'config-perfis-administrativos', // 🔥 NOVA ABA
             'ano-letivo': 'config-ano-letivo',
+            'temas-comemorativos': 'config-temas-comemorativos',
             'provas': 'config-provas',
             'notificacoes': 'config-notificacoes',
             'email': 'config-email',
@@ -2630,6 +2897,11 @@
         if (tab === 'ano-letivo') {
             setTimeout(() => this.carregarAnoLetivoConfig(), 100);
         }
+
+        // 🎄 Temas comemorativos: carregar a configuração salva
+        if (tab === 'temas-comemorativos') {
+            setTimeout(() => this.carregarTemasComemorativos(), 100);
+        }
         
         // 🔥 NOVA PARTE: Se for a tab de banco-dados, inicializar o módulo
         if (tab === 'banco-dados') {
@@ -2669,7 +2941,7 @@
         
         // Lista de todas as abas (INCLUINDO perfis-administrativos)
         const tabs = [
-            'aparencia', 'sistema', 'seguranca', 'perfis-administrativos', 'ano-letivo',
+            'aparencia', 'sistema', 'seguranca', 'perfis-administrativos', 'ano-letivo', 'temas-comemorativos',
             'provas', 'notificacoes', 'email', 'logs', 'banco-dados',
             'backups', 'desempenho', 'api'
         ];
@@ -2690,6 +2962,9 @@
                     break;
                 case 'ano-letivo':
                     html += this.renderConfigAnoLetivo(config);
+                    break;
+                case 'temas-comemorativos':
+                    html += this.renderConfigTemasComemorativos(config);
                     break;
                 case 'provas':
                     html += this.renderConfigProvas(config);
@@ -2753,6 +3028,11 @@
         // 📅 Ano letivo: carregar a configuração salva
         if (tabAtiva === 'ano-letivo') {
             setTimeout(() => this.carregarAnoLetivoConfig(), 100);
+        }
+
+        // 🎄 Temas comemorativos: carregar a configuração salva
+        if (tabAtiva === 'temas-comemorativos') {
+            setTimeout(() => this.carregarTemasComemorativos(), 100);
         }
         
         // 🔥 NOVO: Se for banco-dados, inicializar módulo

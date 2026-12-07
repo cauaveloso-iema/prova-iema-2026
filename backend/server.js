@@ -1207,6 +1207,7 @@ try {
 app.use('/api/push', require('./routes/push-routes'));
 app.use('/api/admin', require('./routes/admin-config'));
 app.use('/api/ano-letivo', require('./routes/ano-letivo'));
+app.use('/api/tema-comemorativo', require('./routes/tema-comemorativo'));
 app.use('/api/calendario', require('./routes/calendario-routes'));
 
 // ── Rotas de Coordenação e Cozinha ──

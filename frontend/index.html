@@ -27,6 +27,7 @@
     <script src="js/push-client.js"></script>
     <script src="js/chatbot-frontend.js"></script>
     <script src="js/dialog-helper.js"></script>
+    <script src="js/tema-comemorativo.js"></script>
 </head>
 <body>
     <div id="loading-overlay"><div class="loading-spinner-large"></div><p>Carregando dashboard do professor...</p></div>
@@ -82,7 +83,7 @@
                     
                     <div class="user-menu-container" id="professorUserMenu" style="position: relative;">
                         <div class="user-trigger" onclick="toggleUserMenu(event)" style="display: flex; align-items: center; gap: 10px; padding: 6px 16px 6px 6px; background: white; border: 1px solid #e5e7eb; border-radius: 50px; cursor: pointer; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
-                            <div class="user-avatar" id="professorHeaderAvatar" style="width: 38px; height: 38px; border-radius: 50%; background: linear-gradient(135deg, #4f46e5, #7c3aed); display: flex; align-items: center; justify-content: center; color: white; font-size: 15px; font-weight: 700; overflow: hidden;">
+                            <div class="user-avatar" id="professorHeaderAvatar" data-tema-logo style="width: 38px; height: 38px; border-radius: 50%; background: linear-gradient(135deg, #4f46e5, #7c3aed); display: flex; align-items: center; justify-content: center; color: white; font-size: 15px; font-weight: 700; overflow: hidden;">
                                 <i class="fas fa-chalkboard-teacher"></i>
                             </div>
                             <div class="user-details" style="text-align: left; line-height: 1.1;">

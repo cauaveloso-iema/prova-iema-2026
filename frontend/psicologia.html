@@ -29,6 +29,8 @@
     <script src="/js/core-security.js"></script>
     <!-- 📅 Ano letivo (só aparece se o admin habilitar em Configurações) -->
     <script src="/js/ano-letivo.js"></script>
+    <!-- 🎄 Temas comemorativos (só aparece se o admin habilitar em Configurações) -->
+    <script src="/js/tema-comemorativo.js" defer></script>
 
     <link rel="stylesheet" href="css/psicologia.css">
 </head>
@@ -95,7 +97,7 @@
                 <div class="user-menu-container" id="userMenuContainer">
                     <div class="user-trigger" id="userTrigger" onclick="toggleUserMenu(event)">
                         <div class="user-avatar-wrapper">
-                            <div class="user-avatar" id="userAvatar">
+                            <div class="user-avatar" id="userAvatar" data-tema-logo>
                                 <i class="fas fa-brain"></i>
                             </div>
                             <!-- Anel de Notificação na Foto -->

@@ -7,6 +7,7 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose'); // 🔥 IMPORTANTE
 const ConfigService = require('../services/config-service');
 const anoLetivoService = require('../services/ano-letivo-service');
+const temaService = require('../services/tema-comemorativo-service');
 
 const configService = new ConfigService();
 
@@ -102,6 +103,40 @@ router.put('/configuracoes/ano-letivo', authenticateToken, async (req, res) => {
         res.json({ success: true, configuracao });
     } catch (error) {
         console.error('❌ Erro ao salvar ano letivo:', error);
+        res.status(400).json({ success: false, error: error.message });
+    }
+});
+
+// ============================================================================
+// 🎄 TEMAS COMEMORATIVOS (Natal, Independência, etc.)
+// ============================================================================
+async function respostaTemas(cfg) {
+    const { tema, origem } = await temaService.temaAtual({ config: cfg });
+    return {
+        success: true,
+        configuracao: cfg,
+        temasDisponiveis: temaService.TEMAS,
+        temaAtual: tema ? { id: tema.id, nome: tema.nome, emoji: tema.emoji } : null,
+        origem
+    };
+}
+
+router.get('/configuracoes/tema-comemorativo', authenticateToken, async (req, res) => {
+    try {
+        const cfg = await temaService.obterConfig(true);
+        res.json(await respostaTemas(cfg));
+    } catch (error) {
+        console.error('❌ Erro ao buscar temas comemorativos:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+router.put('/configuracoes/tema-comemorativo', authenticateToken, async (req, res) => {
+    try {
+        const cfg = await temaService.salvarConfig(req.body, req.userId);
+        res.json(await respostaTemas(cfg));
+    } catch (error) {
+        console.error('❌ Erro ao salvar temas comemorativos:', error);
         res.status(400).json({ success: false, error: error.message });
     }
 });
