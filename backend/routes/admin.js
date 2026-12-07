@@ -5457,103 +5457,130 @@ router.delete('/cursos/:cursoId/turmas/:turmaId', authenticateTokenLocal, isSupe
 // FACES
 // ============================================================================
 
+/**
+ * Nunca envia os vetores biométricos (descriptors) ao navegador: o painel só precisa
+ * saber SE existem. Reduz peso da resposta e exposição de dado sensível.
+ */
+function faceParaAdmin(f) {
+  if (!f) return f;
+  const { faceDescriptor, faceDescriptors, ...resto } = f;
+  return {
+    ...resto,
+    temDescriptor: Array.isArray(faceDescriptor) && faceDescriptor.length > 0,
+    totalTemplates: Array.isArray(faceDescriptors) ? faceDescriptors.length : 0
+  };
+}
+
 router.get('/faces/todos', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {
-    const { page = 1, limit = 50 } = req.query;
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const skip = (page - 1) * limit;
 
     const [faces, total] = await Promise.all([
-      FaceID.find().sort({ dataCadastro: -1 }).skip(skip).limit(parseInt(limit)).lean(),
+      FaceID.find().sort({ dataCadastro: -1 }).skip(skip).limit(limit).lean(),
       FaceID.countDocuments()
     ]);
 
     res.json({
       success: true,
-      faces,
+      faces: faces.map(faceParaAdmin),
       total,
-      pagination: {
-        page: parseInt(page),
-        limit: parseInt(limit),
-        pages: Math.ceil(total / parseInt(limit))
-      }
+      pagination: { page, limit, pages: Math.ceil(total / limit) }
     });
 
   } catch (error) {
     logger.error('❌ Erro ao listar faces:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Erro ao listar faces' });
   }
 });
 
 router.get('/faces/usuario/:usuarioId', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {
     const { usuarioId } = req.params;
+    if (!mongoose.isValidObjectId(usuarioId)) {
+      return res.status(400).json({ success: false, error: 'ID inválido' });
+    }
     const face = await FaceID.findOne({ usuarioId }).lean();
 
-    res.json({ success: true, temFace: !!face, face: face || null });
+    res.json({ success: true, temFace: !!face, face: face ? faceParaAdmin(face) : null });
 
   } catch (error) {
     logger.error('❌ Erro ao buscar face por usuário:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Erro ao buscar face' });
+  }
+});
+
+// Libera um aluno bloqueado por tentativas seguidas (apaga o bloqueio e zera as falhas)
+router.post('/faces/usuario/:usuarioId/desbloquear', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+  try {
+    const { usuarioId } = req.params;
+    if (!mongoose.isValidObjectId(usuarioId)) {
+      return res.status(400).json({ success: false, error: 'ID inválido' });
+    }
+    const face = await FaceID.findOneAndUpdate(
+      { usuarioId },
+      { $set: { falhasConsecutivas: 0, bloqueadoAte: null } },
+      { new: true }
+    );
+    if (!face) return res.status(404).json({ success: false, error: 'Face não encontrada' });
+
+    logger.info(`🔓 Face ID desbloqueado: usuário ${usuarioId} (por ${req.userId})`);
+    res.json({ success: true, message: 'Aluno desbloqueado' });
+
+  } catch (error) {
+    logger.error('❌ Erro ao desbloquear face:', error);
+    res.status(500).json({ success: false, error: 'Erro ao desbloquear' });
   }
 });
 
 router.get('/faces/:id', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {
     const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ success: false, error: 'ID inválido' });
+    }
     const face = await FaceID.findById(id).lean();
     if (!face) return res.status(404).json({ success: false, error: 'Face não encontrada' });
 
-    res.json({ success: true, face });
+    res.json({ success: true, face: faceParaAdmin(face) });
 
   } catch (error) {
     logger.error('❌ Erro ao buscar face:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Erro ao buscar face' });
   }
 });
 
+// Só o status pode ser alterado à mão. O contador de validações é um registro de
+// auditoria: só o servidor o incrementa (ao aprovar uma validação de verdade).
 router.put('/faces/:id', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const { ativo, totalValidacoes } = req.body;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ success: false, error: 'ID inválido' });
+    }
+    const { ativo } = req.body;
 
     const face = await FaceID.findById(id);
     if (!face) return res.status(404).json({ success: false, error: 'Face não encontrada' });
 
-    if (ativo !== undefined) face.ativo = ativo;
-    if (totalValidacoes !== undefined) face.totalValidacoes = totalValidacoes;
-
+    if (typeof ativo === 'boolean') face.ativo = ativo;
     await face.save();
 
     res.json({ success: true, message: 'Face atualizada com sucesso' });
 
   } catch (error) {
     logger.error('❌ Erro ao atualizar face:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Erro ao atualizar face' });
   }
 });
 
-router.post('/faces/:id/registrar-validacao', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    const face = await FaceID.findById(id);
-    if (!face) return res.status(404).json({ success: false, error: 'Face não encontrada' });
-
-    face.totalValidacoes = (face.totalValidacoes || 0) + 1;
-    face.ultimaValidacao = new Date();
-    await face.save();
-
-    res.json({
-      success: true,
-      message: 'Validação registrada',
-      totalValidacoes: face.totalValidacoes,
-      ultimaValidacao: face.ultimaValidacao
-    });
-
-  } catch (error) {
-    logger.error('❌ Erro ao registrar validação:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
+// Desativada: validações só são registradas pelo servidor, quando o aluno é reconhecido.
+router.post('/faces/:id/registrar-validacao', authenticateTokenLocal, isSuperAdmin, (req, res) => {
+  res.status(410).json({
+    success: false,
+    error: 'Validações são registradas automaticamente quando o aluno é reconhecido.'
+  });
 });
 
 router.get('/faces/:id/historico', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
@@ -5565,6 +5592,8 @@ router.get('/faces/:id/historico', authenticateTokenLocal, isSuperAdmin, async (
     const historico = [];
     if (face.dataCadastro) historico.push({ tipo: 'cadastro', data: face.dataCadastro, descricao: 'Face ID cadastrada' });
     if (face.ultimaValidacao) historico.push({ tipo: 'validacao', data: face.ultimaValidacao, descricao: 'Validação facial realizada' });
+    if (face.ultimaFalha) historico.push({ tipo: 'falha', data: face.ultimaFalha, descricao: `Última tentativa recusada (${face.totalFalhas || 0} no total)` });
+    if (face.bloqueadoAte && new Date(face.bloqueadoAte) > new Date()) historico.push({ tipo: 'bloqueio', data: face.bloqueadoAte, descricao: 'Bloqueado temporariamente até este horário' });
 
     historico.sort((a, b) => new Date(b.data) - new Date(a.data));
 

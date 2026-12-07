@@ -2409,12 +2409,54 @@
         return urlParams.get('token');
     }
 
+    // ---- Face ID: comprovante emitido pelo servidor na validação facial ----
+    function provaIdDoToken(token) {
+        try {
+            const b64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+            return JSON.parse(atob(b64)).provaId || null;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    // Busca os dados da prova mandando o comprovante. Se o servidor exigir Face ID e o
+    // aluno não validou (ou o comprovante expirou), leva para a tela de validação.
+    async function buscarDadosProva(token) {
+        const provaId = provaIdDoToken(token);
+        const comprovante = provaId ? sessionStorage.getItem('faceComprovante_' + provaId) : null;
+        const headers = comprovante ? { 'x-face-comprovante': comprovante } : {};
+
+        const response = await fetch(API_BASE_URL + '/provas/dados?token=' + encodeURIComponent(token), { headers });
+        const chaveRedir = 'faceRedir_' + provaId;
+
+        if (response.ok) {
+            sessionStorage.removeItem(chaveRedir);
+            return response;
+        }
+
+        if (response.status === 403 && provaId) {
+            let corpo = null;
+            try { corpo = await response.clone().json(); } catch (_) { /* sem JSON */ }
+
+            // Só redireciona uma vez: evita laço infinito se algo estiver errado
+            if (corpo && corpo.codigo === 'FACE_NAO_VALIDADA' && !sessionStorage.getItem(chaveRedir)) {
+                sessionStorage.setItem(chaveRedir, '1');
+                sessionStorage.removeItem('faceComprovante_' + provaId);
+                localStorage.setItem('provaToken_temp', token);
+                localStorage.setItem('provaId_temp', provaId);
+                window.location.href = '/validar-face-prova.html?provaId=' + encodeURIComponent(provaId);
+                return new Promise(() => {}); // a página está saindo; não segue o fluxo
+            }
+        }
+        return response;
+    }
+
     async function verificarHorarioProva() {
         try {
             const token = getTokenFromURL();
             if (!token) return false;
             
-            const response = await fetch(API_BASE_URL + '/provas/dados?token=' + encodeURIComponent(token));
+            const response = await buscarDadosProva(token);
             const data = await response.json();
             
             if (!data.success) return false;
@@ -2544,7 +2586,7 @@
             
             atualizarMensagemLoading('Carregando prova...');
             
-            const response = await fetch(API_BASE_URL + '/provas/dados?token=' + encodeURIComponent(token));
+            const response = await buscarDadosProva(token);
             
             if (!response.ok) {
                 const error = await response.json();

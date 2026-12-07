@@ -1,3 +1,5 @@
+[hidden] { display: none !important; }
+
 * {
     margin: 0;
     padding: 0;
@@ -8,6 +10,7 @@ body {
     font-family: Arial, sans-serif;
     background: linear-gradient(135deg, #0f172a, #1e293b);
     min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -108,10 +111,10 @@ body {
 .instruction-box {
     background: rgba(0,0,0,0.8);
     color: white;
-    padding: 15px;
-    border-radius: 40px;
+    padding: 12px 15px;
+    border-radius: 28px;
     text-align: center;
-    font-size: 1rem;
+    font-size: 0.95rem;
     font-weight: bold;
     backdrop-filter: blur(5px);
     margin-top: 10px;
@@ -123,7 +126,7 @@ body {
     border-radius: 3px;
     margin-top: 10px;
     overflow: hidden;
-    display: none;
+    display: block;
 }
 
 .timer-fill {
@@ -200,13 +203,15 @@ body {
 }
 
 @keyframes pulse {
-    0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5); }
-    70% { box-shadow: 0 0 0 20px rgba(245, 158, 11, 0); }
+    0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5), 0 0 0 500px rgba(0,0,0,0.5); }
+    70% { box-shadow: 0 0 0 20px rgba(245, 158, 11, 0), 0 0 0 500px rgba(0,0,0,0.5); }
+    100% { box-shadow: 0 0 0 20px rgba(245, 158, 11, 0), 0 0 0 500px rgba(0,0,0,0.5); }
 }
 
 @keyframes pulseGreen {
-    0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5); }
-    70% { box-shadow: 0 0 0 20px rgba(16, 185, 129, 0); }
+    0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5), 0 0 0 500px rgba(0,0,0,0.5); }
+    70% { box-shadow: 0 0 0 20px rgba(16, 185, 129, 0), 0 0 0 500px rgba(0,0,0,0.5); }
+    100% { box-shadow: 0 0 0 20px rgba(16, 185, 129, 0), 0 0 0 500px rgba(0,0,0,0.5); }
 }
 
 .status-dot {
@@ -250,4 +255,65 @@ body {
     margin: 0 20px;
     font-size: 0.9rem;
     color: white;
+}
+
+/* Indicador de localização (antes eram estilos inline) */
+.localizacao-status {
+    padding: 8px 15px;
+    background: #f0f9ff;
+    border-bottom: 1px solid #bae6fd;
+    font-size: 0.85rem;
+    color: #0369a1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.localizacao-status.ok { background: #f0fdf4; color: #166534; border-bottom-color: #bbf7d0; }
+.localizacao-status.aviso { background: #fef3c7; color: #92400e; border-bottom-color: #fde68a; }
+
+.btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+    transform: none;
+}
+
+.btn:focus-visible {
+    outline: 3px solid #4f46e5;
+    outline-offset: 2px;
+}
+
+.instruction-box small {
+    font-size: 0.75rem;
+    font-weight: normal;
+    opacity: 0.9;
+}
+
+/* Etapas da prova de vida */
+.steps {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px 15px 0;
+}
+
+.step-dot {
+    width: 34px;
+    height: 6px;
+    border-radius: 3px;
+    background: #e5e7eb;
+    transition: background 0.3s;
+}
+
+.step-dot.active { background: #f59e0b; }
+.step-dot.done { background: #10b981; }
+
+@media (max-height: 640px) {
+    .camera-box { height: 320px; }
+    .circle-guide { width: 170px; height: 170px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .circle-guide.waiting, .circle-guide.good { animation: none; }
+    .btn, .timer-fill, .circle-guide, .step-dot { transition: none; }
 }

@@ -1,6 +1,9 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
     <!-- PWA Meta Tags -->
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#0d6efd">
@@ -8,20 +11,18 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="EducaPleno">
 
-    <!-- 🔥 FAVICON LOCAL (NÃO DEPENDE DE INTERNET) -->
+    <!-- Favicon local (não depende de internet) -->
     <link rel="icon" type="image/x-icon" href="/icons/favicon.ico">
     <link rel="shortcut icon" href="/icons/favicon.ico">
     <link rel="apple-touch-icon" href="/icons/favicon.ico">
 
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Validar Face ID - EducaPleno</title>
     <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.2/dist/face-api.min.js"></script>
 
-    <!-- CSS GLOBAL -->
+    <!-- Ícones (Font Awesome) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="stylesheet" href="css/validar-face-prova.css">
-    <script src="js/dialog-helper.js"></script> 
-
+    <script src="js/dialog-helper.js"></script>
 </head>
 <body>
     <div class="container">
@@ -29,13 +30,13 @@
             <h1>🔐 Validar Identidade</h1>
             <p>Posicione seu rosto no círculo para liberar a prova</p>
         </div>
-        
+
         <div class="camera-box">
             <video id="video" autoplay playsinline muted></video>
             <canvas id="overlayCanvas"></canvas>
             <div class="overlay">
                 <div class="circle-guide" id="circle"></div>
-                <div class="instruction-box" id="instruction">
+                <div class="instruction-box" id="instruction" role="status" aria-live="polite">
                     <span id="instructionText">Inicializando...</span>
                     <div class="timer-bar" id="timerBar">
                         <div class="timer-fill" id="timerFill"></div>
@@ -43,24 +44,16 @@
                 </div>
             </div>
         </div>
-        
+
+        <div class="steps" id="steps" aria-hidden="true"></div>
+
         <div class="status-bar">
-            <span class="attempt-badge" id="attemptCounter">Tentativa 1/3</span>
+            <span class="attempt-badge" id="attemptCounter">Pronto para validar</span>
         </div>
 
-        <!-- Indicador de localização -->
-        <div class="localizacao-status" id="localizacaoStatus" style="
-            padding: 8px 15px;
-            background: #f0f9ff;
-            border-bottom: 1px solid #bae6fd;
-            font-size: 0.85rem;
-            color: #0369a1;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        ">
+        <div class="localizacao-status" id="localizacaoStatus">
             <i class="fas fa-map-marker-alt"></i>
-            <span id="localizacaoTexto">Verificando localização...</span>
+            <span id="localizacaoTexto">A localização será verificada ao iniciar</span>
         </div>
 
         <div class="prova-info-card" id="provaInfo">
@@ -68,16 +61,16 @@
             <p id="provaTitulo">Carregando...</p>
             <p id="provaDetalhes"></p>
         </div>
-        
+
         <div class="btn-group">
-            <button class="btn btn-primary" id="btnValidar">
+            <button type="button" class="btn btn-primary" id="btnValidar" disabled>
                 <i class="fas fa-camera"></i> Iniciar Validação
             </button>
-            <button class="btn btn-outline" id="btnCancelar">
+            <button type="button" class="btn btn-outline" id="btnCancelar">
                 <i class="fas fa-times"></i> Cancelar
             </button>
         </div>
-        
+
         <div class="info-text">
             <i class="fas fa-shield-alt"></i>
             A validação facial é necessária para garantir sua identidade
@@ -85,640 +78,722 @@
     </div>
 
     <script>
+    (function () {
+        'use strict';
+
         // ============================================
         // CONFIGURAÇÃO
         // ============================================
-        const MAX_TENTATIVAS = 3;
-        
-        // 🔥 NOVAS VARIÁVEIS PARA LIVENESS DETECTION
-        let livenessFrames = [];
-        let livenessInterval = null;
-        let sequenciaAtual = 0;
-        let coletandoFrames = false;
-        let framesColetados = 0;
-        
-        const sequenciasAcao = [
-            { acao: 'neutral', instrucao: '😐 Mantenha expressão neutra', duracao: 1500, dica: 'Fique parado' },
-            { acao: 'sorrir', instrucao: '😊 Sorria naturalmente', duracao: 1500, dica: 'Sorria' },
-            { acao: 'piscar', instrucao: '👁️ Pisque os olhos', duracao: 1500, dica: 'Pisque 1 vez' }
-        ];
-        
-        // Controle de estado
-        let tentativas = 0;
-        let stream = null;
-        let videoEl = null;
-        let detectionInterval = null;
-        let modelsLoaded = false;
-        let validando = false;
-        let provaId = null;
-        let tokenProva = null;
-        let localizacaoAtual = null;
-        
-        // Elementos DOM
-        const video = document.getElementById('video');
-        const overlayCanvas = document.getElementById('overlayCanvas');
-        const ctx = overlayCanvas.getContext('2d');
-        const circle = document.getElementById('circle');
-        const instructionText = document.getElementById('instructionText');
-        const timerBar = document.getElementById('timerBar');
-        const timerFill = document.getElementById('timerFill');
-        const attemptCounter = document.getElementById('attemptCounter');
-        const btnValidar = document.getElementById('btnValidar');
-        const btnCancelar = document.getElementById('btnCancelar');
-        const provaTitulo = document.getElementById('provaTitulo');
-        const provaDetalhes = document.getElementById('provaDetalhes');
-        
-        // ============================================
-        // OBTER PARÂMETROS DA URL
-        // ============================================
-        function getQueryParams() {
-            const params = new URLSearchParams(window.location.search);
-            return {
-                provaId: params.get('provaId'),
-                token: params.get('token')
-            };
-        }
+        const CFG = {
+            MODEL_URL: 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.2/model/',
+
+            TAMANHO_SAIDA: 256,        // mesmo recorte do cadastro
+            QUALIDADE_JPEG: 0.88,
+            MARGEM_RECORTE: 1.6,
+            ESPELHAR_CAPTURA: true,    // IGUAL ao capturar-face.html
+
+            INTERVALO: 90,             // ms entre detecções
+            TEMPO_POR_ACAO: 10000,     // ms para cumprir cada ação
+            TEMPO_NEUTRO: 12000,       // ms para o rosto ficar em posição
+            ESTAVEL_MS: 600,
+
+            FACE_MIN: 0.28,
+            FACE_MAX: 0.70,
+            CENTRO_X: 0.18,
+            CENTRO_Y: 0.20,
+            YAW_FRONTAL: 0.09,
+            ROLL_MAX: 14,
+
+            // Prova de vida (medida pelos landmarks)
+            PISCAR_RAZAO: 0.72,        // olho fecha abaixo de 72% do valor normal
+            SORRIR_RAZAO: 1.12,        // boca 12% mais larga
+            VIRAR_DELTA: 0.13,         // deslocamento do nariz
+
+            TIMEOUT_ENVIO: 30000,
+            MAX_TENTATIVAS_EXIBIDAS: 3 // só visual: quem decide é o servidor
+        };
+
+        const TEXTOS_ACAO = {
+            piscar: ['👁️ Pisque os olhos', 'Pisque devagar, 1 ou 2 vezes'],
+            sorrir: ['😊 Sorria', 'Mostre um sorriso natural'],
+            virar:  ['↔️ Vire a cabeça para um lado', 'Depois volte a olhar de frente']
+        };
 
         // ============================================
-        // CARREGAR DADOS DA PROVA
+        // ELEMENTOS
         // ============================================
-        async function carregarDadosProva() {
-            const params = getQueryParams();
-            provaId = params.provaId;
-            
-            if (!provaId) {
-                provaId = localStorage.getItem('provaId_temp');
-                if (!provaId) {
-                    alert('Dados da prova não encontrados. Redirecionando...');
-                    window.location.href = '/aluno.html';
-                    return;
-                }
+        const $ = (id) => document.getElementById(id);
+        const video = $('video');
+        const overlayCanvas = $('overlayCanvas');
+        const circle = $('circle');
+        const instructionText = $('instructionText');
+        const timerFill = $('timerFill');
+        const attemptCounter = $('attemptCounter');
+        const btnValidar = $('btnValidar');
+        const btnCancelar = $('btnCancelar');
+        const provaTitulo = $('provaTitulo');
+        const provaDetalhes = $('provaDetalhes');
+        const stepsEl = $('steps');
+        const locStatus = $('localizacaoStatus');
+        const locTexto = $('localizacaoTexto');
+
+        // ============================================
+        // ESTADO
+        // ============================================
+        const estado = {
+            stream: null,
+            modelosOk: false,
+            cameraOk: false,
+            rodando: false,
+            cancelado: false,
+            provaId: null,
+            tokenProva: null,
+            localizacao: null,
+            tamDetector: 224
+        };
+
+        // ============================================
+        // AUTENTICAÇÃO / DADOS DA SESSÃO
+        // ============================================
+        const authToken = localStorage.getItem('auth_token');
+        let user = {};
+        try { user = JSON.parse(localStorage.getItem('user_data') || '{}') || {}; } catch (_) { user = {}; }
+        if (!authToken || !user.id) {
+            window.location.href = '/login.html';
+            return;
+        }
+
+        const authHeaders = (json = true) => {
+            const h = { 'Authorization': `Bearer ${authToken}` };
+            if (json) h['Content-Type'] = 'application/json';
+            return h;
+        };
+
+        // ============================================
+        // UI
+        // ============================================
+        const CLASSE_CIRCULO = { neutro: '', ajustando: 'waiting', ok: 'good', erro: 'error' };
+        const setCirculo = (t) => { circle.className = ('circle-guide ' + CLASSE_CIRCULO[t]).trim(); };
+
+        function setInstrucao(titulo, dica) {
+            instructionText.textContent = titulo;
+            if (dica) {
+                const small = document.createElement('small');
+                small.textContent = dica;
+                instructionText.append(document.createElement('br'), small);
             }
-            
-            // Verificar localização salva
-            const localizacaoSalva = sessionStorage.getItem('ultima_localizacao');
-            const statusEl = document.getElementById('localizacaoTexto');
-            const statusDiv = document.getElementById('localizacaoStatus');
-            
-            if (localizacaoSalva && statusEl) {
-                try {
-                    const loc = JSON.parse(localizacaoSalva);
-                    statusEl.innerHTML = `📍 Localização: ${loc.latitude.toFixed(4)}, ${loc.longitude.toFixed(4)}`;
-                    statusDiv.style.background = '#f0fdf4';
-                    statusDiv.style.color = '#166534';
-                    localizacaoAtual = loc;
-                } catch (e) {
-                    console.warn('Erro ao ler localização salva');
-                }
+        }
+
+        const setProgresso = (pct) => { timerFill.style.width = Math.max(0, Math.min(100, pct)) + '%'; };
+        const setBadge = (t) => { attemptCounter.textContent = t; };
+
+        function setLocalizacao(texto, tipo) {
+            locTexto.textContent = texto;
+            locStatus.classList.remove('ok', 'aviso');
+            if (tipo) locStatus.classList.add(tipo);
+        }
+
+        function montarEtapas(qtd) {
+            stepsEl.textContent = '';
+            for (let i = 0; i < qtd; i++) {
+                const d = document.createElement('span');
+                d.className = 'step-dot';
+                stepsEl.append(d);
             }
-            
-            try {
-                let dadosTemp = localStorage.getItem('provaDados_temp') || localStorage.getItem('provaData_temp');
-                let tokenTemp = localStorage.getItem('provaToken_temp') || localStorage.getItem('provaToken');
-                
-                if (dadosTemp) {
-                    const dados = JSON.parse(dadosTemp);
-                    provaTitulo.textContent = dados.titulo || 'Prova sem título';
-                    
-                    let detalhes = '';
-                    if (dados.conteudo) {
-                        detalhes += `📚 ${dados.conteudo.substring(0, 100)}${dados.conteudo.length > 100 ? '...' : ''}`;
-                    }
-                    if (dados.quantidadeQuestoes) {
-                        detalhes += ` | ${dados.quantidadeQuestoes} questões`;
-                    }
-                    if (dados.periodo) {
-                        detalhes += ` | ${dados.periodo}º Período`;
-                    }
-                    provaDetalhes.textContent = detalhes || 'Clique em "Iniciar Validação" para começar';
-                } else {
-                    provaTitulo.textContent = 'Prova selecionada';
-                    provaDetalhes.textContent = 'Clique em "Iniciar Validação" para continuar';
-                }
-                
-                if (tokenTemp) {
-                    tokenProva = tokenTemp;
-                }
-                
-                console.log('✅ Dados da prova carregados');
-                
-            } catch (error) {
-                console.error('Erro ao carregar dados da prova:', error);
+        }
+        function marcarEtapa(i, estadoEtapa) {
+            const d = stepsEl.children[i];
+            if (d) d.className = 'step-dot ' + estadoEtapa;
+        }
+
+        const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+
+        // ============================================
+        // DADOS DA PROVA
+        // ============================================
+        function lerJSON(chave) {
+            try { return JSON.parse(localStorage.getItem(chave) || 'null'); } catch (_) { return null; }
+        }
+
+        function carregarDadosProva() {
+            const params = new URLSearchParams(window.location.search);
+            estado.provaId = params.get('provaId') || localStorage.getItem('provaId_temp');
+
+            if (!estado.provaId) {
+                window.location.href = '/aluno.html';
+                return false;
+            }
+
+            estado.tokenProva = localStorage.getItem('provaToken_temp') || localStorage.getItem('provaToken');
+
+            const dados = lerJSON('provaDados_temp') || lerJSON('provaData_temp');
+            if (dados) {
+                provaTitulo.textContent = dados.titulo || 'Prova sem título';
+                const partes = [];
+                if (dados.conteudo) partes.push(`📚 ${String(dados.conteudo).substring(0, 100)}${String(dados.conteudo).length > 100 ? '...' : ''}`);
+                if (dados.quantidadeQuestoes) partes.push(`${dados.quantidadeQuestoes} questões`);
+                if (dados.periodo) partes.push(`${dados.periodo}º Período`);
+                provaDetalhes.textContent = partes.join(' | ') || 'Clique em "Iniciar Validação" para começar';
+            } else {
                 provaTitulo.textContent = 'Prova selecionada';
                 provaDetalhes.textContent = 'Clique em "Iniciar Validação" para continuar';
             }
-        }
-        
-        // ============================================
-        // CARREGAR MODELOS FACE-API
-        // ============================================
-        async function carregarModelos() {
-            instructionText.innerHTML = '⏳ Carregando detector facial...';
-            
-            try {
-                await faceapi.nets.tinyFaceDetector.load('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/');
-                console.log('✅ TinyFaceDetector carregado');
-                
-                await faceapi.nets.faceLandmark68Net.load('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/');
-                console.log('✅ FaceLandmark68 carregado');
-                
-                modelsLoaded = true;
-                instructionText.innerHTML = 'Clique em "Iniciar Validação" e siga as instruções';
-                
-            } catch (error) {
-                console.error('❌ Erro ao carregar modelos:', error);
-                instructionText.innerHTML = '❌ Erro no detector. Recarregue a página.';
-            }
-        }
-        
-        // ============================================
-        // INICIAR CÂMERA
-        // ============================================
-        async function iniciarCamera() {
-            try {
-                instructionText.innerHTML = '📷 Solicitando permissão de câmera...';
-                
-                stream = await navigator.mediaDevices.getUserMedia({
-                    video: { 
-                        facingMode: 'user',
-                        width: { ideal: 640 },
-                        height: { ideal: 480 }
-                    }
-                });
-                
-                videoEl = video;
-                videoEl.srcObject = stream;
-                
-                videoEl.onloadedmetadata = () => {
-                    videoEl.play();
-                    overlayCanvas.width = videoEl.videoWidth;
-                    overlayCanvas.height = videoEl.videoHeight;
-                    carregarModelos();
-                };
-                
-            } catch (error) {
-                console.error('❌ Erro na câmera:', error);
-                instructionText.innerHTML = '❌ Erro ao acessar câmera';
-            }
+            return true;
         }
 
         // ============================================
-        // VERIFICAR GEOLOCALIZAÇÃO (VERSÃO WEBVIEW - SEM POPUP)
+        // MODELOS E CÂMERA (carregam em paralelo ao abrir a página)
         // ============================================
-        async function verificarGeolocalizacao() {
+        async function carregarModelos() {
+            await Promise.all([
+                faceapi.nets.tinyFaceDetector.load(CFG.MODEL_URL),
+                faceapi.nets.faceLandmark68Net.load(CFG.MODEL_URL)
+            ]);
+            try { // aquecimento: a 1ª inferência é a mais lenta
+                const c = document.createElement('canvas');
+                c.width = c.height = 64;
+                await faceapi.detectAllFaces(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 }));
+            } catch (_) { /* opcional */ }
+            estado.modelosOk = true;
+        }
+
+        function descreverErroCamera(e) {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                return ['Câmera indisponível', 'Abra o sistema por um link seguro (https).'];
+            }
+            switch (e && e.name) {
+                case 'NotAllowedError':
+                case 'SecurityError':
+                    return ['Permissão da câmera negada', 'Libere a câmera nas configurações do navegador e recarregue.'];
+                case 'NotFoundError':
+                case 'OverconstrainedError':
+                    return ['Nenhuma câmera encontrada', 'Conecte uma câmera ou use outro aparelho.'];
+                case 'NotReadableError':
+                case 'AbortError':
+                    return ['Câmera em uso por outro app', 'Feche outros apps que usam a câmera e recarregue.'];
+                default:
+                    return ['Erro ao acessar a câmera', 'Recarregue a página e tente novamente.'];
+            }
+        }
+
+        async function iniciarCamera() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                throw Object.assign(new Error('sem mediaDevices'), { name: 'NoMediaDevices' });
+            }
+            estado.stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+                audio: false
+            });
+            video.srcObject = estado.stream;
+            await new Promise((resolve) => {
+                if (video.readyState >= 1) resolve();
+                else video.onloadedmetadata = () => resolve();
+            });
+            try { await video.play(); } catch (_) { /* autoplay cobre */ }
+            overlayCanvas.width = video.videoWidth;
+            overlayCanvas.height = video.videoHeight;
+            estado.cameraOk = true;
+        }
+
+        function pararCamera() {
+            if (estado.stream) {
+                estado.stream.getTracks().forEach((t) => t.stop());
+                estado.stream = null;
+            }
+        }
+
+        async function preparar() {
+            setCirculo('neutro');
+            setInstrucao('⏳ Preparando câmera e detector...');
+
+            const modelosP = carregarModelos();
+            modelosP.catch(() => {});
+
+            try {
+                await iniciarCamera();
+            } catch (e) {
+                console.error('Erro na câmera:', e);
+                const [t, d] = descreverErroCamera(e);
+                setCirculo('erro');
+                setInstrucao('❌ ' + t, d);
+                setBadge('Sem câmera');
+                return;
+            }
+
+            try {
+                await modelosP;
+            } catch (e) {
+                console.error('Erro ao carregar modelos:', e);
+                setCirculo('erro');
+                setInstrucao('❌ Erro ao carregar o detector', 'Verifique sua internet e recarregue a página.');
+                setBadge('Erro');
+                return;
+            }
+
+            setInstrucao('Clique em "Iniciar Validação" e siga as instruções');
+            btnValidar.disabled = false;
+        }
+
+        // ============================================
+        // GEOLOCALIZAÇÃO (não bloqueia a prova se falhar)
+        // ============================================
+        function obterLocalizacao() {
             return new Promise((resolve) => {
-                console.log('📍 Tentando obter geolocalização diretamente...');
-                
-                const statusEl = document.getElementById('localizacaoTexto');
-                const statusDiv = document.getElementById('localizacaoStatus');
-                
-                if (statusEl) statusEl.innerHTML = '📍 Obtendo localização...';
-                
+                setLocalizacao('Obtendo localização...');
                 if (!navigator.geolocation) {
-                    if (statusEl) statusEl.innerHTML = '⚠️ Geolocalização não suportada';
-                    resolve({ success: false, podeContinuar: true });
-                    return;
+                    setLocalizacao('Geolocalização não suportada (continuando...)', 'aviso');
+                    return resolve(null);
                 }
-                
-                // Tenta pegar a localização sem pedir permissão (o Kodular já liberou)
                 navigator.geolocation.getCurrentPosition(
-                    (position) => {
-                        // SUCESSO: Pegou a localização
-                        localizacaoAtual = {
-                            latitude: position.coords.latitude,
-                            longitude: position.coords.longitude,
-                            accuracy: position.coords.accuracy
+                    (pos) => {
+                        const loc = {
+                            latitude: pos.coords.latitude,
+                            longitude: pos.coords.longitude,
+                            accuracy: pos.coords.accuracy
                         };
-                        
-                        sessionStorage.setItem('ultima_localizacao', JSON.stringify(localizacaoAtual));
-                        
-                        if (statusEl) {
-                            statusEl.innerHTML = `📍 Localização: ${localizacaoAtual.latitude.toFixed(4)}, ${localizacaoAtual.longitude.toFixed(4)}`;
-                        }
-                        if (statusDiv) {
-                            statusDiv.style.background = '#f0fdf4';
-                            statusDiv.style.color = '#166534';
-                        }
-                        
-                        console.log('✅ Localização obtida:', localizacaoAtual);
-                        resolve({ success: true, coords: localizacaoAtual });
+                        estado.localizacao = loc;
+                        setLocalizacao(`📍 Localização obtida (precisão ~${Math.round(loc.accuracy)} m)`, 'ok');
+                        resolve(loc);
                     },
-                    (error) => {
-                        // ERRO: Não conseguiu pegar (mas não trava o app)
-                        console.warn('⚠️ Erro na geolocalização:', error.message);
-                        
-                        let mensagem = '';
-                        // Tratamento amigável - NÃO mostra "Permissão negada"
-                        if (error.code === error.PERMISSION_DENIED) {
-                            mensagem = '📍 Localização não disponível (continuando...)';
-                        } else if (error.code === error.POSITION_UNAVAILABLE) {
-                            mensagem = '⚠️ Localização indisponível (continuando...)';
-                        } else if (error.code === error.TIMEOUT) {
-                            mensagem = '⚠️ Tempo esgotado (continuando...)';
-                        } else {
-                            mensagem = '⚠️ Localização indisponível (continuando...)';
-                        }
-                        
-                        if (statusEl) statusEl.innerHTML = mensagem;
-                        if (statusDiv) {
-                            statusDiv.style.background = '#fef3c7';
-                            statusDiv.style.color = '#92400e';
-                        }
-                        
-                        // IMPORTANTE: Retorna sucesso mesmo com erro, para não travar a prova
-                        resolve({ success: false, error: mensagem, podeContinuar: true });
+                    (err) => {
+                        const msg = err.code === err.TIMEOUT
+                            ? 'Tempo esgotado ao obter localização (continuando...)'
+                            : 'Localização indisponível (continuando...)';
+                        setLocalizacao(msg, 'aviso');
+                        resolve(null);
                     },
-                    // Configurações: tempo curto e sem cache
                     { enableHighAccuracy: false, timeout: 5000, maximumAge: 0 }
                 );
             });
         }
-        
-        // ============================================
-        // EXECUTAR SEQUÊNCIA COM PROCESSAMENTO EM PARALELO
-        // ============================================
-        let resultadosPorAcao = [];
-        let sequenciaId = Date.now();
 
-        async function executarSequenciaLiveness() {
-            if (sequenciaAtual >= sequenciasAcao.length) {
-                // Calcular resultado final
-                const framesValidos = resultadosPorAcao.filter(r => r.reconhecido);
-                const similaridadeMedia = resultadosPorAcao.reduce((acc, r) => acc + parseFloat(r.similaridade), 0) / resultadosPorAcao.length;
-                
-                if (framesValidos.length >= resultadosPorAcao.length * 0.7) {  // 70% de acertos
-                    await finalizarValidacao(true, similaridadeMedia);
-                } else {
-                    await finalizarValidacao(false, similaridadeMedia);
-                }
-                return;
-            }
-            
-            const sequencia = sequenciasAcao[sequenciaAtual];
-            instructionText.innerHTML = `${sequencia.instrucao}<br><small>${sequencia.dica}</small>`;
-            circle.className = 'circle-guide waiting';
-            
-            const framesDestaAcao = [];
-            const numeroFrames = 2;  // Apenas 2 frames por ação (mais rápido)
-            const intervaloFrame = sequencia.duracao / numeroFrames;
-            
-            let framesColetados = 0;
-            let resultadosDestaAcao = [];
-            
-            const capturarEProcessar = async () => {
-                if (framesColetados >= numeroFrames) {
-                    // Aguardar todos os resultados desta ação
-                    const resultados = await Promise.all(resultadosDestaAcao);
-                    const acaoReconhecida = resultados.some(r => r.reconhecido);
-                    resultadosPorAcao.push({ 
-                        acao: sequencia.acao, 
-                        reconhecido: acaoReconhecida,
-                        similaridade: resultados.reduce((acc, r) => acc + parseFloat(r.similaridade), 0) / resultados.length
-                    });
-                    
-                    sequenciaAtual++;
-                    setTimeout(() => executarSequenciaLiveness(), 500);
-                    return;
-                }
-                
-                if (videoEl && videoEl.videoWidth > 0) {
-                    const canvas = document.createElement('canvas');
-                    canvas.width = 96;  // Menor para processamento mais rápido
-                    canvas.height = 72;
-                    const canvasCtx = canvas.getContext('2d');
-                    canvasCtx.translate(canvas.width, 0);
-                    canvasCtx.scale(-1, 1);
-                    canvasCtx.drawImage(videoEl, 0, 0, 96, 72);
-                    
-                    const frameBase64 = canvas.toDataURL('image/jpeg', 0.4);
-                    
-                    // Enviar para processamento imediato (paralelo)
-                    const promise = fetch('/api/auth/validar-camera-stream', {
-                        method: 'POST',
-                        headers: {
-                            'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
-                            'Content-Type': 'application/json'
-                        },
-                        body: JSON.stringify({
-                            usuarioId: JSON.parse(localStorage.getItem('user_data') || '{}').id,
-                            frame: frameBase64.split(',')[1],
-                            acao: sequencia.acao,
-                            sequenciaId: sequenciaId
-                        })
-                    }).then(res => res.json());
-                    
-                    resultadosDestaAcao.push(promise);
-                    framesColetados++;
-                }
-                
-                setTimeout(capturarEProcessar, intervaloFrame);
-            };
-            
-            capturarEProcessar();
-        }
-
-        async function finalizarValidacao(aprovado, similaridade) {
-            if (aprovado) {
-                instructionText.innerHTML = '✅ Identidade confirmada! Redirecionando...';
-                
-                // Enviar localização e finalizar
-                const token = localStorage.getItem('auth_token');
-                const user = JSON.parse(localStorage.getItem('user_data') || '{}');
-                
-                if (localizacaoAtual) {
-                    await fetch('/api/provas/registrar-localizacao', {
-                        method: 'POST',
-                        headers: {
-                            'Authorization': `Bearer ${token}`,
-                            'Content-Type': 'application/json'
-                        },
-                        body: JSON.stringify({
-                            provaId: provaId,
-                            latitude: localizacaoAtual.latitude,
-                            longitude: localizacaoAtual.longitude,
-                            accuracy: localizacaoAtual.accuracy || 0
-                        })
-                    });
-                }
-                
-                const tokenProva = localStorage.getItem('provaToken_temp') || localStorage.getItem('provaToken');
-                if (tokenProva) {
-                    localStorage.setItem('provaToken', tokenProva);
-                    localStorage.setItem('provaAtual', provaId);
-                    localStorage.removeItem('provaToken_temp');
-                    localStorage.removeItem('provaData_temp');
-                    localStorage.removeItem('provaId_temp');
-                    
-                    setTimeout(() => {
-                        window.location.href = `/realizar-prova.html?token=${tokenProva}`;
-                    }, 1500);
-                }
-            } else {
-                tentativas++;
-                attemptCounter.textContent = `Tentativa ${tentativas}/${MAX_TENTATIVAS}`;
-                
-                if (tentativas >= MAX_TENTATIVAS) {
-                    instructionText.innerHTML = '❌ Muitas tentativas. Tente novamente mais tarde.';
-                    setTimeout(() => window.location.href = '/aluno.html', 3000);
-                } else {
-                    instructionText.innerHTML = `❌ Validação falhou (${similaridade.toFixed(0)}% similaridade). Tente novamente.`;
-                    btnValidar.disabled = false;
-                    btnCancelar.disabled = false;
-                    validando = false;
-                    resultadosPorAcao = [];
-                    sequenciaAtual = 0;
-                }
-            }
-        }
-        
-        // ============================================
-        // VALIDAR TODOS OS FRAMES CAPTURADOS
-        // ============================================
-        async function validarTodosFrames() {
-            if (livenessFrames.length === 0) {
-                instructionText.innerHTML = '❌ Não foi possível capturar frames. Tente novamente.';
-                btnValidar.disabled = false;
-                btnCancelar.disabled = false;
-                validando = false;
-                return;
-            }
-            
-            instructionText.innerHTML = `📸 Analisando ${livenessFrames.length} frames... Aguarde.`;
-            
+        async function enviarLocalizacao() {
+            if (!estado.localizacao) return;
             try {
-                const token = localStorage.getItem('auth_token');
-                const user = JSON.parse(localStorage.getItem('user_data') || '{}');
-                
-                const response = await fetch('/api/auth/validar-camera', {
+                await fetch('/api/provas/registrar-localizacao', {
                     method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${token}`,
-                        'Content-Type': 'application/json'
-                    },
+                    headers: authHeaders(),
                     body: JSON.stringify({
-                        usuarioId: user.id,
-                        frames: livenessFrames.map(f => f.frame),
-                        acoes: livenessFrames.map(f => f.acao),
-                        timestamps: livenessFrames.map(f => f.timestamp),
-                        localizacao: localizacaoAtual
+                        provaId: estado.provaId,
+                        latitude: estado.localizacao.latitude,
+                        longitude: estado.localizacao.longitude,
+                        accuracy: estado.localizacao.accuracy || 0
                     })
                 });
-                
-                const data = await response.json();
-                console.log('📦 Resposta da validação:', data);
-                
-                if (data.success && data.reconhecido) {
-                    instructionText.innerHTML = '✅ Identidade confirmada! Redirecionando...';
-                    sessionStorage.setItem('face_validado_' + provaId, 'true');
-                    
-                    // Enviar localização
-                    if (localizacaoAtual) {
-                        try {
-                            await fetch('/api/provas/registrar-localizacao', {
-                                method: 'POST',
-                                headers: {
-                                    'Authorization': `Bearer ${token}`,
-                                    'Content-Type': 'application/json'
-                                },
-                                body: JSON.stringify({
-                                    provaId: provaId,
-                                    latitude: localizacaoAtual.latitude,
-                                    longitude: localizacaoAtual.longitude,
-                                    accuracy: localizacaoAtual.accuracy || 0
-                                })
-                            });
-                        } catch (locError) {
-                            console.warn('⚠️ Erro ao enviar localização:', locError);
-                        }
-                    }
-                    
-                    // Recuperar token da prova
-                    const tokenProva = localStorage.getItem('provaToken_temp') || localStorage.getItem('provaToken');
-                    
-                    if (tokenProva) {
-                        localStorage.setItem('provaToken', tokenProva);
-                        localStorage.setItem('provaAtual', provaId);
-                        localStorage.removeItem('provaToken_temp');
-                        localStorage.removeItem('provaData_temp');
-                        localStorage.removeItem('provaId_temp');
-                        
-                        setTimeout(() => {
-                            window.location.href = `/realizar-prova.html?token=${tokenProva}`;
-                        }, 1500);
-                    } else {
-                        setTimeout(() => {
-                            window.location.href = '/aluno.html';
-                        }, 1500);
-                    }
-                    
-                } else {
-                    throw new Error(data.error || 'Falha na validação');
-                }
-                
-            } catch (error) {
-                console.error('❌ Erro na validação:', error);
-                
-                tentativas++;
-                attemptCounter.textContent = `Tentativa ${tentativas}/${MAX_TENTATIVAS}`;
-                
-                if (tentativas >= MAX_TENTATIVAS) {
-                    instructionText.innerHTML = '❌ Muitas tentativas. Tente novamente mais tarde.';
-                    btnValidar.disabled = true;
-                    setTimeout(() => {
-                        window.location.href = '/aluno.html';
-                    }, 3000);
-                } else {
-                    instructionText.innerHTML = '❌ ' + (error.message || 'Falha na validação');
-                    btnValidar.disabled = false;
-                    btnCancelar.disabled = false;
-                    validando = false;
-                    livenessFrames = [];
-                    sequenciaAtual = 0;
-                }
+            } catch (e) {
+                console.warn('Não foi possível registrar a localização:', e);
             }
         }
-        
+
         // ============================================
-        // INICIAR VALIDAÇÃO COM LIVENESS
+        // MEDIDAS DO ROSTO
         // ============================================
+        const optsDetector = () => new faceapi.TinyFaceDetectorOptions({ inputSize: estado.tamDetector, scoreThreshold: 0.4 });
+
+        const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+        function mediaPontos(pts) {
+            let x = 0, y = 0;
+            pts.forEach((p) => { x += p.x; y += p.y; });
+            return { x: x / pts.length, y: y / pts.length };
+        }
+
+        function medidas(r) {
+            const p = r.landmarks.positions;
+            const larguraRosto = (p[16].x - p[0].x) || 1;
+            const earOlho = (i) => (dist(p[i + 1], p[i + 5]) + dist(p[i + 2], p[i + 4])) / (2 * dist(p[i], p[i + 3]));
+            const olhoA = mediaPontos(p.slice(36, 42));
+            const olhoB = mediaPontos(p.slice(42, 48));
+            return {
+                yaw: (p[30].x - p[0].x) / larguraRosto - 0.5,
+                roll: Math.atan2(olhoB.y - olhoA.y, olhoB.x - olhoA.x) * 180 / Math.PI,
+                ear: (earOlho(36) + earOlho(42)) / 2,
+                boca: dist(p[48], p[54]) / larguraRosto
+            };
+        }
+
+        /** Uma leitura: { ok, motivo, r, m, tam } — ok quando há UM rosto utilizável. */
+        async function ler() {
+            const faces = await faceapi.detectAllFaces(video, optsDetector()).withFaceLandmarks();
+            if (faces.length === 0) return { ok: false, motivo: 'Posicione o rosto dentro do círculo' };
+
+            const area = (f) => f.detection.box.width * f.detection.box.height;
+            faces.sort((a, b) => area(b) - area(a));
+            if (faces.length > 1 && area(faces[1]) > 0.35 * area(faces[0])) {
+                return { ok: false, motivo: 'Apenas uma pessoa deve aparecer na câmera' };
+            }
+
+            const r = faces[0];
+            const b = r.detection.box;
+            const vw = video.videoWidth, vh = video.videoHeight, lado = Math.min(vw, vh);
+            const tam = b.width / lado;
+            const dx = (b.x + b.width / 2 - vw / 2) / lado;
+            const dy = (b.y + b.height / 2 - vh / 2) / lado;
+
+            if (tam < CFG.FACE_MIN) return { ok: false, motivo: 'Aproxime o rosto da câmera' };
+            if (tam > CFG.FACE_MAX) return { ok: false, motivo: 'Afaste um pouco o rosto da câmera' };
+            if (Math.abs(dx) > CFG.CENTRO_X || Math.abs(dy) > CFG.CENTRO_Y) {
+                return { ok: false, motivo: 'Centralize o rosto no círculo' };
+            }
+            return { ok: true, r, m: medidas(r), tam };
+        }
+
+        function recortar(box) {
+            const vw = video.videoWidth, vh = video.videoHeight;
+            const lado = Math.min(Math.max(box.width, box.height) * CFG.MARGEM_RECORTE, vw, vh);
+            const sx = Math.min(Math.max(box.x + box.width / 2 - lado / 2, 0), vw - lado);
+            const sy = Math.min(Math.max(box.y + box.height / 2 - lado / 2, 0), vh - lado);
+            const S = CFG.TAMANHO_SAIDA;
+            const c = document.createElement('canvas');
+            c.width = c.height = S;
+            const ctx = c.getContext('2d');
+            if (CFG.ESPELHAR_CAPTURA) { ctx.translate(S, 0); ctx.scale(-1, 1); }
+            ctx.drawImage(video, sx, sy, lado, lado, 0, 0, S, S);
+            return c.toDataURL('image/jpeg', CFG.QUALIDADE_JPEG).split(',')[1];
+        }
+
+        // ============================================
+        // ETAPAS DA PROVA DE VIDA
+        // ============================================
+        class Cancelado extends Error {}
+        const checarCancelado = () => { if (estado.cancelado) throw new Cancelado('cancelado'); };
+
+        async function ciclo(passo, limiteMs, mensagemTempo) {
+            const inicio = performance.now();
+            while (performance.now() - inicio < limiteMs) {
+                checarCancelado();
+                const t0 = performance.now();
+                const fim = await passo(performance.now() - inicio);
+                if (fim) return fim;
+                const gasto = performance.now() - t0;
+                // Aparelho lento? reduz a resolução do detector
+                if (gasto > 450 && estado.tamDetector > 160) estado.tamDetector = 160;
+                await dormir(Math.max(20, CFG.INTERVALO - gasto));
+            }
+            throw new Error(mensagemTempo);
+        }
+
+        /** Rosto de frente, estável; devolve baseline e 2 recortes espaçados. */
+        async function etapaNeutra() {
+            setInstrucao('😐 Olhe de frente e fique parado', 'Mantenha o rosto dentro do círculo');
+            setCirculo('ajustando');
+            let desde = null;
+            let ultimoCentro = null;
+
+            const base = await ciclo(async () => {
+                const l = await ler();
+                if (!l.ok) {
+                    desde = null;
+                    setCirculo('ajustando');
+                    setInstrucao(l.motivo);
+                    setProgresso(0);
+                    return null;
+                }
+                const b = l.r.detection.box;
+                const centro = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+                const mov = ultimoCentro ? Math.hypot(centro.x - ultimoCentro.x, centro.y - ultimoCentro.y) / Math.min(video.videoWidth, video.videoHeight) : 0;
+                ultimoCentro = centro;
+
+                const frontal = Math.abs(l.m.yaw) <= CFG.YAW_FRONTAL && Math.abs(l.m.roll) <= CFG.ROLL_MAX;
+                if (!frontal) {
+                    desde = null; setCirculo('ajustando'); setProgresso(0);
+                    setInstrucao('Olhe de frente para a câmera', 'Sem inclinar a cabeça');
+                    return null;
+                }
+                if (mov > 0.035) {
+                    desde = null; setCirculo('ajustando'); setProgresso(0);
+                    setInstrucao('Fique parado por um instante');
+                    return null;
+                }
+                if (!desde) desde = performance.now();
+                const prog = Math.min(1, (performance.now() - desde) / CFG.ESTAVEL_MS);
+                setProgresso(prog * 100);
+                setCirculo('ok');
+                setInstrucao('Perfeito! Continue parado...');
+                return prog >= 1 ? l : null;
+            }, CFG.TEMPO_NEUTRO, 'Não foi possível posicionar o rosto. Verifique a iluminação e tente de novo.');
+
+            const frames = [recortar(base.r.detection.box)];
+            await dormir(350);
+            const l2 = await ler();
+            frames.push(recortar((l2.ok ? l2 : base).r.detection.box));
+
+            return {
+                frames,
+                baseline: { ear: base.m.ear, boca: base.m.boca, yaw: base.m.yaw }
+            };
+        }
+
+        /** Executa UMA ação e devolve um recorte frontal logo após concluí-la. */
+        async function etapaAcao(acao, baseline) {
+            const [titulo, dica] = TEXTOS_ACAO[acao];
+            setCirculo('ajustando');
+            setInstrucao(titulo, dica);
+            setProgresso(0);
+
+            let marcador = 0;      // quantidade de leituras seguidas que cumprem a ação
+            let fechou = false;    // piscar: já vimos o olho fechado
+
+            await ciclo(async () => {
+                const l = await ler();
+                if (!l.ok) { setInstrucao(l.motivo); return null; }
+                const m = l.m;
+
+                if (acao === 'piscar') {
+                    if (m.ear < baseline.ear * CFG.PISCAR_RAZAO) fechou = true;
+                    else if (fechou && m.ear > baseline.ear * 0.88) return true;
+                } else if (acao === 'sorrir') {
+                    marcador = m.boca > baseline.boca * CFG.SORRIR_RAZAO ? marcador + 1 : 0;
+                    setProgresso(Math.min(100, marcador * 50));
+                    if (marcador >= 2) return true;
+                } else if (acao === 'virar') {
+                    marcador = Math.abs(m.yaw - baseline.yaw) > CFG.VIRAR_DELTA ? marcador + 1 : 0;
+                    setProgresso(Math.min(100, marcador * 50));
+                    if (marcador >= 2) return true;
+                }
+                return null;
+            }, CFG.TEMPO_POR_ACAO, 'Não conseguimos confirmar a ação. Tente de novo seguindo a instrução com calma.');
+
+            // Volta a olhar de frente e captura um recorte bom
+            setCirculo('ok');
+            setInstrucao('Ótimo! Agora olhe de frente', 'Fique parado um instante');
+            const frontal = await ciclo(async () => {
+                const l = await ler();
+                if (l.ok && Math.abs(l.m.yaw) <= CFG.YAW_FRONTAL && Math.abs(l.m.roll) <= CFG.ROLL_MAX) return l;
+                return null;
+            }, 6000, 'Olhe de frente para a câmera depois de cumprir a ação.');
+
+            await dormir(150);
+            return recortar(frontal.r.detection.box);
+        }
+
+        // ============================================
+        // SERVIDOR
+        // ============================================
+        async function pedirDesafio() {
+            const res = await fetch(`/api/auth/validar-camera/desafio?provaId=${encodeURIComponent(estado.provaId)}`, {
+                headers: authHeaders(false)
+            });
+            let data = {};
+            try { data = await res.json(); } catch (_) { /* sem JSON */ }
+
+            if (res.status === 401 || res.status === 403 && !data.codigo) {
+                irLogin();
+                throw new Cancelado('sessão');
+            }
+            if (!res.ok || !data.success) {
+                const err = new Error(data.error || `Erro ${res.status}`);
+                err.codigo = data.codigo;
+                throw err;
+            }
+            return data;
+        }
+
+        async function enviarValidacao(desafioToken, frames, acoes, duracaoMs) {
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), CFG.TIMEOUT_ENVIO);
+            try {
+                const res = await fetch('/api/auth/validar-camera', {
+                    method: 'POST',
+                    headers: authHeaders(),
+                    body: JSON.stringify({
+                        provaId: estado.provaId,
+                        desafioToken,
+                        frames,
+                        liveness: { acoes, duracaoMs }
+                    }),
+                    signal: ctrl.signal
+                });
+                let data = {};
+                try { data = await res.json(); } catch (_) { /* sem JSON */ }
+                return { status: res.status, data };
+            } finally {
+                clearTimeout(t);
+            }
+        }
+
+        function irLogin() {
+            setInstrucao('Sessão expirada', 'Faça login novamente.');
+            setTimeout(() => { window.location.href = '/login.html'; }, 1500);
+        }
+
+        // ============================================
+        // FLUXO PRINCIPAL
+        // ============================================
+        function liberarBotoes() {
+            estado.rodando = false;
+            btnValidar.disabled = false;
+            btnValidar.innerHTML = '<i class="fas fa-redo"></i> Tentar novamente';
+            btnCancelar.disabled = false;
+        }
+
         async function iniciarValidacao() {
-            if (validando) return;
-            
-            // Resetar estado
-            livenessFrames = [];
-            sequenciaAtual = 0;
-            tentativas = 0;
-            attemptCounter.textContent = `Tentativa 1/${MAX_TENTATIVAS}`;
-            
+            if (estado.rodando || !estado.cameraOk || !estado.modelosOk) return;
+            estado.rodando = true;
+            estado.cancelado = false;
             btnValidar.disabled = true;
-            btnValidar.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Obtendo localização...';
-            instructionText.innerHTML = '📍 Obtendo localização...';
-            
-            // Capturar localização
-            await verificarGeolocalizacao();
-            
-            validando = true;
             btnValidar.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Validando...';
-            
-            // Pequeno delay antes de iniciar a sequência
-            setTimeout(() => {
-                executarSequenciaLiveness();
-            }, 500);
-        }
-        
-        // ============================================
-        // CANCELAR VALIDAÇÃO
-        // ============================================
-        async function cancelarValidacao() {
-            const confirmar = await confirm('Deseja cancelar a validação?...');
-            if (confirmar) {
-                window.location.href = '/aluno.html';
+            setCirculo('neutro');
+            setProgresso(0);
+
+            const inicio = performance.now();
+            try {
+                setBadge('Preparando');
+                setInstrucao('📍 Verificando localização...');
+                const [desafio] = await Promise.all([pedirDesafio(), obterLocalizacao()]);
+                checarCancelado();
+
+                const acoes = desafio.acoes;
+                montarEtapas(acoes.length + 1);
+
+                setBadge('Etapa 1');
+                const neutro = await etapaNeutra();
+                marcarEtapa(0, 'done');
+                const frames = [...neutro.frames];
+
+                for (let i = 0; i < acoes.length; i++) {
+                    marcarEtapa(i + 1, 'active');
+                    setBadge(`Etapa ${i + 2}`);
+                    frames.push(await etapaAcao(acoes[i], neutro.baseline));
+                    marcarEtapa(i + 1, 'done');
+                }
+
+                // Último recorte, já relaxado
+                const fim = await ler();
+                if (fim.ok) frames.push(recortar(fim.r.detection.box));
+
+                setCirculo('ok');
+                setBadge('Verificando');
+                setInstrucao('🔎 Verificando sua identidade...', 'Aguarde alguns segundos');
+                setProgresso(100);
+
+                const { status, data } = await enviarValidacao(desafio.desafioToken, frames, acoes, Math.round(performance.now() - inicio));
+                await tratarResposta(status, data);
+
+            } catch (e) {
+                if (e instanceof Cancelado) { estado.rodando = false; return; }
+                console.warn('Validação interrompida:', e);
+                falhaLocal(e);
             }
         }
-        
-        // ============================================
-        // LIMPEZA AO SAIR
-        // ============================================
-        window.addEventListener('beforeunload', () => {
-            if (detectionInterval) clearInterval(detectionInterval);
-            if (livenessInterval) clearInterval(livenessInterval);
-            if (window.contagemTimer) clearInterval(window.contagemTimer);
-            if (stream) stream.getTracks().forEach(t => t.stop());
-        });
-        
-        // ============================================
-        // EVENTOS DOS BOTÕES
-        // ============================================
-        btnValidar.onclick = iniciarValidacao;
-        btnCancelar.onclick = cancelarValidacao;
-        
-        // ============================================
-        // INICIAR TUDO
-        // ============================================
-        carregarDadosProva();
-        iniciarCamera();
 
-        // 🔥 REMOVIDO: Não verificar localização automaticamente ao carregar.
-        // A localização agora só é pedida quando o usuário clica em "Iniciar Validação".
-        // Isso evita conflitos de timing com o WebView do Kodular.
+        function rotuloTentativas(restantes) {
+            return Number.isInteger(restantes)
+                ? `${restantes} tentativa${restantes === 1 ? '' : 's'} restante${restantes === 1 ? '' : 's'}`
+                : 'Tente novamente';
+        }
 
-    </script>
-
-    <script>
-        // ============================================
-        // SISTEMA DE ESCALONAMENTO PROPORCIONAL - APENAS MOBILE
-        // ============================================
-        (function() {
-            if (window.innerWidth > 768) {
-                console.log('📐 Desktop detectado - escalonamento desativado');
+        /** Falha antes de chegar ao servidor (tempo, rede, desafio): não consome tentativa. */
+        function falhaLocal(e) {
+            setCirculo('erro');
+            stepsEl.textContent = '';
+            if (e.codigo === 'SEM_CADASTRO') {
+                setInstrucao('❌ Você ainda não cadastrou o Face ID', 'Redirecionando para o cadastro...');
+                setTimeout(() => { window.location.href = '/capturar-face.html'; }, 2000);
                 return;
             }
-            
-            console.log('📐 Inicializando sistema de escalonamento proporcional (mobile)...');
-            
-            function calcularEscalaMobile() {
-                const width = window.innerWidth;
-                const baseWidth = 768;
-                let escala = Math.max(0.5, Math.min(1, width / baseWidth));
-                
-                if (width <= 320) escala = 0.55;
-                else if (width <= 360) escala = 0.6;
-                else if (width <= 400) escala = 0.65;
-                else if (width <= 500) escala = 0.75;
-                else if (width <= 600) escala = 0.85;
-                else if (width <= 700) escala = 0.95;
-                else escala = 1;
-                
-                return escala;
+            if (e.codigo === 'BLOQUEADO') {
+                setBadge('Bloqueado');
+                setInstrucao('⏳ ' + e.message);
+                setTimeout(() => { window.location.href = '/aluno.html'; }, 4000);
+                return;
             }
-            
-            function aplicarEscalaMobile() {
-                if (window.innerWidth > 768) return;
-                const escala = calcularEscalaMobile();
-                document.documentElement.style.setProperty('--scale-ratio', escala);
-                document.documentElement.style.setProperty('--current-width', window.innerWidth);
-                console.log(`📐 Mobile: escala ${escala.toFixed(2)} | largura: ${window.innerWidth}px`);
+            if (e.codigo === 'INATIVO') {
+                setBadge('Desativado');
+                setInstrucao('❌ ' + e.message);
+                return;
             }
-            
-            aplicarEscalaMobile();
-            
-            let timeout;
-            window.addEventListener('resize', function() {
-                clearTimeout(timeout);
-                timeout = setTimeout(() => {
-                    if (window.innerWidth <= 768) {
-                        aplicarEscalaMobile();
-                    } else {
-                        document.documentElement.style.setProperty('--scale-ratio', '1');
-                        console.log('📐 Modo desktop - escala resetada');
-                    }
-                }, 100);
-            });
-            
-            window.addEventListener('orientationchange', function() {
+            const rede = e.name === 'AbortError' || e instanceof TypeError;
+            setBadge('Tente de novo');
+            setInstrucao('❌ ' + (rede ? 'Falha de conexão. Verifique sua internet.' : e.message));
+            liberarBotoes();
+        }
+
+        async function tratarResposta(status, data) {
+            if (status === 401 || (status === 403 && !data.codigo)) return irLogin();
+
+            if (status === 200 && data.success && data.reconhecido && data.comprovante) {
+                setCirculo('ok');
+                setBadge('Confirmado');
+                setInstrucao('✅ Identidade confirmada!', 'Abrindo a prova...');
+                sessionStorage.setItem('faceComprovante_' + estado.provaId, data.comprovante);
+                sessionStorage.setItem('face_validado_' + estado.provaId, 'true');
+                await enviarLocalizacao();
+
+                if (!estado.tokenProva) {
+                    setCirculo('erro');
+                    setInstrucao('❌ Não encontramos o acesso à prova', 'Volte e selecione a prova novamente.');
+                    setTimeout(() => { window.location.href = '/aluno.html'; }, 3000);
+                    return;
+                }
+
+                localStorage.setItem('provaToken', estado.tokenProva);
+                localStorage.setItem('provaAtual', estado.provaId);
+                ['provaToken_temp', 'provaData_temp', 'provaDados_temp', 'provaId_temp'].forEach((k) => localStorage.removeItem(k));
+
+                pararCamera();
                 setTimeout(() => {
-                    if (window.innerWidth <= 768) {
-                        aplicarEscalaMobile();
-                    }
-                }, 200);
-            });
-            
-            console.log('✅ Sistema de escalonamento mobile ativo!');
-        })();
+                    window.location.href = `/realizar-prova.html?token=${encodeURIComponent(estado.tokenProva)}`;
+                }, 1200);
+                return;
+            }
+
+            // Falhas devolvidas pelo servidor (ele conta as tentativas)
+            setCirculo('erro');
+            stepsEl.textContent = '';
+
+            if (data.bloqueadoAte || status === 429) {
+                setBadge('Bloqueado');
+                setInstrucao('⏳ Muitas tentativas', 'Aguarde alguns minutos e tente de novo.');
+                setTimeout(() => { window.location.href = '/aluno.html'; }, 4000);
+                return;
+            }
+
+            setBadge(rotuloTentativas(data.tentativasRestantes));
+            setInstrucao('❌ ' + (data.error || 'Não foi possível validar sua identidade'),
+                data.codigo === 'NAO_RECONHECIDO' ? 'Procure um local iluminado e olhe de frente.' : null);
+            liberarBotoes();
+        }
+
+        async function cancelarValidacao() {
+            const confirmar = await confirm('Deseja cancelar a validação e voltar?');
+            if (!confirmar) return;
+            estado.cancelado = true;
+            pararCamera();
+            window.location.href = '/aluno.html';
+        }
+
+        // ============================================
+        // EVENTOS E CICLO DE VIDA
+        // ============================================
+        btnValidar.addEventListener('click', iniciarValidacao);
+        btnCancelar.addEventListener('click', cancelarValidacao);
+
+        // Se o aluno trocar de aba/app no meio da validação, recomeça (evita captura "emprestada")
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && estado.rodando) {
+                estado.cancelado = true;
+                stepsEl.textContent = '';
+                setCirculo('erro');
+                setInstrucao('Validação interrompida', 'Mantenha esta tela aberta durante a validação.');
+                liberarBotoes();
+            }
+        });
+
+        function limpar() { estado.cancelado = true; pararCamera(); }
+        window.addEventListener('beforeunload', limpar);
+        window.addEventListener('pagehide', limpar);
+
+        if (carregarDadosProva()) preparar();
+    })();
     </script>
 
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
                 navigator.serviceWorker.register('/sw.js')
-                    .then(reg => console.log('✅ Service Worker ativo'))
-                    .catch(err => console.log('❌ Erro:', err));
+                    .catch(err => console.warn('Service Worker não registrado:', err));
             });
         }
-
-        window.addEventListener('online', () => console.log('🌐 Online'));
-        window.addEventListener('offline', () => console.log('📴 Offline'));
     </script>
-
 </body>
 </html>

@@ -708,6 +708,53 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
 });
 
 // ============================================================================
+// FACE ID: TRAVA NO SERVIDOR
+// ============================================================================
+// A decisão "o aluno validou o rosto?" NÃO pode ficar no navegador. Quando o Face ID é
+// exigido (Config seguranca.exigirFaceIdProvas), as rotas que ENTREGAM as questões
+// (/dados e /:id/realizar) só respondem com um comprovante válido, emitido por
+// POST /api/auth/validar-camera e enviado no header "x-face-comprovante".
+let verificarComprovanteFace = null;
+try {
+  ({ verificarComprovanteFace } = require('./face-id'));
+} catch (err) {
+  console.warn('[provas] routes/face-id indisponível (Face ID será tratado como não validado):', err.message);
+}
+
+async function faceIdObrigatorio() {
+  if (!Config) return false;
+  try {
+    const cfg = await Config.findOne({ chave: 'seguranca.exigirFaceIdProvas' });
+    return !!cfg && (cfg.valor === true || cfg.valor === 'true');
+  } catch (err) {
+    logger.error('[provas] Falha ao ler config do Face ID (negando por segurança):', err.message);
+    return true; // se não deu para ler a regra, não libera
+  }
+}
+
+/** Devolve null se pode seguir; senão { status, body } para responder. */
+async function checarFaceValidada(req, alunoId, provaId) {
+  if (!(await faceIdObrigatorio())) return null;
+
+  // Professor/admin pré-visualizando a prova não passam por reconhecimento
+  const u = alunoId ? await User.findById(alunoId).select('role') : null;
+  if (u && u.role && u.role !== 'aluno') return null;
+
+  const comprovante = req.headers['x-face-comprovante'];
+  if (alunoId && comprovante && verificarComprovanteFace && verificarComprovanteFace(comprovante, alunoId, provaId)) {
+    return null;
+  }
+  return {
+    status: 403,
+    body: {
+      success: false,
+      codigo: 'FACE_NAO_VALIDADA',
+      error: 'Validação facial necessária para acessar a prova.'
+    }
+  };
+}
+
+// ============================================================================
 // GET /:id/realizar - Aluno obtém prova
 // ============================================================================
 router.get('/:id/realizar', authenticateToken, async (req, res) => {
@@ -717,6 +764,9 @@ router.get('/:id/realizar', authenticateToken, async (req, res) => {
 
     const prova = await Prova.findById(provaId);
     if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
+
+    const bloqueioFace = await checarFaceValidada(req, alunoId, provaId);
+    if (bloqueioFace) return res.status(bloqueioFace.status).json(bloqueioFace.body);
 
     const provaRealizada = await ProvaRealizada.findOne({ provaId, alunoId });
     if (provaRealizada) return res.status(400).json({ success: false, error: 'Você já realizou esta prova' });
@@ -795,8 +845,7 @@ router.get('/:id/acesso', authenticateToken, async (req, res) => {
     const aluno = await User.findById(alunoId).select('precisaAcessibilidade condicaoAcessibilidade role nome email');
     if (!aluno) return res.status(404).json({ success: false, error: 'Aluno não encontrado' });
 
-    const configFaceId = await Config.findOne({ chave: 'seguranca.exigirFaceIdProvas' });
-    const exigirFaceId = configFaceId ? configFaceId.valor : false;
+    const exigirFaceId = await faceIdObrigatorio();
 
     const prova = await Prova.findById(provaId)
       .populate('turmaId', 'nome disciplina alunos')
@@ -955,6 +1004,9 @@ router.get('/dados', async (req, res) => {
 
     const prova = await Prova.findById(decoded.provaId);
     if (!prova) return res.status(404).json({ success: false, error: 'Prova não encontrada' });
+
+    const bloqueioFace = await checarFaceValidada(req, decoded.alunoId, decoded.provaId);
+    if (bloqueioFace) return res.status(bloqueioFace.status).json(bloqueioFace.body);
 
     const provaParaAluno = {
       _id: prova._id,

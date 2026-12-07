@@ -18,7 +18,10 @@
     <title>Capturar Face ID - EducaPleno</title>
     <script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.2/dist/face-api.min.js"></script>
 
-    <!-- CSS GLOBAL -->
+    <!-- Ícones (Font Awesome) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+
+    <!-- CSS -->
     <link rel="stylesheet" href="css/capturar-face.css">
     <script src="js/dialog-helper.js"></script>
 
@@ -27,58 +30,70 @@
     <div class="container">
         <div class="header">
             <h1>📸 Cadastro de Face ID</h1>
-            <p>Siga as instruções para um cadastro de alta qualidade</p>
+            <p>Fique de frente para a câmera, em um local bem iluminado</p>
         </div>
-        
-        <div class="reminder-banner" id="reminderBanner">
+
+        <div class="reminder-banner show" id="reminderBanner" role="note">
             <i class="fas fa-bell"></i>
-            <strong>Importante:</strong> Mantenha o rosto centralizado e siga todas as instruções para garantir um cadastro de qualidade.
+            <strong>Dica:</strong> tire óculos escuros e boné e deixe o rosto inteiro visível.
+            A foto é tirada automaticamente quando tudo estiver certo.
         </div>
-        
+
         <div class="camera-box">
             <video id="video" autoplay playsinline muted></video>
             <canvas id="overlayCanvas"></canvas>
             <div class="overlay">
                 <div class="circle-guide" id="circle"></div>
-                <div class="instruction-box" id="instruction">
+                <div class="instruction-box" id="instruction" role="status" aria-live="polite">
                     <span id="instructionText">Inicializando...</span>
                     <div class="timer-bar" id="timerBar">
                         <div class="timer-fill" id="timerFill"></div>
                     </div>
                 </div>
             </div>
-            <div class="quality-indicator" id="qualityIndicator">
+            <div class="quality-indicator" id="qualityIndicator" aria-live="polite">
                 📊 Aguardando...
             </div>
         </div>
-        
+
         <div class="status-bar">
-            <span class="attempt-badge" id="attemptCounter">Etapa 1/3</span>
+            <span class="attempt-badge" id="attemptCounter">Preparando...</span>
         </div>
-        
+
+        <!-- Aparece depois de ~20s sem conseguir capturar automaticamente -->
+        <div id="manualWrap" class="action-wrap" hidden>
+            <button type="button" class="btn btn-outline" id="btnManual">
+                <i class="fas fa-camera"></i> Está difícil? Capturar assim mesmo
+            </button>
+        </div>
+
+        <!-- Aparece quando a câmera ou o detector falham -->
+        <div id="retryWrap" class="action-wrap" hidden>
+            <button type="button" class="btn btn-primary" id="btnRetryCamera">
+                <i class="fas fa-redo"></i> Tentar de novo
+            </button>
+        </div>
+
         <div class="preview-box" id="previewBox">
             <div class="preview-title">
                 <i class="fas fa-exclamation-triangle"></i>
-                <span>A foto não ficou boa</span>
+                <span id="previewTitle">A foto não ficou boa</span>
             </div>
             <img class="preview-image" id="previewImg" src="" alt="Preview">
             <div class="preview-dicas" id="previewDicas"></div>
             <div class="btn-group">
-                <button class="btn btn-outline" id="btnTentarNovamente">
+                <button type="button" class="btn btn-primary" id="btnTentarNovamente">
                     <i class="fas fa-redo"></i> Tentar de novo
-                </button>
-                <button class="btn btn-primary" id="btnForcarEnvio">
-                    <i class="fas fa-check"></i> Enviar mesmo assim
                 </button>
             </div>
         </div>
-        
-        <div style="padding: 0 15px 15px;">
-            <button class="btn btn-skip" id="btnSkip">
+
+        <div class="action-wrap">
+            <button type="button" class="btn btn-skip" id="btnSkip">
                 <i class="fas fa-forward"></i> Fazer depois
             </button>
         </div>
-        
+
         <div class="info-text">
             <i class="fas fa-shield-alt"></i>
             Sua imagem é usada apenas para validar seu acesso às provas
@@ -86,340 +101,515 @@
     </div>
 
     <script>
+    (function () {
+        'use strict';
+
         // ============================================
-        // CONFIGURAÇÃO DE CAPTURA REFORÇADA
+        // CONFIGURAÇÃO
         // ============================================
-        const MAX_TENTATIVAS = 3;
-        const TEMPO_ESTAVEL = 3000; // 3 segundos de estabilidade
-        const TAMANHO_CIRCULO = 220;
-        
-        // 🔥 SEQUÊNCIA PARA CAPTURA DE ALTA QUALIDADE
-        const sequenciasCaptura = [
-            { acao: 'neutral', instrucao: '😐 Mantenha expressão neutra', duracao: 2000, dica: 'Fique sério' },
-            { acao: 'sorrir', instrucao: '😊 Sorria levemente', duracao: 2000, dica: 'Sorriso natural' },
-            { acao: 'olhos', instrucao: '👁️ Abra bem os olhos', duracao: 2000, dica: 'Olhe para a câmera' }
-        ];
-        
-        // Controle de estado
-        let tentativas = 0;
-        let stream = null;
-        let videoEl = null;
-        let modelsLoaded = false;
-        let contando = false;
-        let enviando = false;
-        let capturando = false;
-        let faceJaCadastrada = false;
-        
-        // 🔥 NOVAS VARIÁVEIS PARA CAPTURA REFORÇADA
-        let framesCapturados = [];
-        let capturaInterval = null;
-        let sequenciaAtual = 0;
-        let qualidadeFrame = 0;
-        
-        // Elementos DOM
-        const video = document.getElementById('video');
-        const overlayCanvas = document.getElementById('overlayCanvas');
-        const ctx = overlayCanvas.getContext('2d');
-        const circle = document.getElementById('circle');
-        const instructionText = document.getElementById('instructionText');
-        const timerBar = document.getElementById('timerBar');
-        const timerFill = document.getElementById('timerFill');
-        const attemptCounter = document.getElementById('attemptCounter');
-        const previewBox = document.getElementById('previewBox');
-        const previewImg = document.getElementById('previewImg');
-        const previewDicas = document.getElementById('previewDicas');
-        const btnTentarNovamente = document.getElementById('btnTentarNovamente');
-        const btnForcarEnvio = document.getElementById('btnForcarEnvio');
-        const btnSkip = document.getElementById('btnSkip');
-        const reminderBanner = document.getElementById('reminderBanner');
-        const qualityIndicator = document.getElementById('qualityIndicator');
-        
+        const CFG = {
+            MODEL_URL: 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.2/model/',
+
+            INTERVALO_DETECCAO: 160,   // ms entre detecções (≈6 por segundo)
+            TEMPO_SEGURAR: 1000,       // ms com tudo OK antes de finalizar
+            TEMPO_PARA_MANUAL: 20000,  // ms até oferecer "capturar assim mesmo"
+
+            FRAMES_ENVIADOS: 3,        // frames recortados enviados ao servidor
+            TAMANHO_SAIDA: 256,        // px (lado do recorte quadrado)
+            QUALIDADE_JPEG: 0.88,
+            MARGEM_RECORTE: 1.6,       // lado do recorte = maior lado do rosto × 1.6
+
+            // Espelhar o recorte (igual ao comportamento anterior da tela).
+            // Mantenha igual ao que a tela de validação faz, para o descriptor ficar consistente.
+            ESPELHAR_CAPTURA: true,
+
+            // Critérios (relativos ao menor lado do vídeo)
+            DET_SCORE_MIN: 0.5,
+            FACE_MIN: 0.28,
+            FACE_MAX: 0.65,
+            CENTRO_X: 0.15,
+            CENTRO_Y: 0.18,
+            YAW_MAX: 0.12,             // virar a cabeça de lado
+            ROLL_MAX: 12,              // inclinar a cabeça (graus)
+            LUZ_MIN: 55,
+            LUZ_MAX: 210,
+            MOV_MAX: 0.035,            // deslocamento entre detecções
+
+            TIMEOUT_ENVIO: 25000
+        };
+
+        const MODO_ATUALIZAR = new URLSearchParams(location.search).has('atualizar');
+
         // ============================================
-        // VERIFICAR AUTENTICAÇÃO
+        // ELEMENTOS
         // ============================================
-        if (!localStorage.getItem('auth_token')) {
+        const $ = (id) => document.getElementById(id);
+        const video = $('video');
+        const overlayCanvas = $('overlayCanvas');
+        const circle = $('circle');
+        const instructionText = $('instructionText');
+        const timerFill = $('timerFill');
+        const attemptCounter = $('attemptCounter');
+        const qualityIndicator = $('qualityIndicator');
+        const previewBox = $('previewBox');
+        const previewImg = $('previewImg');
+        const previewTitle = $('previewTitle');
+        const previewDicas = $('previewDicas');
+        const btnTentarNovamente = $('btnTentarNovamente');
+        const btnSkip = $('btnSkip');
+        const btnManual = $('btnManual');
+        const manualWrap = $('manualWrap');
+        const retryWrap = $('retryWrap');
+        const btnRetryCamera = $('btnRetryCamera');
+
+        // ============================================
+        // ESTADO
+        // ============================================
+        const estado = {
+            fase: 'carregando',   // carregando | capturando | enviando | concluido
+            stream: null,
+            loopAtivo: false,
+            timerLoop: null,
+            pausado: false,
+            relaxado: false,
+            inicioLoop: 0,
+            inicioOk: null,
+            falhasSeguidas: 0,
+            ultimoCentro: null,
+            frames: [],
+            enviando: false,
+            tamDetector: 224,     // cai para 160 em aparelhos lentos
+            emaMs: 0,
+            ciclos: 0
+        };
+
+        // ============================================
+        // AUTENTICAÇÃO
+        // ============================================
+        const token = localStorage.getItem('auth_token');
+        if (!token) {
             window.location.href = '/login.html';
+            return;
         }
-        
+        let user = {};
+        try { user = JSON.parse(localStorage.getItem('user_data') || '{}') || {}; } catch (_) { user = {}; }
+        if (!user.id) {
+            window.location.href = '/login.html';
+            return;
+        }
+
         // ============================================
-        // VERIFICAR SE FACE JÁ FOI CADASTRADA
+        // UI
         // ============================================
-        async function verificarFaceCadastrada() {
+        // Classes que existem no capturar-face.css: waiting (laranja), good (verde), error (vermelho)
+        const CLASSE_CIRCULO = { neutro: '', ajustando: 'waiting', ok: 'good', erro: 'error' };
+
+        function setCirculo(tipo) {
+            circle.className = ('circle-guide ' + CLASSE_CIRCULO[tipo]).trim();
+        }
+
+        function setInstrucao(titulo, dica) {
+            instructionText.textContent = titulo;
+            if (dica) {
+                const br = document.createElement('br');
+                const small = document.createElement('small');
+                small.style.fontSize = '0.7rem';
+                small.textContent = dica;
+                instructionText.append(br, small);
+            }
+        }
+
+        function setProgresso(pct) {
+            timerFill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+        }
+
+        function setBadge(texto) {
+            attemptCounter.textContent = texto;
+        }
+
+        function setChecklist(c) {
+            if (!c) {
+                qualityIndicator.textContent = '📊 Procurando rosto...';
+                return;
+            }
+            const i = (ok) => (ok ? '✅' : '❌');
+            qualityIndicator.textContent =
+                `Distância ${i(c.distancia)}  Centro ${i(c.centro)}  Posição ${i(c.posicao)}  Luz ${i(c.luz)}  Parado ${i(c.parado)}`;
+        }
+
+        function mostrarRetry(mostrar) {
+            retryWrap.hidden = !mostrar;
+        }
+
+        // ============================================
+        // JÁ CADASTRADO?
+        // ============================================
+        async function verificarJaCadastrada() {
             try {
-                const token = localStorage.getItem('auth_token');
-                const user = JSON.parse(localStorage.getItem('user_data') || '{}');
-                
-                if (!user.id) return false;
-                
+                if (!user.id) return { bloquear: false };
                 const res = await fetch(`/api/auth/verificar-face/${user.id}`, {
                     headers: { 'Authorization': `Bearer ${token}` }
                 });
-                
                 const data = await res.json();
-                
-                if (data.success && data.temFace) {
-                    faceJaCadastrada = true;
-                    instructionText.innerHTML = '✅ Face ID já cadastrado! Redirecionando...';
-                    
-                    setTimeout(() => {
-                        window.location.href = '/aluno.html';
-                    }, 2000);
-                    
-                    return true;
+
+                if (data.success && data.temFace && !data.precisaAtualizar && !MODO_ATUALIZAR) {
+                    setCirculo('ok');
+                    setInstrucao('✅ Face ID já cadastrado', 'Redirecionando...');
+                    setTimeout(() => { window.location.href = '/aluno.html'; }, 1500);
+                    return { bloquear: true };
                 }
-                return false;
-                
-            } catch (error) {
-                console.error('❌ Erro ao verificar face:', error);
-                return false;
+            } catch (e) {
+                console.warn('Não foi possível verificar o cadastro atual:', e);
             }
+            return { bloquear: false };
         }
-        
+
         // ============================================
-        // CARREGAR MODELOS FACE-API
+        // MODELOS
         // ============================================
         async function carregarModelos() {
-            instructionText.innerHTML = '⏳ Carregando detector facial...';
-            
+            await Promise.all([
+                faceapi.nets.tinyFaceDetector.load(CFG.MODEL_URL),
+                faceapi.nets.faceLandmark68Net.load(CFG.MODEL_URL)
+            ]);
+
+            // Aquecimento: a 1ª inferência é a mais lenta (compila shaders). Fazemos agora,
+            // enquanto o aluno ainda está aceitando a permissão da câmera.
             try {
-                await faceapi.nets.tinyFaceDetector.load('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/');
-                console.log('✅ TinyFaceDetector carregado');
-                
-                await faceapi.nets.faceLandmark68Net.load('https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/');
-                console.log('✅ FaceLandmark68 carregado');
-                
-                modelsLoaded = true;
-                
-                const jaCadastrada = await verificarFaceCadastrada();
-                
-                if (!jaCadastrada) {
-                    instructionText.innerHTML = 'Siga as instruções para cadastro de alta qualidade';
-                    iniciarSequenciaCaptura();
-                }
-            } catch (error) {
-                console.error('❌ Erro ao carregar modelos:', error);
-                instructionText.innerHTML = '❌ Erro no detector. Recarregue a página.';
+                const c = document.createElement('canvas');
+                c.width = c.height = 64;
+                await faceapi.detectAllFaces(c, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 }));
+            } catch (_) { /* aquecimento é opcional */ }
+        }
+
+        // ============================================
+        // CÂMERA
+        // ============================================
+        function descreverErroCamera(e) {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                return ['Câmera indisponível', 'Abra o sistema por um link seguro (https).'];
+            }
+            switch (e && e.name) {
+                case 'NotAllowedError':
+                case 'SecurityError':
+                    return ['Permissão da câmera negada', 'Libere a câmera nas configurações do navegador e tente de novo.'];
+                case 'NotFoundError':
+                case 'OverconstrainedError':
+                    return ['Nenhuma câmera encontrada', 'Conecte uma câmera ou use outro aparelho.'];
+                case 'NotReadableError':
+                case 'AbortError':
+                    return ['Câmera em uso por outro app', 'Feche outros apps que usam a câmera e tente de novo.'];
+                default:
+                    return ['Erro ao acessar a câmera', 'Recarregue a página e tente novamente.'];
             }
         }
-        
-        // ============================================
-        // INICIAR SEQUÊNCIA DE CAPTURA
-        // ============================================
-        async function iniciarSequenciaCaptura() {
-            if (!modelsLoaded || faceJaCadastrada) return;
-            
-            framesCapturados = [];
-            sequenciaAtual = 0;
-            executarSequenciaCaptura();
-        }
-        
-        // ============================================
-        // EXECUTAR SEQUÊNCIA DE CAPTURA
-        // ============================================
-        async function executarSequenciaCaptura() {
-            if (sequenciaAtual >= sequenciasCaptura.length) {
-                await capturarMelhorFrame();
-                return;
+
+        async function iniciarCamera() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                throw Object.assign(new Error('sem mediaDevices'), { name: 'NoMediaDevices' });
             }
-            
-            const sequencia = sequenciasCaptura[sequenciaAtual];
-            attemptCounter.textContent = `Etapa ${sequenciaAtual + 1}/${sequenciasCaptura.length}`;
-            instructionText.innerHTML = `${sequencia.instrucao}<br><small style="font-size:0.7rem">${sequencia.dica}</small>`;
-            circle.className = 'circle-guide waiting';
-            qualityIndicator.innerHTML = '📸 Mantenha a posição...';
-            
-            // 🔥 REDUZIR QUANTIDADE DE FRAMES NA CAPTURA
-            const framesPorSegundo = 3;
-            const tempoFrame = 1000 / framesPorSegundo;
-            const numeroFrames = Math.min(6, Math.ceil(sequencia.duracao / tempoFrame));
-            
-            let framesColetados = 0;
-            
-            capturaInterval = setInterval(async () => {
-                if (framesColetados >= numeroFrames) {
-                    clearInterval(capturaInterval);
-                    sequenciaAtual++;
-                    setTimeout(() => executarSequenciaCaptura(), 500);
-                    return;
-                }
-                
-                if (videoEl && videoEl.videoWidth > 0) {
-                    const canvas = document.createElement('canvas');
-                    // 🔥 TAMANHO REDUZIDO
-                    canvas.width = 160;
-                    canvas.height = 120;
-                    const canvasCtx = canvas.getContext('2d');
-                    canvasCtx.translate(canvas.width, 0);
-                    canvasCtx.scale(-1, 1);
-                    canvasCtx.drawImage(videoEl, 0, 0, 160, 120);
-                    
-                    // 🔥 QUALIDADE REDUZIDA
-                    const frameBase64 = canvas.toDataURL('image/jpeg', 0.6);
-                    const imagemBase64 = frameBase64.split(',')[1];
-                    
-                    const qualidade = await analisarQualidadeFrame(imagemBase64);
-                    
-                    framesCapturados.push({
-                        frame: imagemBase64,
-                        acao: sequencia.acao,
-                        timestamp: Date.now(),
-                        qualidade: qualidade
-                    });
-                    
-                    let qualidadeTexto = '';
-                    if (qualidade > 80) qualidadeTexto = '🟢 Excelente';
-                    else if (qualidade > 60) qualidadeTexto = '🟡 Boa';
-                    else if (qualidade > 40) qualidadeTexto = '🟠 Regular';
-                    else qualidadeTexto = '🔴 Ruim - Aproxime-se';
-                    
-                    qualityIndicator.innerHTML = `📊 Qualidade: ${qualidadeTexto} (${qualidade}%)`;
-                    
-                    framesColetados++;
-                }
-            }, tempoFrame);
+            setInstrucao('📷 Solicitando permissão da câmera...');
+
+            estado.stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+                audio: false
+            });
+
+            video.srcObject = estado.stream;
+            await new Promise((resolve) => {
+                if (video.readyState >= 1) resolve();
+                else video.onloadedmetadata = () => resolve();
+            });
+            try { await video.play(); } catch (_) { /* autoplay já cobre */ }
+
+            overlayCanvas.width = video.videoWidth;
+            overlayCanvas.height = video.videoHeight;
         }
-        
+
+        function pararCamera() {
+            if (estado.stream) {
+                estado.stream.getTracks().forEach((t) => t.stop());
+                estado.stream = null;
+            }
+        }
+
         // ============================================
-        // ANALISAR QUALIDADE DO FRAME (SIMULADA + DETECÇÃO)
+        // MEDIDAS DO QUADRO
         // ============================================
-        async function analisarQualidadeFrame(imagemBase64) {
-            try {
-                const imageBuffer = Buffer.from(imagemBase64, 'base64');
-                const img = new Image();
-                img.src = `data:image/jpeg;base64,${imagemBase64}`;
-                
-                await new Promise((resolve, reject) => {
-                    img.onload = resolve;
-                    img.onerror = reject;
+        const lumCanvas = document.createElement('canvas');
+        lumCanvas.width = lumCanvas.height = 24;
+        const lumCtx = lumCanvas.getContext('2d', { willReadFrequently: true });
+
+        function luminosidade(box) {
+            lumCtx.drawImage(video, Math.max(0, box.x), Math.max(0, box.y), box.width, box.height, 0, 0, 24, 24);
+            const d = lumCtx.getImageData(0, 0, 24, 24).data;
+            let soma = 0;
+            for (let i = 0; i < d.length; i += 4) {
+                soma += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+            }
+            return soma / (d.length / 4);
+        }
+
+        function mediaPontos(pts) {
+            let x = 0, y = 0;
+            pts.forEach((p) => { x += p.x; y += p.y; });
+            return { x: x / pts.length, y: y / pts.length };
+        }
+
+        function avaliar(r) {
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const lado = Math.min(vw, vh);
+            const b = r.detection.box;
+            const cx = b.x + b.width / 2;
+            const cy = b.y + b.height / 2;
+
+            const tam = b.width / lado;
+            const dx = (cx - vw / 2) / lado;
+            const dy = (cy - vh / 2) / lado;
+
+            const pts = r.landmarks.positions;
+            const larguraRosto = (pts[16].x - pts[0].x) || 1;
+            const yaw = (pts[30].x - pts[0].x) / larguraRosto - 0.5;
+            const olhoA = mediaPontos(pts.slice(36, 42));
+            const olhoB = mediaPontos(pts.slice(42, 48));
+            const roll = Math.atan2(olhoB.y - olhoA.y, olhoB.x - olhoA.x) * 180 / Math.PI;
+
+            const lum = luminosidade(b);
+            const mov = estado.ultimoCentro
+                ? Math.hypot(cx - estado.ultimoCentro.x, cy - estado.ultimoCentro.y) / lado
+                : 0;
+            estado.ultimoCentro = { x: cx, y: cy };
+
+            const checks = {
+                distancia: tam >= CFG.FACE_MIN && tam <= CFG.FACE_MAX,
+                centro: Math.abs(dx) <= CFG.CENTRO_X && Math.abs(dy) <= CFG.CENTRO_Y,
+                posicao: Math.abs(yaw) <= CFG.YAW_MAX && Math.abs(roll) <= CFG.ROLL_MAX,
+                luz: lum >= CFG.LUZ_MIN && lum <= CFG.LUZ_MAX,
+                parado: mov <= CFG.MOV_MAX
+            };
+
+            // No modo manual só exige um rosto minimamente visível e razoavelmente grande.
+            const ok = estado.relaxado
+                ? (r.detection.score >= 0.4 && tam >= 0.2)
+                : (r.detection.score >= CFG.DET_SCORE_MIN && Object.values(checks).every(Boolean));
+
+            return { ok, checks, tam, lum };
+        }
+
+        function dicaPrincipal(av) {
+            const c = av.checks;
+            if (!c.distancia) return av.tam < CFG.FACE_MIN ? 'Aproxime o rosto da câmera' : 'Afaste um pouco o rosto da câmera';
+            if (!c.centro) return 'Centralize o rosto no círculo';
+            if (!c.posicao) return 'Olhe de frente para a câmera, sem inclinar a cabeça';
+            if (!c.luz) return av.lum < CFG.LUZ_MIN
+                ? 'Pouca luz: vá para um local mais iluminado'
+                : 'Muita luz: evite luz forte direto no rosto';
+            if (!c.parado) return 'Fique parado por um instante';
+            return 'Ajuste a posição do rosto';
+        }
+
+        // ============================================
+        // CAPTURA DO FRAME (RECORTE AO REDOR DO ROSTO)
+        // ============================================
+        function capturarFrame(box) {
+            const vw = video.videoWidth;
+            const vh = video.videoHeight;
+            const lado = Math.min(Math.max(box.width, box.height) * CFG.MARGEM_RECORTE, vw, vh);
+            const sx = Math.min(Math.max(box.x + box.width / 2 - lado / 2, 0), vw - lado);
+            const sy = Math.min(Math.max(box.y + box.height / 2 - lado / 2, 0), vh - lado);
+
+            const S = CFG.TAMANHO_SAIDA;
+            const c = document.createElement('canvas');
+            c.width = c.height = S;
+            const ctx = c.getContext('2d');
+            if (CFG.ESPELHAR_CAPTURA) {
+                ctx.translate(S, 0);
+                ctx.scale(-1, 1);
+            }
+            ctx.drawImage(video, sx, sy, lado, lado, 0, 0, S, S);
+            return c.toDataURL('image/jpeg', CFG.QUALIDADE_JPEG).split(',')[1];
+        }
+
+        // ============================================
+        // LOOP DE DETECÇÃO
+        // ============================================
+        const optsDetector = () => new faceapi.TinyFaceDetectorOptions({ inputSize: estado.tamDetector, scoreThreshold: 0.4 });
+
+        function resetarSegurar() {
+            estado.inicioOk = null;
+            estado.frames = [];
+            setProgresso(0);
+        }
+
+        function falhou(mensagem, checks) {
+            estado.falhasSeguidas++;
+            // tolera 2 quadros ruins seguidos antes de zerar a contagem
+            if (estado.falhasSeguidas >= 3) resetarSegurar();
+            setCirculo('ajustando');
+            setInstrucao(mensagem);
+            setChecklist(checks);
+            setBadge('Ajustando');
+        }
+
+        async function passo() {
+            const faces = await faceapi.detectAllFaces(video, optsDetector()).withFaceLandmarks();
+
+            if (faces.length === 0) {
+                estado.ultimoCentro = null;
+                return falhou('Posicione o rosto dentro do círculo', null);
+            }
+
+            const area = (f) => f.detection.box.width * f.detection.box.height;
+            faces.sort((a, b) => area(b) - area(a));
+
+            if (faces.length > 1 && area(faces[1]) > 0.35 * area(faces[0])) {
+                return falhou('Apenas uma pessoa deve aparecer na câmera', null);
+            }
+
+            const r = faces[0];
+            const av = avaliar(r);
+            setChecklist(av.checks);
+
+            if (!av.ok) {
+                return falhou(dicaPrincipal(av), av.checks);
+            }
+
+            // Tudo certo: segura por TEMPO_SEGURAR e coleta os frames ao longo do caminho
+            estado.falhasSeguidas = 0;
+            const agora = performance.now();
+            if (!estado.inicioOk) estado.inicioOk = agora;
+
+            const prog = Math.min(1, (agora - estado.inicioOk) / CFG.TEMPO_SEGURAR);
+            setProgresso(prog * 100);
+            setCirculo('ok');
+            setInstrucao('Perfeito! Continue parado...');
+            setBadge('Capturando');
+
+            const N = CFG.FRAMES_ENVIADOS;
+            while (estado.frames.length < N && prog >= (estado.frames.length + 1) / N - 0.001) {
+                estado.frames.push({
+                    imagem: capturarFrame(r.detection.box),
+                    score: r.detection.score
                 });
-                
-                const detections = await faceapi.detectAllFaces(
-                    img, 
-                    new faceapi.TinyFaceDetectorOptions({
-                        inputSize: 224,
-                        scoreThreshold: 0.25
-                    })
-                );
-                
-                if (detections.length === 0) return 0;
-                
-                const face = detections[0];
-                
-                // Calcular proporção do rosto
-                const faceArea = face.box.width * face.box.height;
-                const imageArea = img.width * img.height;
-                const proportion = (faceArea / imageArea) * 100;
-                
-                // Calcular centralização
-                const centerX = img.width / 2;
-                const centerY = img.height / 2;
-                const faceCenterX = face.box.x + face.box.width / 2;
-                const faceCenterY = face.box.y + face.box.height / 2;
-                
-                const offsetX = Math.abs(faceCenterX - centerX) / (img.width / 2) * 100;
-                const offsetY = Math.abs(faceCenterY - centerY) / (img.height / 2) * 100;
-                
-                // Pontuação: tamanho ideal (30% da imagem) + centralização
-                let score = 100;
-                
-                // Penalizar tamanho inadequado
-                if (proportion < 15) score -= 40;
-                else if (proportion < 20) score -= 20;
-                else if (proportion > 45) score -= 30;
-                else if (proportion > 35) score -= 15;
-                
-                // Penalizar descentralização
-                if (offsetX > 30 || offsetY > 30) score -= 30;
-                else if (offsetX > 20 || offsetY > 20) score -= 15;
-                else if (offsetX > 15 || offsetY > 15) score -= 8;
-                
-                return Math.max(0, Math.min(100, score));
-                
-            } catch (error) {
-                console.warn('Erro ao analisar qualidade:', error);
-                return 50;
+            }
+
+            if (estado.frames.length >= N && prog >= 1) {
+                await finalizar();
             }
         }
-        
-        // ============================================
-        // CAPTURAR MELHOR FRAME DOS CAPTURADOS
-        // ============================================
-        async function capturarMelhorFrame() {
-            if (framesCapturados.length === 0) {
-                instructionText.innerHTML = '❌ Não foi possível capturar frames. Tente novamente.';
-                return;
+
+        async function ciclo() {
+            if (!estado.loopAtivo) return;
+            const t0 = performance.now();
+
+            try {
+                if (!estado.pausado && video.readyState >= 2 && estado.fase === 'capturando') {
+                    await passo();
+
+                    if (!estado.relaxado && manualWrap.hidden &&
+                        performance.now() - estado.inicioLoop > CFG.TEMPO_PARA_MANUAL) {
+                        manualWrap.hidden = false;
+                    }
+                }
+            } catch (e) {
+                console.warn('Erro no ciclo de detecção:', e);
             }
-            
-            // Encontrar o frame de melhor qualidade
-            const melhorFrame = framesCapturados.reduce((melhor, atual) => 
-                (atual.qualidade > melhor.qualidade) ? atual : melhor, framesCapturados[0]);
-            
-            console.log(`📸 Melhor frame selecionado: qualidade ${melhorFrame.qualidade}%`);
-            
-            if (melhorFrame.qualidade < 50) {
-                mostrarPreviewComDicas(melhorFrame.frame, 'Qualidade insuficiente');
-                return;
+
+            if (estado.loopAtivo) {
+                const gasto = performance.now() - t0;
+
+                // Aparelho lento? Reduz a resolução do detector (rosto é grande no quadro, não perde precisão)
+                estado.ciclos++;
+                if (estado.ciclos > 3) {
+                    estado.emaMs = estado.emaMs ? estado.emaMs * 0.7 + gasto * 0.3 : gasto;
+                    if (estado.tamDetector > 160 && estado.emaMs > 450) {
+                        estado.tamDetector = 160;
+                        console.info('Detector reduzido para 160 (aparelho lento)');
+                    }
+                }
+
+                estado.timerLoop = setTimeout(ciclo, Math.max(30, CFG.INTERVALO_DETECCAO - gasto));
             }
-            
-            instructionText.innerHTML = '📤 Enviando cadastro de alta qualidade...';
-            await enviarParaServidor(melhorFrame.frame);
         }
-        
+
+        function iniciarLoop() {
+            estado.fase = 'capturando';
+            estado.loopAtivo = true;
+            estado.inicioLoop = performance.now();
+            resetarSegurar();
+            setCirculo('neutro');
+            setInstrucao('Posicione o rosto dentro do círculo');
+            setBadge('Ajustando');
+            ciclo();
+        }
+
+        function pararLoop() {
+            estado.loopAtivo = false;
+            if (estado.timerLoop) clearTimeout(estado.timerLoop);
+            estado.timerLoop = null;
+        }
+
         // ============================================
-        // MOSTRAR PREVIEW COM DICAS
+        // FINALIZAR / ENVIAR
         // ============================================
-        function mostrarPreviewComDicas(imagemBase64, erro) {
-            previewImg.src = `data:image/jpeg;base64,${imagemBase64}`;
-            
-            let dicas = '';
-            if (erro.includes('rosto') || erro.includes('detectado')) {
-                dicas = `
-                    <strong>❌ Nenhum rosto detectado!</strong>
-                    <ul>
-                        <li>Centralize seu rosto no círculo</li>
-                        <li>Melhore a iluminação do ambiente</li>
-                        <li>Remova óculos escuros</li>
-                        <li>Mantenha uma expressão neutra</li>
-                    </ul>
-                `;
-            } else if (erro.includes('qualidade')) {
-                dicas = `
-                    <strong>⚠️ Qualidade insuficiente!</strong>
-                    <ul>
-                        <li>Aproxime-se mais da câmera</li>
-                        <li>Centralize melhor o rosto</li>
-                        <li>Garanta boa iluminação no rosto</li>
-                        <li>Evite movimento durante a captura</li>
-                    </ul>
-                `;
-            } else {
-                dicas = `
-                    <strong>⚠️ A imagem não ficou boa</strong>
-                    <ul>
-                        <li>Tente novamente com melhor posicionamento</li>
-                        <li>Certifique-se que seu rosto está visível</li>
-                        <li>Evite movimento no momento da captura</li>
-                        <li>Mantenha o rosto centralizado no círculo</li>
-                    </ul>
-                `;
+        async function finalizar() {
+            pararLoop();
+            estado.fase = 'enviando';
+            manualWrap.hidden = true;
+            setCirculo('ok');
+            setProgresso(100);
+            setBadge('Enviando');
+            setInstrucao('📤 Enviando seu cadastro...');
+            setChecklist(null);
+            qualityIndicator.textContent = '📤 Validando as imagens no servidor...';
+            await enviar(estado.frames.slice());
+        }
+
+        const DICAS = {
+            SEM_ROSTO: ['Nenhum rosto detectado', ['Centralize o rosto no círculo', 'Melhore a iluminação', 'Remova óculos escuros ou boné']],
+            MULTIPLOS_ROSTOS: ['Mais de uma pessoa na imagem', ['Fique sozinho(a) na frente da câmera', 'Evite fotos ou telas ao fundo']],
+            ROSTO_PEQUENO: ['Rosto muito pequeno', ['Aproxime-se mais da câmera', 'Deixe o rosto ocupar boa parte do círculo']],
+            ROSTO_DE_LADO: ['Rosto virado ou inclinado', ['Olhe de frente para a câmera', 'Mantenha a cabeça reta']],
+            QUALIDADE: ['Imagem com pouca qualidade', ['Melhore a iluminação do rosto', 'Limpe a lente da câmera', 'Fique parado durante a captura']],
+            FRAMES_INCONSISTENTES: ['Não foi possível confirmar o rosto', ['Fique sozinho(a) e parado(a) durante a captura', 'Tente novamente com boa iluminação']],
+            REDE: ['Falha de conexão', ['Verifique sua internet', 'Tente novamente em instantes']],
+            PADRAO: ['Não foi possível concluir', ['Tente novamente com boa iluminação', 'Mantenha o rosto centralizado e parado']]
+        };
+
+        function mostrarFalha(imagemBase64, mensagem, codigo) {
+            const [titulo, dicas] = DICAS[codigo] || DICAS.PADRAO;
+            previewTitle.textContent = titulo;
+            if (imagemBase64) previewImg.src = `data:image/jpeg;base64,${imagemBase64}`;
+
+            previewDicas.textContent = '';
+            if (mensagem && !DICAS[codigo]) {
+                const s = document.createElement('strong');
+                s.textContent = mensagem;
+                previewDicas.append(s);
             }
-            
-            previewDicas.innerHTML = dicas;
+            const ul = document.createElement('ul');
+            dicas.forEach((d) => {
+                const li = document.createElement('li');
+                li.textContent = d;
+                ul.append(li);
+            });
+            previewDicas.append(ul);
+
+            setCirculo('erro');
+            setInstrucao('❌ ' + titulo);
+            setBadge('Tente de novo');
             previewBox.classList.add('show');
         }
-        
-        // ============================================
-        // ENVIAR PARA O SERVIDOR
-        // ============================================
-        async function enviarParaServidor(imagemBase64) {
-            if (enviando) return;
-            
-            enviando = true;
-            
+
+        async function enviar(frames) {
+            if (estado.enviando || frames.length === 0) return;
+            estado.enviando = true;
+
+            const ctrl = new AbortController();
+            const timeout = setTimeout(() => ctrl.abort(), CFG.TIMEOUT_ENVIO);
+
             try {
-                const token = localStorage.getItem('auth_token');
-                const user = JSON.parse(localStorage.getItem('user_data') || '{}');
-                
                 const res = await fetch('/api/auth/cadastrar-face', {
                     method: 'POST',
                     headers: {
@@ -428,234 +618,200 @@
                     },
                     body: JSON.stringify({
                         usuarioId: user.id,
-                        imagem: imagemBase64
-                    })
+                        imagens: frames.map((f) => f.imagem)
+                    }),
+                    signal: ctrl.signal
                 });
-                
-                const data = await res.json();
-                console.log('📦 Resposta do servidor:', data);
-                
-                if (data.success) {
-                    instructionText.innerHTML = '✅ Face cadastrada com sucesso!';
-                    localStorage.setItem('face_cadastrado', 'true');
-                    
-                    setTimeout(() => {
-                        window.location.href = '/aluno.html';
-                    }, 1500);
-                    
-                } else {
-                    throw new Error(data.error || 'Erro no cadastro');
-                }
-                
-            } catch (error) {
-                console.error('❌ Erro no envio:', error);
-                instructionText.innerHTML = '❌ Erro: ' + error.message;
-                enviando = false;
-                
-                mostrarPreviewComDicas(imagemBase64, error.message);
-            }
-        }
-        
-        // ============================================
-        // REINICIAR APÓS PREVIEW
-        // ============================================
-        function reiniciarAposPreview() {
-            previewBox.classList.remove('show');
-            enviando = false;
-            framesCapturados = [];
-            sequenciaAtual = 0;
-            
-            if (modelsLoaded && !faceJaCadastrada) {
-                iniciarSequenciaCaptura();
-            }
-            
-            instructionText.innerHTML = 'Siga as instruções para cadastro de alta qualidade';
-        }
-        
-        // ============================================
-        // INICIAR CÂMERA
-        // ============================================
-        async function iniciarCamera() {
-            try {
-                instructionText.innerHTML = '📷 Solicitando permissão de câmera...';
-                
-                stream = await navigator.mediaDevices.getUserMedia({
-                    video: { 
-                        facingMode: 'user',
-                        width: { ideal: 640 },
-                        height: { ideal: 480 }
-                    }
-                });
-                
-                videoEl = video;
-                videoEl.srcObject = stream;
-                
-                videoEl.onloadedmetadata = () => {
-                    videoEl.play();
-                    overlayCanvas.width = videoEl.videoWidth;
-                    overlayCanvas.height = videoEl.videoHeight;
-                    carregarModelos();
-                };
-                
-            } catch (error) {
-                console.error('❌ Erro na câmera:', error);
-                instructionText.innerHTML = '❌ Erro ao acessar câmera';
-            }
-        }
-        
-        // ============================================
-        // PULAR CADASTRO
-        // ============================================
-        btnSkip.addEventListener('click', async function(e) {
-            e.preventDefault();
-            
-            const confirmar = await confirm('Deseja pular o cadastro facial? Você poderá fazer depois.');
-            
-            if (confirmar) {
-                this.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processando...';
-                this.disabled = true;
-                
-                try {
-                    const token = localStorage.getItem('auth_token');
-                    const user = JSON.parse(localStorage.getItem('user_data') || '{}');
-                    
-                    if (token && user.id) {
-                        await fetch('/api/notificacoes', {
-                            method: 'POST',
-                            headers: {
-                                'Authorization': `Bearer ${token}`,
-                                'Content-Type': 'application/json'
-                            },
-                            body: JSON.stringify({
-                                usuarioId: user.id,
-                                tipo: 'sistema',
-                                titulo: '📸 Cadastro de Face ID Pendente',
-                                mensagem: 'Você ainda não cadastrou sua Face ID. Clique aqui para cadastrar agora.',
-                                icone: '📸',
-                                cor: '#f97316',
-                                link: '/capturar-face.html',
-                                prioridade: 4
-                            })
-                        });
-                    }
-                } catch (error) {
-                    console.error('❌ Erro ao enviar lembretes:', error);
-                }
-                
-                window.location.href = '/aluno.html';
-            }
-        });
-        
-        // ============================================
-        // EVENTOS DOS BOTÕES
-        // ============================================
-        btnTentarNovamente.addEventListener('click', reiniciarAposPreview);
-        
-        btnForcarEnvio.addEventListener('click', async () => {
-            if (framesCapturados.length > 0) {
-                const melhorFrame = framesCapturados.reduce((melhor, atual) => 
-                    (atual.qualidade > melhor.qualidade) ? atual : melhor, framesCapturados[0]);
-                previewBox.classList.remove('show');
-                await enviarParaServidor(melhorFrame.frame);
-            }
-        });
-        
-        // ============================================
-        // LIMPEZA AO SAIR
-        // ============================================
-        window.addEventListener('beforeunload', () => {
-            if (capturaInterval) clearInterval(capturaInterval);
-            if (window.contagemTimer) clearInterval(window.contagemTimer);
-            if (stream) stream.getTracks().forEach(t => t.stop());
-        });
-        
-        // ============================================
-        // SOLICITAR PERMISSÃO DE NOTIFICAÇÃO
-        // ============================================
-        if ('Notification' in window && Notification.permission === 'default') {
-            Notification.requestPermission();
-        }
-        
-        // ============================================
-        // INICIAR TUDO
-        // ============================================
-        iniciarCamera();
-    </script>
 
-    <script>
+                let data = {};
+                try { data = await res.json(); } catch (_) { /* resposta sem JSON */ }
+
+                if (res.status === 401 || res.status === 403) {
+                    setInstrucao('Sessão expirada', 'Faça login novamente.');
+                    setTimeout(() => { window.location.href = '/login.html'; }, 1500);
+                    return;
+                }
+
+                if (res.ok && data.success) {
+                    sucesso();
+                    return;
+                }
+
+                if (res.status === 429) {
+                    mostrarFalha(frames[0].imagem, 'Muitas tentativas seguidas. Aguarde um minuto.', 'PADRAO');
+                    return;
+                }
+
+                const codigo = res.status === 413 ? 'PADRAO' : data.codigo;
+                mostrarFalha(frames[0].imagem, data.error || `Erro ${res.status}`, codigo);
+            } catch (err) {
+                console.error('Erro no envio:', err);
+                mostrarFalha(frames[0].imagem, err.message, 'REDE');
+            } finally {
+                clearTimeout(timeout);
+                estado.enviando = false;
+            }
+        }
+
+        function sucesso() {
+            estado.fase = 'concluido';
+            setCirculo('ok');
+            setBadge('Concluído');
+            setInstrucao('✅ Face ID cadastrado com sucesso!');
+            qualityIndicator.textContent = '✅ Cadastro concluído';
+            localStorage.setItem('face_cadastrado', 'true');
+            localStorage.removeItem('banner_face_fechado');
+            pararCamera();
+            setTimeout(() => { window.location.href = '/aluno.html'; }, 1500);
+        }
+
+        function tentarDeNovo() {
+            previewBox.classList.remove('show');
+            estado.relaxado = false;
+            estado.enviando = false;
+            manualWrap.hidden = true;
+            if (estado.stream && estado.fase !== 'concluido') {
+                iniciarLoop();
+            } else {
+                iniciar();
+            }
+        }
+
         // ============================================
-        // SISTEMA DE ESCALONAMENTO PROPORCIONAL - APENAS MOBILE
+        // INICIALIZAÇÃO
         // ============================================
-        (function() {
-            if (window.innerWidth > 768) {
-                console.log('📐 Desktop detectado - escalonamento desativado');
+        async function iniciar() {
+            mostrarRetry(false);
+            estado.fase = 'carregando';
+            setCirculo('neutro');
+            setBadge('Preparando...');
+            setProgresso(0);
+            setInstrucao('⏳ Preparando...');
+
+            // Começa a baixar os modelos já, em paralelo com o resto
+            const modelosP = carregarModelos();
+            modelosP.catch(() => {});
+
+            const jaCadastrada = await verificarJaCadastrada();
+            if (jaCadastrada.bloquear) return;
+
+            try {
+                await iniciarCamera();
+            } catch (e) {
+                console.error('Erro na câmera:', e);
+                const [titulo, dica] = descreverErroCamera(e);
+                setCirculo('erro');
+                setInstrucao('❌ ' + titulo, dica);
+                setBadge('Sem câmera');
+                mostrarRetry(true);
                 return;
             }
-            
-            console.log('📐 Inicializando sistema de escalonamento proporcional (mobile)...');
-            
-            function calcularEscalaMobile() {
-                const width = window.innerWidth;
-                const baseWidth = 768;
-                let escala = Math.max(0.5, Math.min(1, width / baseWidth));
-                
-                if (width <= 320) escala = 0.55;
-                else if (width <= 360) escala = 0.6;
-                else if (width <= 400) escala = 0.65;
-                else if (width <= 500) escala = 0.75;
-                else if (width <= 600) escala = 0.85;
-                else if (width <= 700) escala = 0.95;
-                else escala = 1;
-                
-                return escala;
+
+            try {
+                setInstrucao('⏳ Carregando detector facial...');
+                await modelosP;
+            } catch (e) {
+                console.error('Erro ao carregar modelos:', e);
+                setCirculo('erro');
+                setInstrucao('❌ Erro ao carregar o detector', 'Verifique sua internet e tente de novo.');
+                setBadge('Erro');
+                mostrarRetry(true);
+                return;
             }
-            
-            function aplicarEscalaMobile() {
-                if (window.innerWidth > 768) return;
-                const escala = calcularEscalaMobile();
-                document.documentElement.style.setProperty('--scale-ratio', escala);
-                document.documentElement.style.setProperty('--current-width', window.innerWidth);
-                console.log(`📐 Mobile: escala ${escala.toFixed(2)} | largura: ${window.innerWidth}px`);
+
+            iniciarLoop();
+        }
+
+        // ============================================
+        // EVENTOS
+        // ============================================
+        btnTentarNovamente.addEventListener('click', tentarDeNovo);
+
+        btnRetryCamera.addEventListener('click', () => {
+            pararCamera();
+            iniciar();
+        });
+
+        btnManual.addEventListener('click', () => {
+            estado.relaxado = true;
+            manualWrap.hidden = true;
+            resetarSegurar();
+            setInstrucao('Modo manual', 'Mantenha o rosto visível e parado.');
+        });
+
+        btnSkip.addEventListener('click', async function (e) {
+            e.preventDefault();
+
+            const confirmar = await confirm('Deseja pular o cadastro facial? Você poderá fazer depois.');
+            if (!confirmar) return;
+
+            this.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processando...';
+            this.disabled = true;
+
+            // Pede permissão de notificação aqui (ação do usuário), para poder lembrar depois
+            if ('Notification' in window && Notification.permission === 'default') {
+                try { await Notification.requestPermission(); } catch (_) { /* ignora */ }
             }
-            
-            aplicarEscalaMobile();
-            
-            let timeout;
-            window.addEventListener('resize', function() {
-                clearTimeout(timeout);
-                timeout = setTimeout(() => {
-                    if (window.innerWidth <= 768) {
-                        aplicarEscalaMobile();
-                    } else {
-                        document.documentElement.style.setProperty('--scale-ratio', '1');
-                        console.log('📐 Modo desktop - escala resetada');
-                    }
-                }, 100);
-            });
-            
-            window.addEventListener('orientationchange', function() {
-                setTimeout(() => {
-                    if (window.innerWidth <= 768) {
-                        aplicarEscalaMobile();
-                    }
-                }, 200);
-            });
-            
-            console.log('✅ Sistema de escalonamento mobile ativo!');
-        })();
+
+            try {
+                const hoje = new Date().toDateString();
+                if (user.id && localStorage.getItem('ultima_notificacao_face') !== hoje) {
+                    localStorage.setItem('ultima_notificacao_face', hoje);
+                    await fetch('/api/notificacoes', {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${token}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            usuarioId: user.id,
+                            tipo: 'sistema',
+                            titulo: '📸 Cadastro de Face ID Pendente',
+                            mensagem: 'Você ainda não cadastrou sua Face ID. Clique aqui para cadastrar agora.',
+                            icone: '📸',
+                            cor: '#f97316',
+                            link: '/capturar-face.html',
+                            prioridade: 4
+                        })
+                    });
+                }
+            } catch (error) {
+                console.error('Erro ao enviar lembrete:', error);
+            }
+
+            pararLoop();
+            pararCamera();
+            window.location.href = '/aluno.html';
+        });
+
+        document.addEventListener('visibilitychange', () => {
+            estado.pausado = document.hidden;
+            if (!document.hidden) {
+                resetarSegurar();
+                estado.ultimoCentro = null;
+            }
+        });
+
+        function limpar() {
+            pararLoop();
+            pararCamera();
+        }
+        window.addEventListener('beforeunload', limpar);
+        window.addEventListener('pagehide', limpar);
+
+        iniciar();
+    })();
     </script>
+
 
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
                 navigator.serviceWorker.register('/sw.js')
-                    .then(reg => console.log('✅ Service Worker ativo'))
-                    .catch(err => console.log('❌ Erro:', err));
+                    .catch(err => console.warn('Service Worker não registrado:', err));
             });
         }
 
-        window.addEventListener('online', () => console.log('🌐 Online'));
-        window.addEventListener('offline', () => console.log('📴 Offline'));
     </script>
 
 </body>

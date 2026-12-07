@@ -6,6 +6,11 @@
 (function () {
     'use strict';
 
+    // Escapa texto vindo do banco (nome, e-mail etc.) antes de entrar em innerHTML
+    const esc = (v) => String(v == null ? '' : v)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
     const FACEadminModule = {  
 
     // ============ CARREGAR FACE ID ============
@@ -18,20 +23,24 @@
         try {
             const token = localStorage.getItem('auth_token');
             
-            // Buscar todas as faces cadastradas
-            const facesRes = await fetch('/api/admin/faces/todos', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-
-            if (!facesRes.ok) {
-                throw new Error(`Erro HTTP: ${facesRes.status}`);
-            }
-
-            const facesData = await facesRes.json();
-
-            if (!facesData.success) {
-                throw new Error(facesData.error || 'Erro ao carregar faces');
-            }
+            // Buscar todas as faces cadastradas (todas as páginas)
+            const facesData = { success: true, faces: [] };
+            let pagina = 1, totalPaginas = 1;
+            do {
+                const facesRes = await fetch(`/api/admin/faces/todos?page=${pagina}&limit=100`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                if (!facesRes.ok) {
+                    throw new Error(`Erro HTTP: ${facesRes.status}`);
+                }
+                const parte = await facesRes.json();
+                if (!parte.success) {
+                    throw new Error(parte.error || 'Erro ao carregar faces');
+                }
+                facesData.faces.push(...(parte.faces || []));
+                totalPaginas = (parte.pagination && parte.pagination.pages) || 1;
+                pagina++;
+            } while (pagina <= totalPaginas && pagina <= 50);
 
             // Buscar dados dos usuários em paralelo
             const usuariosRes = await fetch('/api/admin/usuarios?limit=1000', {
@@ -62,7 +71,11 @@
                     role: usuario.role || 'desconhecido',
                     imagemBase64: face.imagemBase64,
                     imagemHash: face.imagemHash,
-                    faceDescriptor: face.faceDescriptor || [],
+                    temDescriptor: face.temDescriptor === true,
+                    totalTemplates: face.totalTemplates || 0,
+                    versaoDescriptor: face.versaoDescriptor || 1,
+                    qualidadeCadastro: face.qualidadeCadastro || null,
+                    bloqueadoAte: face.bloqueadoAte || null,
                     dataCadastro: face.dataCadastro,
                     ultimaValidacao: face.ultimaValidacao,
                     totalValidacoes: face.totalValidacoes || 0,
@@ -76,8 +89,9 @@
             // Calcular estatísticas reais
             const estatisticas = {
                 total: faces.length,
-                comDescriptor: faces.filter(f => f.faceDescriptor && f.faceDescriptor.length > 0).length,
-                semDescriptor: faces.filter(f => !f.faceDescriptor || f.faceDescriptor.length === 0).length,
+                comDescriptor: faces.filter(f => f.temDescriptor).length,
+                semDescriptor: faces.filter(f => !f.temDescriptor).length,
+                cadastroAntigo: faces.filter(f => f.temDescriptor && f.versaoDescriptor < 2).length,
                 validacoesHoje: faces.filter(f => {
                     if (!f.ultimaValidacao) return false;
                     const hoje = new Date().toDateString();
@@ -267,7 +281,7 @@
                     
                     <div class="localizacao-info" style="flex: 1;">
                         <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-                            <span style="font-weight: 600; color: #1f2937;">${loc.alunoNome}</span>
+                            <span style="font-weight: 600; color: #1f2937;">${esc(loc.alunoNome)}</span>
                             <span style="
                                 background: ${loc.tipo === 'ativa' ? '#d1fae5' : '#e5e7eb'};
                                 color: ${loc.tipo === 'ativa' ? '#065f46' : '#4b5563'};
@@ -298,10 +312,10 @@
                         
                         <div style="margin-top: 8px; display: flex; gap: 10px; flex-wrap: wrap;">
                             <span style="background: #f3f4f6; padding: 3px 10px; border-radius: 20px; font-size: 10px;">
-                                <i class="fas fa-id-card"></i> ${loc.alunoMatricula || 'Sem matrícula'}
+                                <i class="fas fa-id-card"></i> ${esc(loc.alunoMatricula || 'Sem matrícula')}
                             </span>
                             <span style="background: #f3f4f6; padding: 3px 10px; border-radius: 20px; font-size: 10px;">
-                                <i class="fas fa-school"></i> ${loc.alunoTurma || 'Sem turma'}
+                                <i class="fas fa-school"></i> ${esc(loc.alunoTurma || 'Sem turma')}
                             </span>
                         </div>
                     </div>
@@ -438,7 +452,7 @@
                         Histórico de Localizações
                     </h3>
                     <p style="color: #6b7280; font-size: 13px; margin-bottom: 20px;">
-                        Aluno: <strong>${historico[0]?.alunoNome || ''}</strong> (${historico[0]?.alunoMatricula || ''})
+                        Aluno: <strong>${esc(historico[0]?.alunoNome)}</strong> (${esc(historico[0]?.alunoMatricula)})
                     </p>
                     <div style="margin-bottom: 15px;">
                         <span style="background: #f3f4f6; padding: 4px 12px; border-radius: 20px; font-size: 12px;">
@@ -1402,7 +1416,7 @@
                     hour: '2-digit', minute: '2-digit'
                 }) : '-';
             
-            const temDescriptor = face.faceDescriptor && face.faceDescriptor.length > 0;
+            const temDescriptor = face.temDescriptor;
             
             let statusClass = 'success';
             let statusText = 'Ativo';
@@ -1417,12 +1431,12 @@
             html += `
                 <tr>
                     <td>
-                        <strong>${face.alunoNome || 'N/A'}</strong>
+                        <strong>${esc(face.alunoNome || 'N/A')}</strong>
                         ${face.role === 'aluno' ? '' : '<span style="color: #f59e0b;"> (professor)</span>'}
                     </td>
-                    <td>${face.alunoEmail || '-'}</td>
-                    <td>${face.alunoMatricula || '-'}</td>
-                    <td>${face.alunoTurma || '-'}</td>
+                    <td>${esc(face.alunoEmail || '-')}</td>
+                    <td>${esc(face.alunoMatricula || '-')}</td>
+                    <td>${esc(face.alunoTurma || '-')}</td>
                     <td>${dataCadastro}</td>
                     <td>${ultimaValidacao}</td>
                     <td>
@@ -1500,7 +1514,7 @@
         const paginaFaces = this.facesFiltradas.slice(inicio, fim);
         
         paginaFaces.forEach(face => {
-            const temDescriptor = face.faceDescriptor && face.faceDescriptor.length > 0;
+            const temDescriptor = face.temDescriptor;
             const iniciais = (face.alunoNome || 'A').split(' ').map(n => n[0]).join('').substring(0,2).toUpperCase();
             const dataCadastro = face.dataCadastro ? new Date(face.dataCadastro).toLocaleDateString('pt-BR') : '-';
             const ultimaValidacao = face.ultimaValidacao ? new Date(face.ultimaValidacao).toLocaleDateString('pt-BR') : 'Nunca';
@@ -1517,19 +1531,19 @@
                     <div class="card-info">
                         <div class="card-info-item">
                             <i class="fas fa-user"></i>
-                            <strong>${face.alunoNome || 'N/A'}</strong>
+                            <strong>${esc(face.alunoNome || 'N/A')}</strong>
                         </div>
                         <div class="card-info-item">
                             <i class="fas fa-envelope"></i>
-                            ${face.alunoEmail || '-'}
+                            ${esc(face.alunoEmail || '-')}
                         </div>
                         <div class="card-info-item">
                             <i class="fas fa-id-card"></i>
-                            ${face.alunoMatricula || '-'}
+                            ${esc(face.alunoMatricula || '-')}
                         </div>
                         <div class="card-info-item">
                             <i class="fas fa-school"></i>
-                            ${face.alunoTurma || '-'}
+                            ${esc(face.alunoTurma || '-')}
                         </div>
                         <div class="card-info-item">
                             <i class="fas fa-calendar-alt"></i>
@@ -1591,7 +1605,7 @@
             
             // Filtro de status
             if (status !== 'todos') {
-                const temDescriptor = face.faceDescriptor && face.faceDescriptor.length > 0;
+                const temDescriptor = face.temDescriptor;
                 if (status === 'comDescriptor' && !temDescriptor) return false;
                 if (status === 'semDescriptor' && temDescriptor) return false;
                 if (status === 'validadosHoje') {
@@ -1865,7 +1879,7 @@
                     minute: '2-digit'
                 }) : 'Nunca validou';
             
-            const temDescriptor = face.faceDescriptor && face.faceDescriptor.length > 0;
+            const temDescriptor = face.temDescriptor;
             const iniciais = nomeAluno.split(' ').map(n => n[0]).join('').substring(0,2).toUpperCase();
             
             // 5. Construir HTML do modal
@@ -2040,19 +2054,22 @@
                         </div>
                         
                         <div class="form-group">
-                            <label style="display: block; margin-bottom: 5px; font-weight: 600;">Total de Validações</label>
-                            <input type="number" id="editFaceValidacoes" class="form-control" 
-                                value="${face.totalValidacoes || 0}" min="0">
+                            <label style="display: block; margin-bottom: 5px; font-weight: 600;">Total de Validações (somente leitura)</label>
+                            <input type="number" id="editFaceValidacoes" class="form-control"
+                                value="${Number(face.totalValidacoes) || 0}" readonly>
                         </div>
-                        
+
+                        ${face.bloqueadoAte && new Date(face.bloqueadoAte) > new Date() ? `
                         <div class="form-group">
-                            <label style="display: block; margin-bottom: 5px; font-weight: 600;">Registrar Validação Agora</label>
-                            <button type="button" class="btn-primary" onclick="admin.registrarValidacaoFace('${faceId}')" 
+                            <label style="display: block; margin-bottom: 5px; font-weight: 600; color: #dc3545;">
+                                Bloqueado por tentativas seguidas até ${esc(new Date(face.bloqueadoAte).toLocaleString('pt-BR'))}
+                            </label>
+                            <button type="button" class="btn-primary" onclick="admin.desbloquearFace('${esc(face.usuarioId)}')"
                                     style="width: 100%; padding: 10px;">
-                                <i class="fas fa-camera"></i> Registrar Validação
+                                <i class="fas fa-unlock"></i> Desbloquear aluno
                             </button>
-                        </div>
-                        
+                        </div>` : ''}
+
                         <div class="info-card" style="background: #eef2ff; padding: 12px; border-radius: 8px; margin-top: 15px;">
                             <i class="fas fa-info-circle"></i>
                             <div>
@@ -2077,8 +2094,7 @@
     async salvarEdicaoFace(faceId) {
         try {
             const dados = {
-                ativo: document.getElementById('editFaceStatus').value === 'true',
-                totalValidacoes: parseInt(document.getElementById('editFaceValidacoes').value) || 0
+                ativo: document.getElementById('editFaceStatus').value === 'true'
             };
             
             const token = localStorage.getItem('auth_token');
@@ -2108,33 +2124,20 @@
         }
     },
 
-    // ============ REGISTRAR VALIDAÇÃO FACE ============
-    async registrarValidacaoFace(faceId) {
+    // ============ DESBLOQUEAR ALUNO (tentativas seguidas) ============
+    async desbloquearFace(usuarioId) {
         try {
             const token = localStorage.getItem('auth_token');
-            
-            const response = await fetch(`/api/admin/faces/${faceId}/registrar-validacao`, {
+            const response = await fetch(`/api/admin/faces/usuario/${encodeURIComponent(usuarioId)}/desbloquear`, {
                 method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${token}`,
-                    'Content-Type': 'application/json'
-                }
+                headers: { 'Authorization': `Bearer ${token}` }
             });
-            
             const data = await response.json();
-            
-            if (data.success) {
-                this.showToast('✅ Validação registrada!', 'success');
-                
-                // Atualizar campo
-                const input = document.getElementById('editFaceValidacoes');
-                if (input) {
-                    input.value = parseInt(input.value) + 1;
-                }
-            } else {
-                throw new Error(data.error || 'Erro ao registrar');
-            }
-            
+            if (!data.success) throw new Error(data.error || 'Erro ao desbloquear');
+
+            this.showToast('✅ Aluno desbloqueado!', 'success');
+            this.closeModal();
+            this.loadFaceID();
         } catch (error) {
             console.error('❌ Erro:', error);
             this.showToast('❌ ' + error.message, 'error');
@@ -2178,7 +2181,7 @@
         
         const confirmar = await this.confirmar(
             '🗑️ Excluir Face ID',
-            `Tem certeza que deseja excluir permanentemente o cadastro facial de <strong>${face.alunoNome}</strong>?<br><br>
+            `Tem certeza que deseja excluir permanentemente o cadastro facial de <strong>${esc(face.alunoNome)}</strong>?<br><br>
             <span style="color: #dc3545;">Esta ação não pode ser desfeita!</span>`
         );
         
@@ -2290,7 +2293,7 @@
         function tentarAnexar() {
             if (typeof window.admin !== 'undefined' && window.admin !== null) {
                 Object.assign(window.admin, FACEadminModule);
-                console.log('✅ BackupAdmin anexado ao admin. loadBackups:', typeof window.admin.loadBackups);
+                console.log('✅ Módulo Face ID anexado ao admin. loadFaceID:', typeof window.admin.loadFaceID);
                 return true;
             }
             return false;
@@ -2299,7 +2302,7 @@
         let tentativas = 0;
         const interval = setInterval(() => {
             tentativas++;
-            if (tentarAnexar() || tentativas > 20) clearInterval(interval);
+            if (tentarAnexar() || tentativas > 50) clearInterval(interval);
         }, 100);
     })();
 })();

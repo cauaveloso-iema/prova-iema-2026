@@ -1,13 +1,34 @@
 // ============================================================================
 // ROUTES/FACE-ID.JS
 // ============================================================================
-// Descrição: Rotas NÃO-ADMIN do sistema de reconhecimento facial (Face ID)
+// Rotas NÃO-ADMIN do sistema de reconhecimento facial (Face ID).
+//   - Rotas administrativas (/api/admin/faces/*) continuam em routes/admin.js
+//   - O modelo FaceID vem de models/FaceID.js
 //
-// ⚠️ IMPORTANTE:
-//   - As rotas administrativas (/api/admin/faces/*) continuam em routes/admin.js
-//   - O modelo FaceID é importado do arquivo centralizado models/FaceID.js
+// O QUE MUDOU NESTA VERSÃO
+//   Cadastro
+//     - Só o próprio usuário (ou admin) cadastra; ObjectId validado.
+//     - Erros 500 não vazam mais mensagem interna.
+//   Validação (era o ponto mais frágil)
+//     - A DECISÃO agora é do servidor. Ao aprovar, o servidor emite um
+//       "comprovante" (JWT curto, preso ao aluno + prova). A rota que libera a
+//       prova DEVE exigir esse comprovante (ver exigirComprovanteFace abaixo).
+//     - Desafio de prova de vida emitido pelo servidor (aleatório, uso único,
+//       expira em 2 min): impede reaproveitar uma requisição gravada.
+//     - Tentativas controladas no servidor (bloqueio temporário após N falhas).
+//     - Aprovação por consenso entre frames (antes bastava UM frame bom).
+//     - Frames duplicados/estáticos (foto, replay) são rejeitados.
+//     - A rota /validar-camera-stream foi desativada: aprovava frame a frame
+//       no navegador e expunha distâncias (permitia "adivinhar" o rosto).
+//   Geral
+//     - /testar-deteccao restrita a admin.
+//     - Limitador simples de requisições por usuário nas rotas pesadas.
+//     - Carregamento de modelos sem corrida (uma única Promise).
 //
-// Autor: Equipe de Desenvolvimento
+// LIMITAÇÃO HONESTA: a prova de vida (piscar/sorrir/virar) é medida no
+// navegador. Ela barra foto e vídeo simples, mas quem altera o JavaScript do
+// cliente pode falsificá-la. Para exames de alto risco, combine com revisão
+// humana das fotos (o admin já guarda) ou um serviço de anti-spoofing no servidor.
 // ============================================================================
 
 const express = require('express');
@@ -19,29 +40,82 @@ const fs = require('fs');
 const crypto = require('crypto');
 const logger = require('../utils/logger');
 
-// Bibliotecas de reconhecimento facial
+// OPCIONAL: tfjs-node acelera muito a inferência (se instalado e compatível).
+try {
+    require('@tensorflow/tfjs-node');
+    logger.info('⚡ tfjs-node ativo (reconhecimento facial acelerado)');
+} catch (e) {
+    logger.info('ℹ️ tfjs-node não instalado - reconhecimento facial em modo JS puro (mais lento)');
+}
 const faceapi = require('face-api.js');
 const canvas = require('canvas');
 
 const { Canvas, Image, ImageData } = canvas;
 faceapi.env.monkeyPatch({ Canvas, Image, ImageData });
 
-// Modelo FaceID centralizado
 const FaceID = require('../models/FaceID');
-
-// Modelo User
 const User = require('../models/User');
 
 // ============================================================================
-// CARREGAMENTO DOS MODELOS DE IA
+// CONFIGURAÇÃO
+// ============================================================================
+const VERSAO_DESCRIPTOR = 2;
+
+const num = (v, padrao) => {
+    const n = parseFloat(v);
+    return Number.isFinite(n) ? n : padrao;
+};
+
+const CADASTRO = {
+    MAX_FRAMES: 5,
+    MIN_FRAMES_VALIDOS: 2,
+    ALVO_FRAMES_VALIDOS: 2,
+    MAX_TAMANHO_FRAME_B64: 600 * 1024,
+    DET_INPUT_SIZE: 224,
+    DET_SCORE_MIN: 0.5,
+    FACE_LARGURA_MIN_PX: 90,
+    YAW_MAX: 0.14,
+    DIST_MAX_ENTRE_FRAMES: 0.45
+};
+
+// Ajustáveis por variável de ambiente, ex.: FACE_LIMIAR=0.5
+const VALIDACAO = {
+    LIMIAR_RECONHECIMENTO: num(process.env.FACE_LIMIAR, 0.55),   // menor = mais rígido
+    PROPORCAO_MINIMA: num(process.env.FACE_PROPORCAO_MIN, 0.6),  // % dos frames válidos que precisam bater
+    MIN_FRAMES_RECEBIDOS: 4,
+    MIN_FRAMES_VALIDOS: 3,
+    MAX_FRAMES: 8,
+    MAX_TAMANHO_FRAME_B64: 400 * 1024,
+    DET_INPUT_SIZE: 224,
+    FACE_LARGURA_MIN_PX: 70,
+    // Se TODOS os frames forem quase idênticos, é imagem estática (foto/replay)
+    DISPERSAO_MIN_FRAMES: num(process.env.FACE_DISPERSAO_MIN, 0.008),
+    MAX_FALHAS: parseInt(process.env.FACE_MAX_FALHAS, 10) || 3,
+    BLOQUEIO_MS: (parseInt(process.env.FACE_BLOQUEIO_MIN, 10) || 5) * 60 * 1000,
+    DESAFIO_TTL_MS: 2 * 60 * 1000,
+    DESAFIO_TEMPO_MIN_MS: 2500,       // ninguém cumpre 2 desafios em menos que isso
+    COMPROVANTE_TTL: process.env.FACE_COMPROVANTE_TTL || '3h'   // cobre a duração da prova e recarregamentos
+};
+
+const ACOES_LIVENESS = ['piscar', 'sorrir', 'virar'];
+const SEGREDO_COMPROVANTE = process.env.FACE_PROOF_SECRET || process.env.JWT_SECRET;
+
+const MENSAGENS = {
+    SEM_ROSTO: 'Nenhum rosto detectado na imagem. Centralize o rosto e melhore a iluminação.',
+    MULTIPLOS_ROSTOS: 'Mais de uma pessoa apareceu na imagem. Fique sozinho(a) na câmera.',
+    ROSTO_PEQUENO: 'O rosto ficou muito pequeno. Aproxime-se da câmera.',
+    ROSTO_DE_LADO: 'O rosto estava virado ou inclinado. Olhe de frente para a câmera.',
+    QUALIDADE: 'A qualidade da imagem ficou baixa. Melhore a iluminação e fique parado(a).',
+    FRAMES_INCONSISTENTES: 'Não foi possível confirmar que as imagens são da mesma pessoa. Tente novamente.'
+};
+
+// ============================================================================
+// MODELOS DE IA
 // ============================================================================
 const MODELS_PATH = path.join(__dirname, '..', '..', 'models');
 let modelsLoaded = false;
+let modelsLoading = null;
 
-/**
- * Verifica se todos os arquivos de modelo de IA estão presentes em disco.
- * @returns {string[]} Lista de arquivos ausentes
- */
 function verificarArquivosModelos() {
     const arquivosNecessarios = [
         'tiny_face_detector_model-weights_manifest.json',
@@ -52,30 +126,18 @@ function verificarArquivosModelos() {
         'face_recognition_model-shard1',
         'face_recognition_model-shard2'
     ];
-
-    return arquivosNecessarios.filter(arquivo =>
-        !fs.existsSync(path.join(MODELS_PATH, arquivo))
-    );
+    return arquivosNecessarios.filter(a => !fs.existsSync(path.join(MODELS_PATH, a)));
 }
 
-/**
- * Carrega os modelos de reconhecimento facial na memória.
- * @returns {Promise<boolean>} true se carregados com sucesso
- */
-async function loadFaceModels() {
-    if (modelsLoaded) return true;
+async function carregarModelosInterno() {
+    if (!fs.existsSync(MODELS_PATH)) fs.mkdirSync(MODELS_PATH, { recursive: true });
 
-    if (!fs.existsSync(MODELS_PATH)) {
-        fs.mkdirSync(MODELS_PATH, { recursive: true });
-    }
-
-    const arquivosFaltando = verificarArquivosModelos();
-    if (arquivosFaltando.length > 0) {
-        logger.error('❌ Arquivos de modelo ausentes:', arquivosFaltando.join(', '));
+    const faltando = verificarArquivosModelos();
+    if (faltando.length > 0) {
+        logger.error('❌ Arquivos de modelo ausentes:', faltando.join(', '));
         logger.info('💡 Execute: node download-models-complete.js');
         return false;
     }
-
     try {
         await faceapi.nets.tinyFaceDetector.loadFromDisk(MODELS_PATH);
         await faceapi.nets.faceLandmark68Net.loadFromDisk(MODELS_PATH);
@@ -89,7 +151,15 @@ async function loadFaceModels() {
     }
 }
 
-/** Retorna status atual dos modelos */
+/** Carrega os modelos uma única vez, mesmo com várias chamadas simultâneas. */
+function loadFaceModels() {
+    if (modelsLoaded) return Promise.resolve(true);
+    if (!modelsLoading) {
+        modelsLoading = carregarModelosInterno().finally(() => { modelsLoading = null; });
+    }
+    return modelsLoading;
+}
+
 function getModelStatus() {
     return {
         modelsLoaded,
@@ -99,29 +169,22 @@ function getModelStatus() {
     };
 }
 
-// Carrega em background no boot do módulo
 loadFaceModels();
 
 // ============================================================================
-// MIDDLEWARE LOCAL DE AUTENTICAÇÃO
+// AUTENTICAÇÃO / AUTORIZAÇÃO / LIMITADOR
 // ============================================================================
 const authenticateTokenLocal = (req, res, next) => {
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1];
 
     if (!token) {
-        return res.status(401).json({
-            success: false,
-            error: 'Acesso negado. Token não fornecido.'
-        });
+        return res.status(401).json({ success: false, error: 'Acesso negado. Token não fornecido.' });
     }
 
-    jwt.verify(token, process.env.JWT_SECRET, (err, decoded) => {
+    jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] }, (err, decoded) => {
         if (err) {
-            return res.status(403).json({
-                success: false,
-                error: 'Token inválido ou expirado.'
-            });
+            return res.status(403).json({ success: false, error: 'Token inválido ou expirado.' });
         }
         req.userId = decoded.id;
         req.userRole = decoded.role;
@@ -130,143 +193,419 @@ const authenticateTokenLocal = (req, res, next) => {
     });
 };
 
+/** O usuário só mexe no PRÓPRIO Face ID; admin pode consultar/gerir qualquer um. */
+function podeAcessarUsuario(req, usuarioId) {
+    if (req.userRole === 'admin') return true;
+    return String(req.userId) === String(usuarioId);
+}
+
+/** Limitador em memória (por usuário). Em vários servidores, troque por express-rate-limit + Redis. */
+function limitarPorUsuario({ max, janelaMs }) {
+    const hits = new Map();
+    setInterval(() => {
+        const agora = Date.now();
+        for (const [k, v] of hits) if (v.reset <= agora) hits.delete(k);
+    }, janelaMs).unref();
+
+    return (req, res, next) => {
+        const chave = String(req.userId);
+        const agora = Date.now();
+        let h = hits.get(chave);
+        if (!h || h.reset <= agora) {
+            h = { n: 0, reset: agora + janelaMs };
+            hits.set(chave, h);
+        }
+        if (++h.n > max) {
+            res.set('Retry-After', Math.ceil((h.reset - agora) / 1000));
+            return res.status(429).json({
+                success: false,
+                error: 'Muitas requisições. Aguarde um instante e tente novamente.'
+            });
+        }
+        next();
+    };
+}
+const limitePesado = limitarPorUsuario({ max: 12, janelaMs: 60 * 1000 });
+
+// ============================================================================
+// FUNÇÕES AUXILIARES DE RECONHECIMENTO
+// ============================================================================
+function carregarImagemBase64(base64) {
+    // Aceita tanto "data:image/jpeg;base64,xxxx" quanto só o base64
+    const limpo = String(base64).replace(/^data:image\/\w+;base64,/, '');
+    return canvas.loadImage(Buffer.from(limpo, 'base64'));
+}
+
+function mediaDescriptors(lista) {
+    const n = lista[0].length;
+    const media = new Array(n).fill(0);
+    for (const d of lista) {
+        for (let i = 0; i < n; i++) media[i] += d[i] / lista.length;
+    }
+    return media;
+}
+
+function filtrarConsistentes(validos) {
+    const media = mediaDescriptors(validos.map(v => v.descriptor));
+    const mediaF32 = new Float32Array(media);
+    const consistentes = validos.filter(v =>
+        faceapi.euclideanDistance(new Float32Array(v.descriptor), mediaF32) <= CADASTRO.DIST_MAX_ENTRE_FRAMES
+    );
+    if (consistentes.length === 0) return { media, consistentes, distanciaMax: 0 };
+
+    const mediaFinal = mediaDescriptors(consistentes.map(v => v.descriptor));
+    const mediaFinalF32 = new Float32Array(mediaFinal);
+    let distanciaMax = 0;
+    consistentes.forEach(v => {
+        const d = faceapi.euclideanDistance(new Float32Array(v.descriptor), mediaFinalF32);
+        if (d > distanciaMax) distanciaMax = d;
+    });
+    return { media: mediaFinal, consistentes, distanciaMax };
+}
+
+function calcularYaw(landmarks) {
+    const pts = landmarks.positions;
+    const largura = (pts[16].x - pts[0].x) || 1;
+    return (pts[30].x - pts[0].x) / largura - 0.5;
+}
+
+async function analisarFrameCadastro(base64) {
+    const img = await carregarImagemBase64(base64);
+    const options = new faceapi.TinyFaceDetectorOptions({
+        inputSize: CADASTRO.DET_INPUT_SIZE,
+        scoreThreshold: 0.4
+    });
+
+    const resultados = await faceapi
+        .detectAllFaces(img, options)
+        .withFaceLandmarks()
+        .withFaceDescriptors();
+
+    if (resultados.length === 0) return { ok: false, codigo: 'SEM_ROSTO' };
+
+    const area = (r) => r.detection.box.width * r.detection.box.height;
+    resultados.sort((a, b) => area(b) - area(a));
+
+    if (resultados.length > 1 && area(resultados[1]) > 0.35 * area(resultados[0])) {
+        return { ok: false, codigo: 'MULTIPLOS_ROSTOS' };
+    }
+
+    const r = resultados[0];
+    const box = r.detection.box;
+    const score = r.detection.score;
+
+    if (box.width < CADASTRO.FACE_LARGURA_MIN_PX) return { ok: false, codigo: 'ROSTO_PEQUENO' };
+    if (score < CADASTRO.DET_SCORE_MIN) return { ok: false, codigo: 'QUALIDADE' };
+
+    const yaw = calcularYaw(r.landmarks);
+    if (Math.abs(yaw) > CADASTRO.YAW_MAX) return { ok: false, codigo: 'ROSTO_DE_LADO' };
+
+    return {
+        ok: true,
+        descriptor: Array.from(r.descriptor),
+        score,
+        larguraPx: Math.round(box.width),
+        yaw,
+        base64
+    };
+}
+
+/**
+ * Descriptor de um frame de VALIDAÇÃO respeitando a versão do cadastro.
+ * v2: rosto alinhado | v1 (legado): cálculo antigo, até a pessoa recadastrar.
+ */
+async function calcularDescriptorFrame(img, versao) {
+    const options = new faceapi.TinyFaceDetectorOptions({
+        inputSize: VALIDACAO.DET_INPUT_SIZE,
+        scoreThreshold: 0.3
+    });
+
+    if (versao >= 2) {
+        const r = await faceapi
+            .detectSingleFace(img, options)
+            .withFaceLandmarks()
+            .withFaceDescriptor();
+        return r ? { descriptor: r.descriptor, detection: r.detection } : null;
+    }
+
+    const detection = await faceapi.detectSingleFace(img, options);
+    if (!detection) return null;
+    const descriptor = await faceapi.computeFaceDescriptor(img);
+    return descriptor ? { descriptor, detection } : null;
+}
+
+function obterTemplates(faceDoc) {
+    const templates = [];
+    if (Array.isArray(faceDoc.faceDescriptors) && faceDoc.faceDescriptors.length > 0) {
+        faceDoc.faceDescriptors.forEach(d => templates.push(new Float32Array(d)));
+    }
+    if (faceDoc.faceDescriptor && faceDoc.faceDescriptor.length > 0) {
+        templates.push(new Float32Array(faceDoc.faceDescriptor));
+    }
+    return templates;
+}
+
+function menorDistancia(descriptor, templates) {
+    let menor = Infinity;
+    for (const t of templates) {
+        const d = faceapi.euclideanDistance(descriptor, t);
+        if (d < menor) menor = d;
+    }
+    return menor;
+}
+
+const mediana = (arr) => {
+    const s = [...arr].sort((a, b) => a - b);
+    const m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+const similaridadePct = (distancia) => Math.max(0, Math.min(100, (1 - distancia / 0.8) * 100));
+
+/** Maior distância entre quaisquer dois descriptors (mede se há variação real entre os frames). */
+function dispersaoEntreFrames(descriptors) {
+    let max = 0;
+    for (let i = 0; i < descriptors.length; i++) {
+        for (let j = i + 1; j < descriptors.length; j++) {
+            const d = faceapi.euclideanDistance(descriptors[i], descriptors[j]);
+            if (d > max) max = d;
+        }
+    }
+    return max;
+}
+
+// ============================================================================
+// DESAFIO DE PROVA DE VIDA (uso único)
+// ============================================================================
+const desafiosUsados = new Map(); // jti -> expiração (ms)
+setInterval(() => {
+    const agora = Date.now();
+    for (const [k, exp] of desafiosUsados) if (exp <= agora) desafiosUsados.delete(k);
+}, 60 * 1000).unref();
+
+function sortearAcoes(qtd = 2) {
+    const pool = [...ACOES_LIVENESS];
+    const acoes = [];
+    while (acoes.length < qtd && pool.length) {
+        acoes.push(pool.splice(crypto.randomInt(pool.length), 1)[0]);
+    }
+    return acoes;
+}
+
+function emitirDesafio(userId, provaId) {
+    const jti = crypto.randomBytes(12).toString('hex');
+    const acoes = sortearAcoes(2);
+    const token = jwt.sign(
+        { sub: String(userId), provaId: provaId ? String(provaId) : null, acoes, jti, emitidoEm: Date.now(), tipo: 'face_desafio' },
+        SEGREDO_COMPROVANTE,
+        { expiresIn: Math.floor(VALIDACAO.DESAFIO_TTL_MS / 1000), audience: 'face-desafio' }
+    );
+    return { token, acoes };
+}
+
+/** Valida e CONSOME o desafio. Retorna o payload ou lança Error com mensagem para o aluno. */
+function consumirDesafio(token, userId) {
+    let p;
+    try {
+        p = jwt.verify(token, SEGREDO_COMPROVANTE, { audience: 'face-desafio', algorithms: ['HS256'] });
+    } catch (e) {
+        throw new Error('Desafio expirado. Inicie a validação novamente.');
+    }
+    if (p.tipo !== 'face_desafio' || p.sub !== String(userId)) {
+        throw new Error('Desafio inválido.');
+    }
+    if (desafiosUsados.has(p.jti)) {
+        throw new Error('Desafio já utilizado. Inicie a validação novamente.');
+    }
+    desafiosUsados.set(p.jti, Date.now() + VALIDACAO.DESAFIO_TTL_MS + 5000);
+    return p;
+}
+
+// ============================================================================
+// COMPROVANTE DE VALIDAÇÃO (usado pela rota que libera a prova)
+// ============================================================================
+function emitirComprovante(userId, provaId) {
+    return jwt.sign(
+        { sub: String(userId), provaId: provaId ? String(provaId) : null, tipo: 'face_ok' },
+        SEGREDO_COMPROVANTE,
+        { expiresIn: VALIDACAO.COMPROVANTE_TTL, audience: 'face-prova' }
+    );
+}
+
+/**
+ * Confere se o comprovante é válido, é do usuário e (se informado) da prova.
+ * @returns {boolean}
+ */
+function verificarComprovanteFace(comprovante, usuarioId, provaId) {
+    try {
+        const p = jwt.verify(comprovante, SEGREDO_COMPROVANTE, { audience: 'face-prova', algorithms: ['HS256'] });
+        if (p.tipo !== 'face_ok' || p.sub !== String(usuarioId)) return false;
+        if (provaId && p.provaId && p.provaId !== String(provaId)) return false;
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+/**
+ * Middleware para a rota que INICIA/ENTREGA a prova (ex.: GET /api/provas/:id/iniciar).
+ * Depois do authenticateToken, adicione:  router.post('/:id/iniciar', auth, exigirComprovanteFace, ...)
+ * O comprovante vem no header "x-face-comprovante" (ou body.comprovanteFace).
+ * O id da prova é lido de req.params.id / req.params.provaId / req.body.provaId.
+ */
+function exigirComprovanteFace(req, res, next) {
+    const comprovante = req.headers['x-face-comprovante'] || (req.body && req.body.comprovanteFace);
+    const provaId = (req.params && (req.params.provaId || req.params.id)) || (req.body && req.body.provaId);
+    if (!comprovante || !verificarComprovanteFace(comprovante, req.userId, provaId)) {
+        return res.status(403).json({
+            success: false,
+            codigo: 'FACE_NAO_VALIDADA',
+            error: 'Validação facial necessária para acessar a prova.'
+        });
+    }
+    next();
+}
+
 // ============================================================================
 // ROTA: CADASTRAR FACE ID
 // ============================================================================
 /**
  * POST /api/auth/cadastrar-face
- * Recebe uma imagem base64, detecta o rosto, gera o descriptor e salva no banco.
+ * Body: { usuarioId, imagens: [base64, ...] }   (ou { usuarioId, imagem })
  */
-router.post('/cadastrar-face', authenticateTokenLocal, async (req, res) => {
+router.post('/cadastrar-face', authenticateTokenLocal, limitePesado, async (req, res) => {
     try {
-        const { usuarioId, imagem } = req.body;
+        const { usuarioId } = req.body;
+        let imagens = req.body.imagens;
+        if (!Array.isArray(imagens) && req.body.imagem) imagens = [req.body.imagem];
 
-        logger.info('='.repeat(50));
-        logger.info('📸 CADASTRANDO FACE ID');
-        logger.info('📌 Usuário ID:', usuarioId);
-        logger.info('📦 Tamanho da imagem:', Math.round(imagem?.length / 1024 || 0), 'KB');
-        logger.info('='.repeat(50));
-
-        if (!usuarioId || !imagem) {
-            return res.status(400).json({
-                success: false,
-                error: 'Dados incompletos para cadastro de face'
-            });
+        if (!usuarioId || !mongoose.isValidObjectId(usuarioId) || !Array.isArray(imagens) || imagens.length === 0) {
+            return res.status(400).json({ success: false, error: 'Dados incompletos para cadastro de face' });
         }
 
-        // Verificar se o usuário existe
+        if (!podeAcessarUsuario(req, usuarioId)) {
+            return res.status(403).json({ success: false, error: 'Você só pode cadastrar o seu próprio Face ID.' });
+        }
+
+        logger.info(`📸 Cadastro Face ID: usuário ${usuarioId}, ${imagens.length} frame(s)`);
+
+        imagens = imagens.slice(0, CADASTRO.MAX_FRAMES);
+        if (imagens.some(i => typeof i !== 'string' || i.length > CADASTRO.MAX_TAMANHO_FRAME_B64)) {
+            return res.status(413).json({ success: false, error: 'Imagem inválida ou muito grande.' });
+        }
+
         const user = await User.findById(usuarioId);
         if (!user) {
-            return res.status(404).json({
+            return res.status(404).json({ success: false, error: 'Usuário não encontrado' });
+        }
+
+        if (!(await loadFaceModels())) {
+            return res.status(503).json({
                 success: false,
-                error: 'Usuário não encontrado'
+                error: 'Serviço de reconhecimento facial indisponível no momento.'
             });
         }
 
-        // Garantir que os modelos estão carregados
-        if (!modelsLoaded) {
-            logger.info('⏳ Carregando modelos...');
-            await loadFaceModels();
+        // Analisa um por vez; para assim que houver frames bons E consistentes entre si.
+        const t0 = Date.now();
+        const validos = [];
+        const erros = [];
+        for (const base64 of imagens) {
+            try {
+                const r = await analisarFrameCadastro(base64);
+                if (r.ok) validos.push(r);
+                else erros.push(r.codigo);
+            } catch (e) {
+                logger.info('⚠️ Frame ignorado:', e.message);
+                erros.push('QUALIDADE');
+            }
+            if (validos.length >= CADASTRO.ALVO_FRAMES_VALIDOS &&
+                filtrarConsistentes(validos).consistentes.length >= CADASTRO.ALVO_FRAMES_VALIDOS) {
+                break;
+            }
+        }
+        logger.info(`🔍 Cadastro: ${validos.length} frame(s) válidos em ${Date.now() - t0}ms`);
+
+        const codigoMaisComum = (lista) => {
+            const cont = {};
+            lista.forEach(c => { cont[c] = (cont[c] || 0) + 1; });
+            return Object.keys(cont).sort((a, b) => cont[b] - cont[a])[0] || 'QUALIDADE';
+        };
+
+        const minimo = Math.min(CADASTRO.MIN_FRAMES_VALIDOS, imagens.length);
+        if (validos.length < minimo) {
+            const codigo = codigoMaisComum(erros);
+            return res.status(400).json({ success: false, codigo, error: MENSAGENS[codigo] || MENSAGENS.QUALIDADE });
         }
 
-        logger.info('🔍 Detectando face...');
-
-        const imageBuffer = Buffer.from(imagem, 'base64');
-        const img = await canvas.loadImage(imageBuffer);
-
-        const options = new faceapi.TinyFaceDetectorOptions({
-            inputSize: 224,
-            scoreThreshold: 0.3
-        });
-
-        const detection = await faceapi.detectSingleFace(img, options);
-
-        if (!detection) {
+        const { media, consistentes, distanciaMax } = filtrarConsistentes(validos);
+        if (consistentes.length < minimo) {
             return res.status(400).json({
                 success: false,
-                error: 'Nenhum rosto detectado na imagem'
+                codigo: 'FRAMES_INCONSISTENTES',
+                error: MENSAGENS.FRAMES_INCONSISTENTES
             });
         }
 
-        logger.info('✅ Face detectada, computando descriptor...');
+        const melhor = consistentes.reduce((a, b) => (b.score > a.score ? b : a), consistentes[0]);
+        const imagemHash = crypto.createHash('sha256').update(melhor.base64).digest('hex');
+        const scoreMedio = consistentes.reduce((s, v) => s + v.score, 0) / consistentes.length;
 
-        const descriptorResult = await faceapi.computeFaceDescriptor(img, detection);
+        const dados = {
+            imagemBase64: melhor.base64,
+            imagemHash,
+            faceDescriptor: media,
+            faceDescriptors: consistentes.map(v => v.descriptor),
+            versaoDescriptor: VERSAO_DESCRIPTOR,
+            qualidadeCadastro: {
+                framesRecebidos: imagens.length,
+                framesValidos: consistentes.length,
+                scoreDeteccao: Number(scoreMedio.toFixed(3)),
+                distanciaMaxEntreFrames: Number(distanciaMax.toFixed(3))
+            },
+            dataCadastro: new Date(),
+            // Novo cadastro zera o controle de tentativas
+            falhasConsecutivas: 0,
+            bloqueadoAte: null,
+            ativo: true
+        };
 
-        if (!descriptorResult) {
-            return res.status(400).json({
-                success: false,
-                error: 'Não foi possível gerar o descriptor facial'
-            });
-        }
-
-        const faceDescriptor = Array.from(descriptorResult);
-
-        logger.info(`✅ Descriptor gerado: ${faceDescriptor.length} valores`);
-
-        // Gerar hash da imagem
-        const imagemHash = crypto.createHash('sha256').update(imagem).digest('hex');
-
-        // Salvar/atualizar no banco
-        const faceExistente = await FaceID.findOne({ usuarioId });
-
-        if (faceExistente) {
-            faceExistente.imagemBase64 = imagem;
-            faceExistente.imagemHash = imagemHash;
-            faceExistente.faceDescriptor = faceDescriptor;
-            faceExistente.dataCadastro = new Date();
-            await faceExistente.save();
-            logger.info('✅ Registro atualizado');
-        } else {
-            await new FaceID({
-                usuarioId,
-                imagemBase64: imagem,
-                imagemHash,
-                faceDescriptor,
-                dataCadastro: new Date()
-            }).save();
-            logger.info('✅ Novo registro criado');
-        }
+        // upsert atômico (evita duplicidade se o aluno clicar duas vezes)
+        await FaceID.findOneAndUpdate(
+            { usuarioId },
+            { $set: dados, $setOnInsert: { usuarioId } },
+            { upsert: true, new: true, runValidators: true }
+        );
 
         res.json({
             success: true,
             message: 'Face ID cadastrado com sucesso',
-            usuario: user.nome
+            usuario: user.nome,
+            framesValidos: consistentes.length
         });
 
     } catch (error) {
         logger.error('❌ Erro no cadastro:', error);
-        res.status(500).json({
-            success: false,
-            error: 'Erro interno: ' + error.message
-        });
+        res.status(500).json({ success: false, error: 'Erro interno ao cadastrar o Face ID.' });
     }
 });
 
 // ============================================================================
-// ROTA: TESTAR DETECÇÃO (SEM SALVAR)
+// ROTA: TESTAR DETECÇÃO (SOMENTE ADMIN)
 // ============================================================================
-/**
- * POST /api/auth/testar-deteccao
- * Testa diferentes configurações de detecção (útil para debug).
- */
 router.post('/testar-deteccao', authenticateTokenLocal, async (req, res) => {
     try {
+        if (req.userRole !== 'admin') {
+            return res.status(403).json({ success: false, error: 'Acesso restrito.' });
+        }
         const { imagem } = req.body;
+        if (!imagem) return res.status(400).json({ success: false, error: 'Imagem não fornecida' });
 
-        logger.info('🧪 TESTANDO DETECÇÃO FACIAL');
-
-        if (!imagem) {
-            return res.status(400).json({ error: 'Imagem não fornecida' });
+        if (!(await loadFaceModels())) {
+            return res.status(503).json({ success: false, error: 'Modelos indisponíveis.' });
         }
 
-        if (!modelsLoaded) {
-            await loadFaceModels();
-        }
-
-        const imageBuffer = Buffer.from(imagem, 'base64');
-        const img = await canvas.loadImage(imageBuffer);
-
-        const resultados = [];
+        const img = await carregarImagemBase64(imagem);
         const configuracoes = [
             { inputSize: 128, threshold: 0.2 },
             { inputSize: 160, threshold: 0.3 },
@@ -274,31 +613,27 @@ router.post('/testar-deteccao', authenticateTokenLocal, async (req, res) => {
             { inputSize: 320, threshold: 0.3 }
         ];
 
+        const resultados = [];
         for (const config of configuracoes) {
-            const startTime = Date.now();
-
+            const inicio = Date.now();
             const options = new faceapi.TinyFaceDetectorOptions({
                 inputSize: config.inputSize,
                 scoreThreshold: config.threshold
             });
-
-            const detection = await faceapi.detectSingleFace(img, options)
-                .withFaceDescriptor();
-
-            const time = Date.now() - startTime;
-
+            const d = await faceapi.detectSingleFace(img, options).withFaceLandmarks().withFaceDescriptor();
             resultados.push({
                 config: `inputSize: ${config.inputSize}, threshold: ${config.threshold}`,
-                tempo: time + 'ms',
-                detectou: !!detection,
-                descriptorLength: detection ? detection.descriptor.length : 0
+                tempo: (Date.now() - inicio) + 'ms',
+                detectou: !!d,
+                score: d ? Number(d.detection.score.toFixed(3)) : 0,
+                larguraRostoPx: d ? Math.round(d.detection.box.width) : 0,
+                descriptorLength: d ? d.descriptor.length : 0
             });
         }
-
         res.json({ success: true, resultados });
-
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        logger.error('❌ Erro em testar-deteccao:', error);
+        res.status(500).json({ success: false, error: 'Erro interno.' });
     }
 });
 
@@ -307,236 +642,281 @@ router.post('/testar-deteccao', authenticateTokenLocal, async (req, res) => {
 // ============================================================================
 /**
  * GET /api/auth/verificar-face/:usuarioId
+ *   temFace          -> existe cadastro UTILIZÁVEL (com descriptor)
+ *   temRegistro      -> existe documento, mesmo sem descriptor
+ *   precisaAtualizar -> cadastro v1 (funciona, mas é menos preciso)
+ *   ativo            -> admin pode desativar o cadastro
  */
 router.get('/verificar-face/:usuarioId', authenticateTokenLocal, async (req, res) => {
     try {
         const { usuarioId } = req.params;
 
+        if (!mongoose.isValidObjectId(usuarioId)) {
+            return res.status(400).json({ success: false, error: 'Usuário inválido.' });
+        }
+        if (!podeAcessarUsuario(req, usuarioId)) {
+            return res.status(403).json({ success: false, error: 'Acesso negado.' });
+        }
+
         const face = await FaceID.findOne({ usuarioId })
-            .select('faceDescriptor dataCadastro ultimaValidacao totalValidacoes');
+            .select('faceDescriptor versaoDescriptor dataCadastro ultimaValidacao totalValidacoes ativo bloqueadoAte');
+
+        const temDescriptor = !!(face && face.faceDescriptor && face.faceDescriptor.length > 0);
+        const versao = (face && face.versaoDescriptor) || 1;
+        const bloqueado = !!(face && face.bloqueadoAte && face.bloqueadoAte > new Date());
 
         res.json({
             success: true,
-            temFace: !!face,
-            temDescriptor: !!(face && face.faceDescriptor),
+            temFace: temDescriptor && face.ativo !== false,
+            temRegistro: !!face,
+            temDescriptor,
+            ativo: face ? face.ativo !== false : null,
+            versaoDescriptor: face ? versao : null,
+            precisaAtualizar: temDescriptor && versao < VERSAO_DESCRIPTOR,
+            bloqueadoAte: bloqueado ? face.bloqueadoAte : null,
             dataCadastro: face?.dataCadastro || null,
             ultimaValidacao: face?.ultimaValidacao || null,
             totalValidacoes: face?.totalValidacoes || 0
         });
-
     } catch (error) {
         logger.error('❌ Erro ao verificar face:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(500).json({ success: false, error: 'Erro interno.' });
     }
 });
 
 // ============================================================================
-// ROTA: VALIDAR CÂMERA (BATCH - SEGURA)
+// ROTA: INICIAR VALIDAÇÃO (emite o desafio de prova de vida)
+// ============================================================================
+/**
+ * GET /api/auth/validar-camera/desafio?provaId=...
+ * Resposta: { success, desafioToken, acoes:['piscar','virar'], expiraEmMs }
+ */
+router.get('/validar-camera/desafio', authenticateTokenLocal, limitePesado, async (req, res) => {
+    try {
+        const face = await FaceID.findOne({ usuarioId: req.userId })
+            .select('faceDescriptor ativo bloqueadoAte');
+
+        if (!face || !face.faceDescriptor || face.faceDescriptor.length === 0) {
+            return res.status(404).json({ success: false, codigo: 'SEM_CADASTRO', error: 'Nenhum Face ID cadastrado.' });
+        }
+        if (face.ativo === false) {
+            return res.status(403).json({ success: false, codigo: 'INATIVO', error: 'Seu Face ID está desativado. Procure a coordenação.' });
+        }
+        if (face.bloqueadoAte && face.bloqueadoAte > new Date()) {
+            const min = Math.ceil((face.bloqueadoAte - Date.now()) / 60000);
+            return res.status(429).json({
+                success: false,
+                codigo: 'BLOQUEADO',
+                bloqueadoAte: face.bloqueadoAte,
+                error: `Muitas tentativas. Tente novamente em ${min} min.`
+            });
+        }
+
+        const { token, acoes } = emitirDesafio(req.userId, req.query.provaId);
+        res.json({ success: true, desafioToken: token, acoes, expiraEmMs: VALIDACAO.DESAFIO_TTL_MS });
+    } catch (error) {
+        logger.error('❌ Erro ao emitir desafio:', error);
+        res.status(500).json({ success: false, error: 'Erro interno.' });
+    }
+});
+
+// ============================================================================
+// ROTA: VALIDAR (batch)
 // ============================================================================
 /**
  * POST /api/auth/validar-camera
- * Recebe vários frames, detecta movimento e reconhece a face.
- * Requer mínimo 6 frames (2 ações × 3 frames).
+ * Body: {
+ *   desafioToken,                // de /validar-camera/desafio
+ *   provaId,                     // opcional (liga o comprovante à prova)
+ *   frames: [base64 do ROSTO RECORTADO, ...],   // 4 a 8
+ *   liveness: { acoes:[...], duracaoMs }
+ * }
+ * O usuário é SEMPRE o do token (usuarioId do body é ignorado).
+ * Aprovado -> { success:true, reconhecido:true, comprovante }.
  */
-router.post('/validar-camera', authenticateTokenLocal, async (req, res) => {
-    try {
-        const { usuarioId, frames, acoes, timestamps, localizacao } = req.body;
+router.post('/validar-camera', authenticateTokenLocal, limitePesado, async (req, res) => {
+    const usuarioId = req.userId;
 
-        logger.info('='.repeat(50));
-        logger.info('🔍 VALIDAÇÃO FACIAL - MODO SEGURO');
-        logger.info('📌 Usuário ID:', usuarioId);
-        logger.info(`📦 Frames recebidos: ${frames?.length || 0}`);
-        logger.info('='.repeat(50));
-
-        if (!usuarioId || !frames || frames.length < 6) {
-            return res.status(400).json({
-                success: false,
-                error: 'Dados insuficientes para validação segura'
-            });
-        }
-
-        if (!modelsLoaded) {
-            await loadFaceModels();
-        }
-
-        const faceCadastrada = await FaceID.findOne({ usuarioId });
-
-        if (!faceCadastrada || !faceCadastrada.faceDescriptor) {
-            return res.status(404).json({
-                success: false,
-                error: 'Nenhum Face ID cadastrado'
-            });
-        }
-
-        const descriptorSalvo = new Float32Array(faceCadastrada.faceDescriptor);
-
-        // Processar frame individual
-        const processarFrame = async (frameBase64) => {
-            try {
-                const imageBuffer = Buffer.from(frameBase64, 'base64');
-                const img = await canvas.loadImage(imageBuffer);
-
-                const options = new faceapi.TinyFaceDetectorOptions({
-                    inputSize: 192,
-                    scoreThreshold: 0.3
-                });
-
-                const detection = await faceapi.detectSingleFace(img, options);
-                if (!detection) return null;
-
-                const descriptor = await faceapi.computeFaceDescriptor(img, detection);
-                if (!descriptor) return null;
-
-                const distancia = faceapi.euclideanDistance(descriptor, descriptorSalvo);
-                return { distancia, detection };
-
-            } catch (err) {
-                return null;
+    // Registra falha de forma atômica e aplica bloqueio quando passar do limite
+    const registrarFalha = async () => {
+        const doc = await FaceID.findOneAndUpdate(
+            { usuarioId },
+            { $inc: { falhasConsecutivas: 1, totalFalhas: 1 }, $set: { ultimaFalha: new Date() } },
+            { new: true }
+        );
+        let restantes = VALIDACAO.MAX_FALHAS;
+        if (doc) {
+            restantes = Math.max(0, VALIDACAO.MAX_FALHAS - doc.falhasConsecutivas);
+            if (doc.falhasConsecutivas >= VALIDACAO.MAX_FALHAS) {
+                doc.bloqueadoAte = new Date(Date.now() + VALIDACAO.BLOQUEIO_MS);
+                doc.falhasConsecutivas = 0;
+                await doc.save();
+                return { restantes: 0, bloqueadoAte: doc.bloqueadoAte };
             }
-        };
-
-        // Processar todos os frames em paralelo
-        const resultados = await Promise.all(frames.map(f => processarFrame(f)));
-        const resultadosValidos = resultados.filter(r => r !== null);
-
-        if (resultadosValidos.length < 3) {
-            return res.status(400).json({
-                success: false,
-                error: 'Rosto não detectado em frames suficientes'
-            });
         }
+        return { restantes, bloqueadoAte: null };
+    };
 
-        const distancias = resultadosValidos.map(r => r.distancia);
-        const melhorDistancia = Math.min(...distancias);
-        const mediaDistancias = distancias.reduce((a, b) => a + b, 0) / distancias.length;
-
-        // Detecção de movimento
-        const variacoes = [];
-        for (let i = 1; i < distancias.length; i++) {
-            variacoes.push(Math.abs(distancias[i] - distancias[i - 1]));
-        }
-        const variabilidadeMedia = variacoes.length > 0
-            ? variacoes.reduce((a, b) => a + b, 0) / variacoes.length
-            : 0;
-
-        const similaridade = Math.max(0, Math.min(100, (1 - (melhorDistancia / 0.8)) * 100));
-        const threshold = 0.55;
-        const reconhecido = melhorDistancia < threshold;
-        const temMovimento = variabilidadeMedia > 0.015;
-
-        logger.info(`📊 RESULTADOS:`);
-        logger.info(`   Frames válidos: ${resultadosValidos.length}/${frames.length}`);
-        logger.info(`   Melhor distância: ${melhorDistancia.toFixed(4)}`);
-        logger.info(`   Média distâncias: ${mediaDistancias.toFixed(4)}`);
-        logger.info(`   Variabilidade: ${variabilidadeMedia.toFixed(4)}`);
-        logger.info(`   Similaridade: ${similaridade.toFixed(1)}%`);
-        logger.info(`   Reconhecido: ${reconhecido ? '✅' : '❌'}`);
-        logger.info(`   Movimento: ${temMovimento ? '✅' : '❌'}`);
-
-        const aprovado = reconhecido && temMovimento;
-
-        if (aprovado) {
-            faceCadastrada.ultimaValidacao = new Date();
-            faceCadastrada.totalValidacoes += 1;
-            await faceCadastrada.save();
-
-            res.json({
-                success: true,
-                reconhecido: true,
-                mensagem: 'Validação facial concluída',
-                similaridade: similaridade.toFixed(1),
-                melhorDistancia: melhorDistancia.toFixed(4),
-                framesValidados: resultadosValidos.length
-            });
-        } else {
-            let erroMsg = '';
-            if (!reconhecido) {
-                erroMsg = `Face não reconhecida (${similaridade.toFixed(0)}% similaridade)`;
-            } else if (!temMovimento) {
-                erroMsg = '❌ SEGURANÇA: Movimento não detectado. Não use fotos ou vídeos.';
-            }
-
-            res.status(400).json({
-                success: false,
-                reconhecido: false,
-                error: erroMsg || 'Validação falhou',
-                similaridade: similaridade.toFixed(1)
-            });
-        }
-
-    } catch (error) {
-        logger.error('❌ Erro:', error);
-        res.status(500).json({ success: false, error: error.message });
-    }
-});
-
-// ============================================================================
-// ROTA: VALIDAÇÃO EM TEMPO REAL (STREAMING)
-// ============================================================================
-/**
- * POST /api/auth/validar-camera-stream
- * Validação frame-a-frame (streaming). Resposta mais rápida.
- */
-router.post('/validar-camera-stream', authenticateTokenLocal, async (req, res) => {
-    try {
-        const { usuarioId, frame, acao, sequenciaId } = req.body;
-
-        if (!usuarioId || !frame) {
-            return res.status(400).json({ success: false, error: 'Dados incompletos' });
-        }
-
-        if (!modelsLoaded) await loadFaceModels();
-
-        const faceCadastrada = await FaceID.findOne({ usuarioId });
-
-        if (!faceCadastrada || !faceCadastrada.faceDescriptor) {
-            return res.status(404).json({ success: false, error: 'Face não cadastrada' });
-        }
-
-        const descriptorSalvo = new Float32Array(faceCadastrada.faceDescriptor);
-
-        const imageBuffer = Buffer.from(frame, 'base64');
-        const img = await canvas.loadImage(imageBuffer);
-
-        const options = new faceapi.TinyFaceDetectorOptions({
-            inputSize: 160,
-            scoreThreshold: 0.3
+    const recusar = async (status, error, extra = {}) => {
+        const f = await registrarFalha();
+        return res.status(status).json({
+            success: false,
+            reconhecido: false,
+            error: f.bloqueadoAte
+                ? `${error} Muitas tentativas: validação bloqueada por alguns minutos.`
+                : error,
+            tentativasRestantes: f.restantes,
+            bloqueadoAte: f.bloqueadoAte,
+            ...extra
         });
+    };
 
-        const detection = await faceapi.detectSingleFace(img, options);
+    try {
+        const { desafioToken, provaId, liveness } = req.body;
+        let frames = req.body.frames;
 
-        if (!detection) {
-            return res.json({ success: false, error: 'Rosto não detectado', acao, sequenciaId });
+        if (!desafioToken || !Array.isArray(frames) || frames.length < VALIDACAO.MIN_FRAMES_RECEBIDOS) {
+            return res.status(400).json({ success: false, error: 'Dados insuficientes para validação segura.' });
+        }
+        if (provaId && !mongoose.isValidObjectId(provaId)) {
+            return res.status(400).json({ success: false, error: 'Prova inválida.' });
         }
 
-        const descriptor = await faceapi.computeFaceDescriptor(img, detection);
-        if (!descriptor) {
-            return res.json({ success: false, error: 'Erro no descriptor', acao, sequenciaId });
+        frames = frames.slice(0, VALIDACAO.MAX_FRAMES);
+        if (frames.some(f => typeof f !== 'string' || f.length > VALIDACAO.MAX_TAMANHO_FRAME_B64)) {
+            return res.status(413).json({ success: false, error: 'Imagem inválida ou muito grande.' });
         }
 
-        const distancia = faceapi.euclideanDistance(descriptor, descriptorSalvo);
-        const similaridade = Math.max(0, Math.min(100, (1 - (distancia / 0.8)) * 100));
-        const reconhecido = distancia < 0.55;
+        const faceCadastrada = await FaceID.findOne({ usuarioId });
+        if (!faceCadastrada || !faceCadastrada.faceDescriptor || faceCadastrada.faceDescriptor.length === 0) {
+            return res.status(404).json({ success: false, codigo: 'SEM_CADASTRO', error: 'Nenhum Face ID cadastrado.' });
+        }
+        if (faceCadastrada.ativo === false) {
+            return res.status(403).json({ success: false, codigo: 'INATIVO', error: 'Seu Face ID está desativado. Procure a coordenação.' });
+        }
+        if (faceCadastrada.bloqueadoAte && faceCadastrada.bloqueadoAte > new Date()) {
+            return res.status(429).json({
+                success: false,
+                codigo: 'BLOQUEADO',
+                bloqueadoAte: faceCadastrada.bloqueadoAte,
+                error: 'Muitas tentativas. Aguarde alguns minutos.'
+            });
+        }
+
+        // 1) Desafio de prova de vida (uso único)
+        let desafio;
+        try {
+            desafio = consumirDesafio(desafioToken, usuarioId);
+        } catch (e) {
+            return res.status(400).json({ success: false, codigo: 'DESAFIO', error: e.message });
+        }
+        if (desafio.provaId && provaId && desafio.provaId !== String(provaId)) {
+            return res.status(400).json({ success: false, codigo: 'DESAFIO', error: 'Desafio inválido para esta prova.' });
+        }
+
+        const decorrido = Date.now() - desafio.emitidoEm;
+        const feitas = (liveness && Array.isArray(liveness.acoes)) ? liveness.acoes : [];
+        const cumpriu = desafio.acoes.every(a => feitas.includes(a));
+        if (!cumpriu || decorrido < VALIDACAO.DESAFIO_TEMPO_MIN_MS) {
+            return recusar(400, 'Não foi possível confirmar que você é uma pessoa real. Siga as instruções na tela.', { codigo: 'LIVENESS' });
+        }
+
+        // 2) Reconhecimento
+        if (!(await loadFaceModels())) {
+            return res.status(503).json({ success: false, error: 'Serviço de reconhecimento facial indisponível no momento.' });
+        }
+
+        const versao = faceCadastrada.versaoDescriptor || 1;
+        const templates = obterTemplates(faceCadastrada);
+        const t0 = Date.now();
+
+        // Dois por vez: equilibra velocidade e memória no modo JS puro
+        const resultados = [];
+        for (let i = 0; i < frames.length; i += 2) {
+            const lote = frames.slice(i, i + 2).map(async (f) => {
+                try {
+                    const img = await carregarImagemBase64(f);
+                    const calc = await calcularDescriptorFrame(img, versao);
+                    if (!calc) return null;
+                    if (calc.detection.box.width < VALIDACAO.FACE_LARGURA_MIN_PX) return null;
+                    return { descriptor: calc.descriptor, distancia: menorDistancia(calc.descriptor, templates) };
+                } catch (err) {
+                    return null;
+                }
+            });
+            resultados.push(...(await Promise.all(lote)));
+        }
+        const validos = resultados.filter(Boolean);
+        logger.info(`🔍 Validação u=${usuarioId}: ${validos.length}/${frames.length} frames em ${Date.now() - t0}ms (cadastro v${versao})`);
+
+        if (validos.length < VALIDACAO.MIN_FRAMES_VALIDOS) {
+            return recusar(400, 'Rosto não detectado em frames suficientes. Melhore a iluminação e olhe para a câmera.', { codigo: 'SEM_ROSTO' });
+        }
+
+        // 3) Imagem estática? (foto/replay: descriptors praticamente idênticos)
+        const dispersao = dispersaoEntreFrames(validos.map(v => v.descriptor));
+        if (dispersao < VALIDACAO.DISPERSAO_MIN_FRAMES) {
+            logger.info(`⚠️ Frames estáticos (dispersão ${dispersao.toFixed(4)}) - usuário ${usuarioId}`);
+            return recusar(400, 'Movimento não detectado. Não use fotos ou vídeos.', { codigo: 'ESTATICO' });
+        }
+
+        // 4) Decisão por consenso: maioria dos frames precisa bater, não só o melhor
+        const distancias = validos.map(v => v.distancia);
+        const bateram = distancias.filter(d => d < VALIDACAO.LIMIAR_RECONHECIMENTO).length;
+        const necessarios = Math.max(2, Math.ceil(validos.length * VALIDACAO.PROPORCAO_MINIMA));
+        const med = mediana(distancias);
+        const melhor = Math.min(...distancias);
+        const reconhecido = bateram >= necessarios && med < VALIDACAO.LIMIAR_RECONHECIMENTO;
+        const sim = similaridadePct(med);
+
+        logger.info(`   dist melhor=${melhor.toFixed(3)} mediana=${med.toFixed(3)} bateram=${bateram}/${validos.length} (exige ${necessarios}) dispersão=${dispersao.toFixed(3)} → ${reconhecido ? 'OK' : 'NEGADO'}`);
+
+        if (!reconhecido) {
+            return recusar(400, `Face não reconhecida (${sim.toFixed(0)}% de similaridade).`, {
+                codigo: 'NAO_RECONHECIDO',
+                similaridade: sim.toFixed(1)
+            });
+        }
+
+        // 5) Aprovado
+        await FaceID.updateOne(
+            { usuarioId },
+            { $set: { ultimaValidacao: new Date(), falhasConsecutivas: 0, bloqueadoAte: null }, $inc: { totalValidacoes: 1 } }
+        );
 
         res.json({
             success: true,
-            reconhecido,
-            similaridade: similaridade.toFixed(1),
-            distancia: distancia.toFixed(4),
-            acao,
-            sequenciaId
+            reconhecido: true,
+            mensagem: 'Validação facial concluída',
+            similaridade: sim.toFixed(1),
+            framesValidados: validos.length,
+            comprovante: emitirComprovante(usuarioId, provaId || desafio.provaId)
         });
 
     } catch (error) {
-        logger.error('❌ Erro:', error);
-        res.status(500).json({ success: false, error: error.message });
+        logger.error('❌ Erro na validação:', error);
+        res.status(500).json({ success: false, error: 'Erro interno na validação facial.' });
     }
 });
 
 // ============================================================================
-// EXPORTAR ROUTER + FUNÇÕES AUXILIARES
+// ROTA DESATIVADA: VALIDAÇÃO EM STREAMING
+// ============================================================================
+// Aprovava frame a frame (decisão no navegador) e devolvia a distância de cada
+// frame, o que permitia testar rostos até acertar. Use /validar-camera.
+router.post('/validar-camera-stream', authenticateTokenLocal, (req, res) => {
+    res.status(410).json({
+        success: false,
+        error: 'Rota desativada. Atualize a página para usar a nova validação.'
+    });
+});
+
+// ============================================================================
+// EXPORTAÇÕES
 // ============================================================================
 module.exports = router;
 module.exports.loadFaceModels = loadFaceModels;
 module.exports.getModelStatus = getModelStatus;
 module.exports.modelsLoaded = () => modelsLoaded;
+module.exports.verificarComprovanteFace = verificarComprovanteFace;
+module.exports.exigirComprovanteFace = exigirComprovanteFace;
