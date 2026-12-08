@@ -65,8 +65,8 @@ const CADASTRO = {
     MIN_FRAMES_VALIDOS: 2,
     ALVO_FRAMES_VALIDOS: 2,
     MAX_TAMANHO_FRAME_B64: 600 * 1024,
-    DET_INPUT_SIZE: 224,
-    DET_SCORE_MIN: 0.5,
+    DET_INPUT_SIZE: 160,      // o recorte do rosto ocupa ~65% da imagem: entrada menor detecta melhor
+    DET_SCORE_MIN: 0.45,
     FACE_LARGURA_MIN_PX: 90,
     YAW_MAX: 0.14,
     DIST_MAX_ENTRE_FRAMES: 0.45
@@ -80,7 +80,7 @@ const VALIDACAO = {
     MIN_FRAMES_VALIDOS: 3,
     MAX_FRAMES: 8,
     MAX_TAMANHO_FRAME_B64: 400 * 1024,
-    DET_INPUT_SIZE: 224,
+    DET_INPUT_SIZE: 160,
     FACE_LARGURA_MIN_PX: 70,
     // Se TODOS os frames forem quase idênticos, é imagem estática (foto/replay)
     DISPERSAO_MIN_FRAMES: num(process.env.FACE_DISPERSAO_MIN, 0.008),
@@ -259,7 +259,11 @@ const limitePesado = limitarPorUsuario({ max: 12, janelaMs: 60 * 1000 });
  */
 function carregarImagemBase64(base64) {
     const limpo = String(base64).replace(/^data:image\/\w+;base64,/, '');
-    return tf.node.decodeImage(Buffer.from(limpo, 'base64'), 3);
+    const bruto = tf.node.decodeImage(Buffer.from(limpo, 'base64'), 3);
+    // O detector perde precisão com tensor inteiro (int32): converte para float32 já na entrada.
+    const img = bruto.toFloat();
+    bruto.dispose();
+    return img;
 }
 
 function mediaDescriptors(lista) {
@@ -301,26 +305,21 @@ function calcularYaw(landmarks) {
  */
 async function detectarRostosComFallback(img) {
     const tentativas = [
-        { inputSize: CADASTRO.DET_INPUT_SIZE, scoreThreshold: 0.4, float: false },
-        { inputSize: CADASTRO.DET_INPUT_SIZE, scoreThreshold: 0.3, float: true },
-        { inputSize: 320, scoreThreshold: 0.3, float: false },
-        { inputSize: 416, scoreThreshold: 0.25, float: true }
+        { inputSize: CADASTRO.DET_INPUT_SIZE, scoreThreshold: 0.4 },
+        { inputSize: 224, scoreThreshold: 0.3 },
+        { inputSize: 128, scoreThreshold: 0.3 },
+        { inputSize: 320, scoreThreshold: 0.25 }
     ];
 
     for (let i = 0; i < tentativas.length; i++) {
         const t = tentativas[i];
-        const entrada = t.float ? img.toFloat() : img;
-        try {
-            const r = await faceapi
-                .detectAllFaces(entrada, new faceapi.TinyFaceDetectorOptions({ inputSize: t.inputSize, scoreThreshold: t.scoreThreshold }))
-                .withFaceLandmarks()
-                .withFaceDescriptors();
-            if (r.length > 0) {
-                if (i > 0) logger.info(`ℹ️ Rosto achado só na tentativa ${i + 1} (inputSize ${t.inputSize}, limiar ${t.scoreThreshold}, float ${t.float})`);
-                return r;
-            }
-        } finally {
-            if (t.float) entrada.dispose();
+        const r = await faceapi
+            .detectAllFaces(img, new faceapi.TinyFaceDetectorOptions({ inputSize: t.inputSize, scoreThreshold: t.scoreThreshold }))
+            .withFaceLandmarks()
+            .withFaceDescriptors();
+        if (r.length > 0) {
+            if (i > 0) logger.info(`ℹ️ Rosto achado só na tentativa ${i + 1} (inputSize ${t.inputSize}, limiar ${t.scoreThreshold})`);
+            return r;
         }
     }
     return [];
@@ -332,13 +331,11 @@ async function diagnosticarSemRosto(img) {
     if (Date.now() - ultimoDiagnostico < 20000) return;
     ultimoDiagnostico = Date.now();
     try {
-        const f = img.toFloat();
         const stats = {
-            min: f.min().dataSync()[0],
-            max: f.max().dataSync()[0],
-            media: f.mean().dataSync()[0]
+            min: img.min().dataSync()[0],
+            max: img.max().dataSync()[0],
+            media: img.mean().dataSync()[0]
         };
-        f.dispose();
         logger.info(`🧪 SEM_ROSTO → tensor shape=[${img.shape}] dtype=${img.dtype} min=${stats.min} max=${stats.max} média=${stats.media.toFixed(1)}`);
 
         for (const [inputSize, thr] of [[160, 0.1], [224, 0.1], [320, 0.1], [416, 0.1]]) {
@@ -403,23 +400,25 @@ async function analisarImagemCadastro(img, base64) {
  * v2: rosto alinhado | v1 (legado): cálculo antigo, até a pessoa recadastrar.
  */
 async function calcularDescriptorFrame(img, versao) {
-    const options = new faceapi.TinyFaceDetectorOptions({
-        inputSize: VALIDACAO.DET_INPUT_SIZE,
-        scoreThreshold: 0.3
-    });
+    // Recortes de rosto são grandes na imagem: 160 funciona melhor; os outros são reserva.
+    for (const inputSize of [VALIDACAO.DET_INPUT_SIZE, 224, 128]) {
+        const options = new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: 0.3 });
 
-    if (versao >= 2) {
-        const r = await faceapi
-            .detectSingleFace(img, options)
-            .withFaceLandmarks()
-            .withFaceDescriptor();
-        return r ? { descriptor: r.descriptor, detection: r.detection } : null;
+        if (versao >= 2) {
+            const r = await faceapi
+                .detectSingleFace(img, options)
+                .withFaceLandmarks()
+                .withFaceDescriptor();
+            if (r) return { descriptor: r.descriptor, detection: r.detection };
+            continue;
+        }
+
+        const detection = await faceapi.detectSingleFace(img, options);
+        if (!detection) continue;
+        const descriptor = await faceapi.computeFaceDescriptor(img);
+        if (descriptor) return { descriptor, detection };
     }
-
-    const detection = await faceapi.detectSingleFace(img, options);
-    if (!detection) return null;
-    const descriptor = await faceapi.computeFaceDescriptor(img);
-    return descriptor ? { descriptor, detection } : null;
+    return null;
 }
 
 function obterTemplates(faceDoc) {
