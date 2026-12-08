@@ -25,7 +25,7 @@
 //     - Limitador simples de requisições por usuário nas rotas pesadas.
 //     - Carregamento de modelos sem corrida (uma única Promise).
 //
-// LIMITAÇÃO HONESTA: a prova de vida (piscar/sorrir/virar) é medida no
+// LIMITAÇÃO HONESTA: a prova de vida (sorrir/virar) é medida no
 // navegador. Ela barra foto e vídeo simples, mas quem altera o JavaScript do
 // cliente pode falsificá-la. Para exames de alto risco, combine com revisão
 // humana das fotos (o admin já guarda) ou um serviço de anti-spoofing no servidor.
@@ -91,7 +91,9 @@ const VALIDACAO = {
     COMPROVANTE_TTL: process.env.FACE_COMPROVANTE_TTL || '3h'   // cobre a duração da prova e recarregamentos
 };
 
-const ACOES_LIVENESS = ['piscar', 'sorrir', 'virar'];
+// Gestos pedidos na prova de vida (o desafio sorteia a ORDEM; piscar foi removido por ser
+// difícil de detectar de forma confiável em câmeras comuns).
+const ACOES_LIVENESS = ['sorrir', 'virar'];
 const SEGREDO_COMPROVANTE = process.env.FACE_PROOF_SECRET || process.env.JWT_SECRET;
 
 const MENSAGENS = {
@@ -777,7 +779,7 @@ router.get('/verificar-face/:usuarioId', authenticateTokenLocal, async (req, res
 // ============================================================================
 /**
  * GET /api/auth/validar-camera/desafio?provaId=...
- * Resposta: { success, desafioToken, acoes:['piscar','virar'], expiraEmMs }
+ * Resposta: { success, desafioToken, acoes:['virar','sorrir'], expiraEmMs }
  */
 router.get('/validar-camera/desafio', authenticateTokenLocal, limitePesado, async (req, res) => {
     try {

@@ -7,6 +7,7 @@
     <!-- PWA Meta Tags -->
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#0d6efd">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="EducaPleno">
@@ -105,8 +106,7 @@
             ROLL_MAX: 14,
 
             // Prova de vida (medida pelos landmarks)
-            PISCAR_RAZAO: 0.72,        // olho fecha abaixo de 72% do valor normal
-            SORRIR_RAZAO: 1.12,        // boca 12% mais larga
+            SORRIR_RAZAO: 1.10,        // boca 10% mais larga (igual ao cadastro)
             VIRAR_DELTA: 0.13,         // deslocamento do nariz
 
             TIMEOUT_ENVIO: 30000,
@@ -114,9 +114,8 @@
         };
 
         const TEXTOS_ACAO = {
-            piscar: ['👁️ Pisque os olhos', 'Pisque devagar, 1 ou 2 vezes'],
             sorrir: ['😊 Sorria', 'Mostre um sorriso natural'],
-            virar:  ['↔️ Vire a cabeça para um lado', 'Depois volte a olhar de frente']
+            virar:  ['↔️ Vire a cabeça devagar para um lado', 'Depois volte a olhar de frente']
         };
 
         // ============================================
@@ -400,19 +399,17 @@
         function medidas(r) {
             const p = r.landmarks.positions;
             const larguraRosto = (p[16].x - p[0].x) || 1;
-            const earOlho = (i) => (dist(p[i + 1], p[i + 5]) + dist(p[i + 2], p[i + 4])) / (2 * dist(p[i], p[i + 3]));
             const olhoA = mediaPontos(p.slice(36, 42));
             const olhoB = mediaPontos(p.slice(42, 48));
             return {
                 yaw: (p[30].x - p[0].x) / larguraRosto - 0.5,
                 roll: Math.atan2(olhoB.y - olhoA.y, olhoB.x - olhoA.x) * 180 / Math.PI,
-                ear: (earOlho(36) + earOlho(42)) / 2,
                 boca: dist(p[48], p[54]) / larguraRosto
             };
         }
 
         /** Uma leitura: { ok, motivo, r, m, tam } — ok quando há UM rosto utilizável. */
-        async function ler() {
+        async function ler(folgado = false) {
             const faces = await faceapi.detectAllFaces(video, optsDetector()).withFaceLandmarks();
             if (faces.length === 0) return { ok: false, motivo: 'Posicione o rosto dentro do círculo' };
 
@@ -429,9 +426,15 @@
             const dx = (b.x + b.width / 2 - vw / 2) / lado;
             const dy = (b.y + b.height / 2 - vh / 2) / lado;
 
-            if (tam < CFG.FACE_MIN) return { ok: false, motivo: 'Aproxime o rosto da câmera' };
-            if (tam > CFG.FACE_MAX) return { ok: false, motivo: 'Afaste um pouco o rosto da câmera' };
-            if (Math.abs(dx) > CFG.CENTRO_X || Math.abs(dy) > CFG.CENTRO_Y) {
+            // Ao virar a cabeça a caixa do rosto fica mais estreita e se desloca: limites mais folgados
+            const tamMin = folgado ? 0.2 : CFG.FACE_MIN;
+            const tamMax = folgado ? CFG.FACE_MAX + 0.1 : CFG.FACE_MAX;
+            const limX = folgado ? 0.3 : CFG.CENTRO_X;
+            const limY = folgado ? 0.3 : CFG.CENTRO_Y;
+
+            if (tam < tamMin) return { ok: false, motivo: 'Aproxime o rosto da câmera' };
+            if (tam > tamMax) return { ok: false, motivo: 'Afaste um pouco o rosto da câmera' };
+            if (Math.abs(dx) > limX || Math.abs(dy) > limY) {
                 return { ok: false, motivo: 'Centralize o rosto no círculo' };
             }
             return { ok: true, r, m: medidas(r), tam };
@@ -519,35 +522,33 @@
 
             return {
                 frames,
-                baseline: { ear: base.m.ear, boca: base.m.boca, yaw: base.m.yaw }
+                baseline: { boca: base.m.boca, yaw: base.m.yaw }
             };
         }
 
         /** Executa UMA ação e devolve um recorte frontal logo após concluí-la. */
         async function etapaAcao(acao, baseline) {
+            if (!TEXTOS_ACAO[acao]) throw new Error('Desafio não reconhecido. Recarregue a página e tente de novo.');
             const [titulo, dica] = TEXTOS_ACAO[acao];
             setCirculo('ajustando');
             setInstrucao(titulo, dica);
             setProgresso(0);
 
             let marcador = 0;      // quantidade de leituras seguidas que cumprem a ação
-            let fechou = false;    // piscar: já vimos o olho fechado
 
             await ciclo(async () => {
-                const l = await ler();
+                const l = await ler(acao === 'virar');
                 if (!l.ok) { setInstrucao(l.motivo); return null; }
                 const m = l.m;
 
-                if (acao === 'piscar') {
-                    if (m.ear < baseline.ear * CFG.PISCAR_RAZAO) fechou = true;
-                    else if (fechou && m.ear > baseline.ear * 0.88) return true;
-                } else if (acao === 'sorrir') {
+                if (acao === 'sorrir') {
                     marcador = m.boca > baseline.boca * CFG.SORRIR_RAZAO ? marcador + 1 : 0;
-                    setProgresso(Math.min(100, marcador * 50));
+                    setProgresso(Math.max(0, Math.min(100, ((m.boca / baseline.boca - 1) / (CFG.SORRIR_RAZAO - 1)) * 100)));
                     if (marcador >= 2) return true;
                 } else if (acao === 'virar') {
-                    marcador = Math.abs(m.yaw - baseline.yaw) > CFG.VIRAR_DELTA ? marcador + 1 : 0;
-                    setProgresso(Math.min(100, marcador * 50));
+                    const delta = Math.abs(m.yaw - baseline.yaw);
+                    marcador = delta > CFG.VIRAR_DELTA ? marcador + 1 : 0;
+                    setProgresso(Math.min(100, (delta / CFG.VIRAR_DELTA) * 100));
                     if (marcador >= 2) return true;
                 }
                 return null;

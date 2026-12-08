@@ -106,7 +106,7 @@
             this.facesData = faces;
             this.facesFiltradas = [...faces];
             this.paginaAtual = 1;
-            this.itensPorPagina = 20;
+            this.itensPorPagina = 10;
 
             // Extrair turmas únicas para o filtro
             const turmasUnicas = [...new Set(faces.map(f => f.alunoTurma).filter(t => t))];
@@ -739,8 +739,8 @@
                                 <span class="items-per-page">
                                     <label>Mostrar:</label>
                                     <select onchange="admin.mudarItensPorPaginaFace(this.value)">
-                                        <option value="10">10</option>
-                                        <option value="25" selected>25</option>
+                                        <option value="10" selected>10</option>
+                                        <option value="25">25</option>
                                         <option value="50">50</option>
                                         <option value="100">100</option>
                                     </select>
@@ -1404,6 +1404,7 @@
                     </td>
                 </tr>
             `;
+            this.atualizarRodapeFace();
             return;
         }
 
@@ -1474,21 +1475,25 @@
 
         tbody.innerHTML = html;
 
-        // Atualizar contadores
-        const total = this.facesFiltradas.length;
-        const inicioExibicao = (this.paginaAtual - 1) * this.itensPorPagina + 1;
+        this.atualizarRodapeFace();
+    },
+
+    // Contador "1-10 de 50", "Página X de Y" e botões; também chamado quando não há resultados
+    atualizarRodapeFace() {
+        const total = (this.facesFiltradas || []).length;
+        const totalPaginas = Math.max(1, Math.ceil(total / this.itensPorPagina));
+        if (this.paginaAtual > totalPaginas) this.paginaAtual = totalPaginas;
+
+        const inicioExibicao = total === 0 ? 0 : (this.paginaAtual - 1) * this.itensPorPagina + 1;
         const fimExibicao = Math.min(this.paginaAtual * this.itensPorPagina, total);
-        
+
         const itemsCounter = document.getElementById('itemsCounterFace');
         if (itemsCounter) {
-            itemsCounter.textContent = `${inicioExibicao}-${fimExibicao} de ${total}`;
+            itemsCounter.textContent = total === 0 ? '0 registros' : `${inicioExibicao}-${fimExibicao} de ${total}`;
         }
 
         const pageInfo = document.getElementById('pageInfoFaces');
-        if (pageInfo) {
-            const totalPaginas = Math.ceil(total / this.itensPorPagina);
-            pageInfo.textContent = `Página ${this.paginaAtual} de ${totalPaginas}`;
-        }
+        if (pageInfo) pageInfo.textContent = `Página ${this.paginaAtual} de ${totalPaginas}`;
 
         this.atualizarBotoesPaginacaoFace();
     },
@@ -1769,10 +1774,10 @@
     // ============ ATUALIZAR BOTÕES DE PAGINAÇÃO ============
     atualizarBotoesPaginacaoFace() {
         const total = this.facesFiltradas.length;
-        const totalPaginas = Math.ceil(total / this.itensPorPagina);
+        const totalPaginas = Math.max(1, Math.ceil(total / this.itensPorPagina));
         
-        document.getElementById('btnAnteriorFace').disabled = this.paginaAtual === 1;
-        document.getElementById('btnProximaFace').disabled = this.paginaAtual === totalPaginas;
+        document.getElementById('btnAnteriorFace').disabled = this.paginaAtual <= 1;
+        document.getElementById('btnProximaFace').disabled = this.paginaAtual >= totalPaginas;
         
         // Gerar botões de página
         const container = document.getElementById('pageButtonsFace');
@@ -1788,7 +1793,7 @@
         }
         
         for (let i = inicio; i <= fim; i++) {
-            html += `<button class="btn-page ${i === this.paginaAtual ? 'active' : ''}" onclick="admin.irParaPaginaFace(${i})">${i}</button>`;
+            html += `<button class="btn-pagination ${i === this.paginaAtual ? 'active' : ''}" onclick="admin.irParaPaginaFace(${i})">${i}</button>`;
         }
         
         container.innerHTML = html;

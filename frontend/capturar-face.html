@@ -119,10 +119,8 @@
             PAUSA_FINAL: 1000,         // ms mostrando "captura concluída" antes de enviar
 
             // Desafios (medidos pelos landmarks, relativos à posição neutra da etapa 1)
-            PISCAR_RAZAO: 0.80,        // olho "fechando": abaixo de 80% da abertura normal
-            PISCAR_FECHADO: 0.62,      // claramente fechado: já conta como piscar sozinho
-            PISCAR_REABRIU: 0.90,      // depois de fechar, voltou a abrir acima de 90%
-            INTERVALO_ACAO: 15,        // ms entre leituras durante os gestos (piscar dura ~150 ms)
+            VIRAR_DELTA: 0.13,         // giro da cabeça: deslocamento do nariz (≈ 15 a 20°) em relação a olhar de frente
+            INTERVALO_ACAO: 15,        // ms entre leituras durante os gestos (gestos rápidos)
             TAM_DETECTOR_ACAO: 160,    // detector menor = mais leituras por segundo nos gestos
             TEMPO_PARA_MANUAL_ACAO: 15000, // preso num gesto: oferece "capturar assim mesmo" mais cedo
             SORRIR_RAZAO: 1.10,        // boca 10% mais larga
@@ -191,11 +189,11 @@
             falhasSeguidas: 0,
             ultimoCentro: null,
             frames: [],
-            etapa: 0,             // 0 = posicionar | 1 = piscar | 2 = sorrir
+            etapa: 0,             // 0 = posicionar | 1 = virar a cabeça | 2 = sorrir
             sub: 'acao',          // nas etapas 1 e 2: 'acao' (fazer o gesto) ou 'frente' (voltar e capturar)
             baseline: null,       // olho/boca "normais", medidos na etapa 1
             amostras: [],
-            acaoEst: { fechou: false, marcador: 0, minimo: 1 },
+            acaoEst: { marcador: 0 },
             inicioEtapa: 0,
             enviando: false,
             tamDetector: 224,     // cai para 160 em aparelhos lentos
@@ -383,12 +381,14 @@
             return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
         };
 
-        /** Abertura dos olhos (EAR) e largura da boca relativa ao rosto. */
+        /** Giro da cabeça (nariz em relação às laterais do rosto) e largura da boca (sorriso). */
         function medidasExpressao(r) {
             const p = r.landmarks.positions;
             const larg = (p[16].x - p[0].x) || 1;
-            const ear = (i) => (dist2(p[i + 1], p[i + 5]) + dist2(p[i + 2], p[i + 4])) / (2 * dist2(p[i], p[i + 3]));
-            return { ear: (ear(36) + ear(42)) / 2, boca: dist2(p[48], p[54]) / larg };
+            return {
+                yaw: (p[30].x - p[0].x) / larg - 0.5,
+                boca: dist2(p[48], p[54]) / larg
+            };
         }
 
         function avaliar(r) {
@@ -429,7 +429,7 @@
                 ? (r.detection.score >= 0.4 && tam >= 0.2)
                 : (r.detection.score >= CFG.DET_SCORE_MIN && Object.values(checks).every(Boolean));
 
-            return { ok, checks, tam, lum };
+            return { ok, checks, tam, lum, dx, dy };
         }
 
         function dicaPrincipal(av) {
@@ -477,7 +477,7 @@
 
         const ETAPAS = [
             { tipo: 'posicionar' },
-            { tipo: 'acao', acao: 'piscar', titulo: '👁️ Agora pisque os olhos', dica: 'Pisque devagar, uma ou duas vezes' },
+            { tipo: 'acao', acao: 'virar', titulo: '↔️ Vire a cabeça devagar para um lado', dica: 'Depois volte a olhar de frente' },
             { tipo: 'acao', acao: 'sorrir', titulo: '😊 Agora sorria', dica: 'Mostre um sorriso natural' }
         ];
 
@@ -545,9 +545,9 @@
 
             if (prog >= 1) {
                 estado.frames.push({ imagem: capturarFrame(r.detection.box), score: r.detection.score });
-                // mediana: um piscar durante a contagem não distorce a referência
+                // mediana: oscilações durante a contagem não distorcem a referência
                 estado.baseline = {
-                    ear: mediana(estado.amostras.map((m) => m.ear)),
+                    yaw: mediana(estado.amostras.map((m) => m.yaw)),
                     boca: mediana(estado.amostras.map((m) => m.boca))
                 };
                 proximaEtapa();
@@ -558,41 +558,41 @@
         function passoAcao(r, av) {
             const et = ETAPAS[estado.etapa];
             const c = av.checks;
+            const virando = et.acao === 'virar';
 
-            // O gesto exige rosto visível, no tamanho e lugar certos e com luz.
-            // (não exige "parado" nem "de frente" rígido, pois o gesto mexe o rosto)
-            if (!(c.distancia && c.centro && c.luz)) {
-                return falhou(dicaPrincipal({ tam: av.tam, lum: av.lum, checks: { ...c, posicao: true, parado: true } }), av.checks);
+            // Rosto visível, com luz e no lugar certo. Ao virar a cabeça a caixa do rosto
+            // fica mais estreita e se desloca, então os limites ficam mais folgados.
+            const posicaoOk = virando
+                ? (av.tam >= 0.2 && av.tam <= CFG.FACE_MAX + 0.1 && Math.abs(av.dx) <= 0.3 && Math.abs(av.dy) <= 0.3)
+                : (c.distancia && c.centro);
+
+            if (!(posicaoOk && c.luz)) {
+                return falhou(dicaPrincipal({ tam: av.tam, lum: av.lum, checks: { ...c, distancia: virando ? posicaoOk : c.distancia, centro: virando ? posicaoOk : c.centro, posicao: true, parado: true } }), av.checks);
             }
             estado.falhasSeguidas = 0;
 
             const demorou = performance.now() - estado.inicioEtapa > CFG.TEMPO_ACAO;
             setCirculo('ajustando');
             setBadge(`Etapa ${estado.etapa + 1} de ${ETAPAS.length}`);
-            setInstrucao(et.titulo, demorou ? 'Faça com calma, olhando de frente e com boa luz' : et.dica);
-            if (et.acao !== 'piscar') qualityIndicator.textContent = `Etapa ${estado.etapa + 1} de ${ETAPAS.length} • Sorrir`;
+            setInstrucao(et.titulo, demorou ? 'Faça com calma e com boa luz, sem sair do círculo' : et.dica);
 
             const m = medidasExpressao(r);
             const base = estado.baseline;
             const a = estado.acaoEst;
             let feito = false;
 
-            if (et.acao === 'piscar') {
-                const razao = m.ear / base.ear;
-                a.minimo = Math.min(a.minimo, razao);
-                qualityIndicator.textContent = `Etapa ${estado.etapa + 1} de ${ETAPAS.length} • Piscar • olhos ${Math.round(razao * 100)}%`;
-
-                if (razao < CFG.PISCAR_FECHADO) {
-                    feito = true;                                   // olho bem fechado
-                } else if (razao < CFG.PISCAR_RAZAO) {
-                    a.fechou = true;                                // começou a fechar
-                } else if (a.fechou && razao > CFG.PISCAR_REABRIU) {
-                    feito = true;                                   // fechou e reabriu
-                }
-                if (feito) console.info('[FaceID] piscar detectado (menor abertura: ' + Math.round(a.minimo * 100) + '%)');
+            if (virando) {
+                const delta = Math.abs(m.yaw - base.yaw);
+                const pct = Math.min(100, Math.round((delta / CFG.VIRAR_DELTA) * 100));
+                setProgresso(pct);
+                qualityIndicator.textContent = `Etapa ${estado.etapa + 1} de ${ETAPAS.length} • Giro da cabeça ${pct}%`;
+                a.marcador = delta > CFG.VIRAR_DELTA ? a.marcador + 1 : 0;
+                if (a.marcador >= 2) feito = true;
             } else {
+                const pct = Math.min(100, Math.round(((m.boca / base.boca - 1) / (CFG.SORRIR_RAZAO - 1)) * 100));
+                setProgresso(Math.max(0, pct));
+                qualityIndicator.textContent = `Etapa ${estado.etapa + 1} de ${ETAPAS.length} • Sorriso ${Math.max(0, pct)}%`;
                 a.marcador = m.boca > base.boca * CFG.SORRIR_RAZAO ? a.marcador + 1 : 0;
-                setProgresso(Math.min(100, a.marcador * 50));
                 if (a.marcador >= 2) feito = true;
             }
 
@@ -630,7 +630,7 @@
             estado.sub = 'acao';
             estado.inicioOk = null;
             estado.falhasSeguidas = 0;
-            estado.acaoEst = { fechou: false, marcador: 0, minimo: 1 };
+            estado.acaoEst = { marcador: 0 };
             estado.inicioEtapa = performance.now();
             manualWrap.hidden = true;
             setProgresso(0);
@@ -701,10 +701,10 @@
             estado.etapa = 0;
             estado.sub = 'acao';
             estado.baseline = null;
-            estado.acaoEst = { fechou: false, marcador: 0, minimo: 1 };
+            estado.acaoEst = { marcador: 0 };
             resetarSegurar();
             setCirculo('neutro');
-            setInstrucao('Posicione o rosto dentro do círculo', 'Vamos pedir 2 gestos rápidos: piscar e sorrir');
+            setInstrucao('Posicione o rosto dentro do círculo', 'Vamos pedir 2 gestos rápidos: virar a cabeça e sorrir');
             setBadge('Ajustando');
             ciclo();
         }
