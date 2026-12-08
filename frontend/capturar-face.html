@@ -119,7 +119,12 @@
             PAUSA_FINAL: 1000,         // ms mostrando "captura concluída" antes de enviar
 
             // Desafios (medidos pelos landmarks, relativos à posição neutra da etapa 1)
-            PISCAR_RAZAO: 0.72,        // olho fecha abaixo de 72% do normal
+            PISCAR_RAZAO: 0.80,        // olho "fechando": abaixo de 80% da abertura normal
+            PISCAR_FECHADO: 0.62,      // claramente fechado: já conta como piscar sozinho
+            PISCAR_REABRIU: 0.90,      // depois de fechar, voltou a abrir acima de 90%
+            INTERVALO_ACAO: 15,        // ms entre leituras durante os gestos (piscar dura ~150 ms)
+            TAM_DETECTOR_ACAO: 160,    // detector menor = mais leituras por segundo nos gestos
+            TEMPO_PARA_MANUAL_ACAO: 15000, // preso num gesto: oferece "capturar assim mesmo" mais cedo
             SORRIR_RAZAO: 1.10,        // boca 10% mais larga
             TEMPO_PARA_MANUAL: 25000,  // ms presos na MESMA etapa até oferecer "capturar assim mesmo"
 
@@ -190,7 +195,7 @@
             sub: 'acao',          // nas etapas 1 e 2: 'acao' (fazer o gesto) ou 'frente' (voltar e capturar)
             baseline: null,       // olho/boca "normais", medidos na etapa 1
             amostras: [],
-            acaoEst: { fechou: false, marcador: 0 },
+            acaoEst: { fechou: false, marcador: 0, minimo: 1 },
             inicioEtapa: 0,
             enviando: false,
             tamDetector: 224,     // cai para 160 em aparelhos lentos
@@ -464,7 +469,11 @@
         // ============================================
         // LOOP DE DETECÇÃO
         // ============================================
-        const optsDetector = () => new faceapi.TinyFaceDetectorOptions({ inputSize: estado.tamDetector, scoreThreshold: 0.4 });
+        const emGesto = () => estado.fase === 'capturando' && !estado.relaxado && estado.etapa > 0 && estado.sub === 'acao';
+        const optsDetector = () => new faceapi.TinyFaceDetectorOptions({
+            inputSize: emGesto() ? Math.min(estado.tamDetector, CFG.TAM_DETECTOR_ACAO) : estado.tamDetector,
+            scoreThreshold: 0.4
+        });
 
         const ETAPAS = [
             { tipo: 'posicionar' },
@@ -561,7 +570,7 @@
             setCirculo('ajustando');
             setBadge(`Etapa ${estado.etapa + 1} de ${ETAPAS.length}`);
             setInstrucao(et.titulo, demorou ? 'Faça com calma, olhando de frente e com boa luz' : et.dica);
-            qualityIndicator.textContent = `Etapa ${estado.etapa + 1} de ${ETAPAS.length} • ${et.acao === 'piscar' ? 'Piscar' : 'Sorrir'}`;
+            if (et.acao !== 'piscar') qualityIndicator.textContent = `Etapa ${estado.etapa + 1} de ${ETAPAS.length} • Sorrir`;
 
             const m = medidasExpressao(r);
             const base = estado.baseline;
@@ -569,8 +578,18 @@
             let feito = false;
 
             if (et.acao === 'piscar') {
-                if (m.ear < base.ear * CFG.PISCAR_RAZAO) a.fechou = true;
-                else if (a.fechou && m.ear > base.ear * 0.88) feito = true;
+                const razao = m.ear / base.ear;
+                a.minimo = Math.min(a.minimo, razao);
+                qualityIndicator.textContent = `Etapa ${estado.etapa + 1} de ${ETAPAS.length} • Piscar • olhos ${Math.round(razao * 100)}%`;
+
+                if (razao < CFG.PISCAR_FECHADO) {
+                    feito = true;                                   // olho bem fechado
+                } else if (razao < CFG.PISCAR_RAZAO) {
+                    a.fechou = true;                                // começou a fechar
+                } else if (a.fechou && razao > CFG.PISCAR_REABRIU) {
+                    feito = true;                                   // fechou e reabriu
+                }
+                if (feito) console.info('[FaceID] piscar detectado (menor abertura: ' + Math.round(a.minimo * 100) + '%)');
             } else {
                 a.marcador = m.boca > base.boca * CFG.SORRIR_RAZAO ? a.marcador + 1 : 0;
                 setProgresso(Math.min(100, a.marcador * 50));
@@ -611,7 +630,7 @@
             estado.sub = 'acao';
             estado.inicioOk = null;
             estado.falhasSeguidas = 0;
-            estado.acaoEst = { fechou: false, marcador: 0 };
+            estado.acaoEst = { fechou: false, marcador: 0, minimo: 1 };
             estado.inicioEtapa = performance.now();
             manualWrap.hidden = true;
             setProgresso(0);
@@ -647,7 +666,7 @@
                     await passo();
 
                     if (!estado.relaxado && manualWrap.hidden &&
-                        performance.now() - estado.inicioEtapa > CFG.TEMPO_PARA_MANUAL) {
+                        performance.now() - estado.inicioEtapa > (estado.etapa > 0 ? CFG.TEMPO_PARA_MANUAL_ACAO : CFG.TEMPO_PARA_MANUAL)) {
                         manualWrap.hidden = false;
                     }
                 }
@@ -668,7 +687,9 @@
                     }
                 }
 
-                estado.timerLoop = setTimeout(ciclo, Math.max(30, CFG.INTERVALO_DETECCAO - gasto));
+                estado.timerLoop = emGesto()
+                    ? setTimeout(ciclo, CFG.INTERVALO_ACAO)
+                    : setTimeout(ciclo, Math.max(30, CFG.INTERVALO_DETECCAO - gasto));
             }
         }
 
@@ -680,7 +701,7 @@
             estado.etapa = 0;
             estado.sub = 'acao';
             estado.baseline = null;
-            estado.acaoEst = { fechou: false, marcador: 0 };
+            estado.acaoEst = { fechou: false, marcador: 0, minimo: 1 };
             resetarSegurar();
             setCirculo('neutro');
             setInstrucao('Posicione o rosto dentro do círculo', 'Vamos pedir 2 gestos rápidos: piscar e sorrir');
