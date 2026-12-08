@@ -112,8 +112,16 @@
             MODEL_URL: 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.2/model/',
 
             INTERVALO_DETECCAO: 160,   // ms entre detecções (≈6 por segundo)
-            TEMPO_SEGURAR: 1000,       // ms com tudo OK antes de finalizar
-            TEMPO_PARA_MANUAL: 20000,  // ms até oferecer "capturar assim mesmo"
+            TEMPO_SEGURAR: 2000,       // etapa 1: ms parado, olhando de frente (contagem regressiva)
+            TEMPO_SEGURAR_RAPIDO: 1000,// só no "modo manual" (sem desafios)
+            TEMPO_FRENTE: 900,         // após cada ação: ms parado de frente antes de capturar
+            TEMPO_ACAO: 12000,         // após esse tempo mostra uma dica extra na ação
+            PAUSA_FINAL: 1000,         // ms mostrando "captura concluída" antes de enviar
+
+            // Desafios (medidos pelos landmarks, relativos à posição neutra da etapa 1)
+            PISCAR_RAZAO: 0.72,        // olho fecha abaixo de 72% do normal
+            SORRIR_RAZAO: 1.10,        // boca 10% mais larga
+            TEMPO_PARA_MANUAL: 25000,  // ms presos na MESMA etapa até oferecer "capturar assim mesmo"
 
             FRAMES_ENVIADOS: 3,        // frames recortados enviados ao servidor
             TAMANHO_SAIDA: 256,        // px (lado do recorte quadrado)
@@ -178,6 +186,12 @@
             falhasSeguidas: 0,
             ultimoCentro: null,
             frames: [],
+            etapa: 0,             // 0 = posicionar | 1 = piscar | 2 = sorrir
+            sub: 'acao',          // nas etapas 1 e 2: 'acao' (fazer o gesto) ou 'frente' (voltar e capturar)
+            baseline: null,       // olho/boca "normais", medidos na etapa 1
+            amostras: [],
+            acaoEst: { fechou: false, marcador: 0 },
+            inicioEtapa: 0,
             enviando: false,
             tamDetector: 224,     // cai para 160 em aparelhos lentos
             emaMs: 0,
@@ -357,6 +371,21 @@
             return { x: x / pts.length, y: y / pts.length };
         }
 
+        const dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+        const mediana = (arr) => {
+            const v = [...arr].sort((a, b) => a - b);
+            const m = Math.floor(v.length / 2);
+            return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
+        };
+
+        /** Abertura dos olhos (EAR) e largura da boca relativa ao rosto. */
+        function medidasExpressao(r) {
+            const p = r.landmarks.positions;
+            const larg = (p[16].x - p[0].x) || 1;
+            const ear = (i) => (dist2(p[i + 1], p[i + 5]) + dist2(p[i + 2], p[i + 4])) / (2 * dist2(p[i], p[i + 3]));
+            return { ear: (ear(36) + ear(42)) / 2, boca: dist2(p[48], p[54]) / larg };
+        }
+
         function avaliar(r) {
             const vw = video.videoWidth;
             const vh = video.videoHeight;
@@ -437,6 +466,12 @@
         // ============================================
         const optsDetector = () => new faceapi.TinyFaceDetectorOptions({ inputSize: estado.tamDetector, scoreThreshold: 0.4 });
 
+        const ETAPAS = [
+            { tipo: 'posicionar' },
+            { tipo: 'acao', acao: 'piscar', titulo: '👁️ Agora pisque os olhos', dica: 'Pisque devagar, uma ou duas vezes' },
+            { tipo: 'acao', acao: 'sorrir', titulo: '😊 Agora sorria', dica: 'Mostre um sorriso natural' }
+        ];
+
         function resetarSegurar() {
             estado.inicioOk = null;
             estado.frames = [];
@@ -445,8 +480,12 @@
 
         function falhou(mensagem, checks) {
             estado.falhasSeguidas++;
-            // tolera 2 quadros ruins seguidos antes de zerar a contagem
-            if (estado.falhasSeguidas >= 3) resetarSegurar();
+            // tolera 2 quadros ruins seguidos antes de zerar a contagem.
+            // Nas etapas 2 e 3 os frames já capturados são mantidos.
+            if (estado.falhasSeguidas >= 3) {
+                if (estado.relaxado || estado.etapa === 0) resetarSegurar();
+                else { estado.inicioOk = null; setProgresso(0); }
+            }
             setCirculo('ajustando');
             setInstrucao(mensagem);
             setChecklist(checks);
@@ -472,16 +511,121 @@
             const av = avaliar(r);
             setChecklist(av.checks);
 
-            if (!av.ok) {
-                return falhou(dicaPrincipal(av), av.checks);
+            if (estado.relaxado) return passoRapido(r, av);
+            if (estado.etapa === 0) return passoPosicionar(r, av);
+            return estado.sub === 'acao' ? passoAcao(r, av) : passoFrente(r, av);
+        }
+
+        // ---------- Etapa 1: posicionar e ficar parado (contagem) ----------
+        function passoPosicionar(r, av) {
+            if (!av.ok) return falhou(dicaPrincipal(av), av.checks);
+
+            estado.falhasSeguidas = 0;
+            const agora = performance.now();
+            if (!estado.inicioOk) { estado.inicioOk = agora; estado.amostras = []; }
+            estado.amostras.push(medidasExpressao(r));
+
+            const decorrido = agora - estado.inicioOk;
+            const prog = Math.min(1, decorrido / CFG.TEMPO_SEGURAR);
+            const resta = Math.max(1, Math.ceil((CFG.TEMPO_SEGURAR - decorrido) / 1000));
+
+            setProgresso(prog * 100);
+            setCirculo('ok');
+            setInstrucao('😐 Olhe de frente e fique parado', `Capturando em ${resta}...`);
+            setBadge(`Etapa 1 de ${ETAPAS.length}`);
+
+            if (prog >= 1) {
+                estado.frames.push({ imagem: capturarFrame(r.detection.box), score: r.detection.score });
+                // mediana: um piscar durante a contagem não distorce a referência
+                estado.baseline = {
+                    ear: mediana(estado.amostras.map((m) => m.ear)),
+                    boca: mediana(estado.amostras.map((m) => m.boca))
+                };
+                proximaEtapa();
+            }
+        }
+
+        // ---------- Etapas 2 e 3: fazer o gesto pedido ----------
+        function passoAcao(r, av) {
+            const et = ETAPAS[estado.etapa];
+            const c = av.checks;
+
+            // O gesto exige rosto visível, no tamanho e lugar certos e com luz.
+            // (não exige "parado" nem "de frente" rígido, pois o gesto mexe o rosto)
+            if (!(c.distancia && c.centro && c.luz)) {
+                return falhou(dicaPrincipal({ tam: av.tam, lum: av.lum, checks: { ...c, posicao: true, parado: true } }), av.checks);
+            }
+            estado.falhasSeguidas = 0;
+
+            const demorou = performance.now() - estado.inicioEtapa > CFG.TEMPO_ACAO;
+            setCirculo('ajustando');
+            setBadge(`Etapa ${estado.etapa + 1} de ${ETAPAS.length}`);
+            setInstrucao(et.titulo, demorou ? 'Faça com calma, olhando de frente e com boa luz' : et.dica);
+            qualityIndicator.textContent = `Etapa ${estado.etapa + 1} de ${ETAPAS.length} • ${et.acao === 'piscar' ? 'Piscar' : 'Sorrir'}`;
+
+            const m = medidasExpressao(r);
+            const base = estado.baseline;
+            const a = estado.acaoEst;
+            let feito = false;
+
+            if (et.acao === 'piscar') {
+                if (m.ear < base.ear * CFG.PISCAR_RAZAO) a.fechou = true;
+                else if (a.fechou && m.ear > base.ear * 0.88) feito = true;
+            } else {
+                a.marcador = m.boca > base.boca * CFG.SORRIR_RAZAO ? a.marcador + 1 : 0;
+                setProgresso(Math.min(100, a.marcador * 50));
+                if (a.marcador >= 2) feito = true;
             }
 
-            // Tudo certo: segura por TEMPO_SEGURAR e coleta os frames ao longo do caminho
+            if (feito) {
+                estado.sub = 'frente';
+                estado.inicioOk = null;
+                setProgresso(0);
+                setCirculo('ok');
+            }
+        }
+
+        // ---------- Após o gesto: voltar a olhar de frente e capturar ----------
+        function passoFrente(r, av) {
+            if (!av.ok) return falhou(dicaPrincipal(av), av.checks);
+
+            estado.falhasSeguidas = 0;
+            const agora = performance.now();
+            if (!estado.inicioOk) estado.inicioOk = agora;
+            const prog = Math.min(1, (agora - estado.inicioOk) / CFG.TEMPO_FRENTE);
+
+            setProgresso(prog * 100);
+            setCirculo('ok');
+            setBadge(`Etapa ${estado.etapa + 1} de ${ETAPAS.length}`);
+            setInstrucao('✅ Muito bem! Agora olhe de frente', 'Fique parado um instante...');
+
+            if (prog >= 1) {
+                estado.frames.push({ imagem: capturarFrame(r.detection.box), score: r.detection.score });
+                if (estado.frames.length >= ETAPAS.length) return finalizar();
+                proximaEtapa();
+            }
+        }
+
+        function proximaEtapa() {
+            estado.etapa++;
+            estado.sub = 'acao';
+            estado.inicioOk = null;
+            estado.falhasSeguidas = 0;
+            estado.acaoEst = { fechou: false, marcador: 0 };
+            estado.inicioEtapa = performance.now();
+            manualWrap.hidden = true;
+            setProgresso(0);
+        }
+
+        // ---------- Modo manual (sem gestos): coleta 3 frames segurando ----------
+        async function passoRapido(r, av) {
+            if (!av.ok) return falhou(dicaPrincipal(av), av.checks);
+
             estado.falhasSeguidas = 0;
             const agora = performance.now();
             if (!estado.inicioOk) estado.inicioOk = agora;
 
-            const prog = Math.min(1, (agora - estado.inicioOk) / CFG.TEMPO_SEGURAR);
+            const prog = Math.min(1, (agora - estado.inicioOk) / CFG.TEMPO_SEGURAR_RAPIDO);
             setProgresso(prog * 100);
             setCirculo('ok');
             setInstrucao('Perfeito! Continue parado...');
@@ -489,15 +633,9 @@
 
             const N = CFG.FRAMES_ENVIADOS;
             while (estado.frames.length < N && prog >= (estado.frames.length + 1) / N - 0.001) {
-                estado.frames.push({
-                    imagem: capturarFrame(r.detection.box),
-                    score: r.detection.score
-                });
+                estado.frames.push({ imagem: capturarFrame(r.detection.box), score: r.detection.score });
             }
-
-            if (estado.frames.length >= N && prog >= 1) {
-                await finalizar();
-            }
+            if (estado.frames.length >= N && prog >= 1) await finalizar();
         }
 
         async function ciclo() {
@@ -509,7 +647,7 @@
                     await passo();
 
                     if (!estado.relaxado && manualWrap.hidden &&
-                        performance.now() - estado.inicioLoop > CFG.TEMPO_PARA_MANUAL) {
+                        performance.now() - estado.inicioEtapa > CFG.TEMPO_PARA_MANUAL) {
                         manualWrap.hidden = false;
                     }
                 }
@@ -538,9 +676,14 @@
             estado.fase = 'capturando';
             estado.loopAtivo = true;
             estado.inicioLoop = performance.now();
+            estado.inicioEtapa = estado.inicioLoop;
+            estado.etapa = 0;
+            estado.sub = 'acao';
+            estado.baseline = null;
+            estado.acaoEst = { fechou: false, marcador: 0 };
             resetarSegurar();
             setCirculo('neutro');
-            setInstrucao('Posicione o rosto dentro do círculo');
+            setInstrucao('Posicione o rosto dentro do círculo', 'Vamos pedir 2 gestos rápidos: piscar e sorrir');
             setBadge('Ajustando');
             ciclo();
         }
@@ -560,6 +703,9 @@
             manualWrap.hidden = true;
             setCirculo('ok');
             setProgresso(100);
+            setBadge('Concluído');
+            setInstrucao('✅ Captura concluída!', 'Só um instante...');
+            await new Promise((resolve) => setTimeout(resolve, CFG.PAUSA_FINAL));
             setBadge('Enviando');
             setInstrucao('📤 Enviando seu cadastro...', 'Pode levar até 1 minuto. Não feche esta tela.');
             setChecklist(null);
@@ -740,7 +886,7 @@
         btnManual.addEventListener('click', () => {
             estado.relaxado = true;
             manualWrap.hidden = true;
-            resetarSegurar();
+            resetarSegurar();     // zera os frames: o modo manual coleta 3 do zero
             setInstrucao('Modo manual', 'Mantenha o rosto visível e parado.');
         });
 
