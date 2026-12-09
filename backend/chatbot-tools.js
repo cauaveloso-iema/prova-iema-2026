@@ -1243,6 +1243,257 @@ function criarFerramentas(getModel) {
   };
 
   // =========================================================================
+  // SUPER ADMIN — visão da ESCOLA INTEIRA (somente leitura)
+  // Sem e-mail, CPF, gabarito, respostas ou assinaturas. Listas com limite.
+  // =========================================================================
+  const GRUPOS_PERFIL = [
+    ['Alunos', ['aluno']], ['Professores', ['professor']], ['Administradores', ['admin']],
+    ['Super administradores', ['super_admin']], ['Gestão Geral', ['gestao_geral', 'gestao-geral']],
+    ['Enfermaria', ['enfermaria']], ['Cozinha', ['cozinha']],
+    ['Coordenação de Pátio', ['coordenacao_patio', 'coordenacao-patio']],
+    ['Setor Pedagógico', ['setor_pedagogico', 'setor-pedagogico']], ['Supervisão', ['supervisao']],
+    ['Psicologia', ['psicologia']], ['Assistência Social', ['assistente_social', 'assistente-social']],
+    ['Protagonismo', ['protagonismo']], ['Biblioteca', ['biblioteca']], ['Secretaria', ['secretaria']],
+    ['Recepção', ['recepcao']], ['Gestão Administrativa', ['gestao_adm', 'gestao-adm']]
+  ];
+  const ROTULO_ROLE = {};
+  GRUPOS_PERFIL.forEach(([rotulo, roles]) => roles.forEach(r => { ROTULO_ROLE[r] = rotulo; }));
+  const escaparRegex = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  const provasDaEscola = () => M('Prova').find({})
+    .select('titulo turmaId status publicada dataLimite userId').sort({ dataLimite: -1 }).limit(300).lean();
+  const turmasDaEscola = () => M('Turma').find({}).select('nome alunos ativa').limit(300).lean();
+  const nomesDe = async (idsLista) => {
+    const lista = ids(idsLista);
+    if (!lista.length) return new Map();
+    const us = await M('User').find({ _id: { $in: lista } }).select('nome').lean();
+    return new Map(us.map(u => [String(u._id), nomeCurto(u.nome)]));
+  };
+
+  const escola = [
+    {
+      nome: 'escola_resumo',
+      descricao: 'SUPER ADMIN: números gerais da escola — total de usuários por perfil, turmas ativas e provas por situação. Use para "quantos alunos/professores temos?", "visão geral da escola", "quantas provas ativas?".',
+      parametros: { type: 'object', properties: {}, additionalProperties: false },
+      async executar() {
+        const agora = new Date();
+        const [contagens, turmas, provas] = await Promise.all([
+          Promise.all(GRUPOS_PERFIL.map(([rotulo, roles]) => M('User').countDocuments({ role: { $in: roles } }).then(n => [rotulo, n]))),
+          turmasDaEscola(), provasDaEscola()
+        ]);
+        const usuariosPorPerfil = {};
+        let total = 0;
+        for (const [rotulo, n] of contagens) if (n) { usuariosPorPerfil[rotulo] = n; total += n; }
+        const provasPorSituacao = {};
+        for (const p of provas) {
+          const sit = situacaoProva(p, agora);
+          const k = sit.startsWith('rascunho') ? 'rascunho' : sit;
+          provasPorSituacao[k] = (provasPorSituacao[k] || 0) + 1;
+        }
+        return {
+          totalUsuarios: total,
+          usuariosPorPerfil,
+          turmasAtivas: turmas.filter(t => t.ativa !== false).length,
+          turmasInativas: turmas.filter(t => t.ativa === false).length,
+          provasPorSituacao,
+          observacao: provas.length >= 300 ? 'Provas: considerando as 300 mais recentes.' : undefined
+        };
+      }
+    },
+    {
+      nome: 'escola_turmas',
+      descricao: 'SUPER ADMIN: lista as turmas da escola com quantidade de alunos e de provas ativas. Use para "quais turmas existem?", "quantos alunos tem a turma X?".',
+      parametros: {
+        type: 'object',
+        properties: {
+          turma: { type: 'string', description: 'Parte do nome da turma (opcional).' },
+          incluir_inativas: { type: 'boolean', description: 'true só se pediram turmas inativas também.' },
+          limite: { type: 'integer', description: '1 a 40. Padrão 20.' }
+        },
+        additionalProperties: false
+      },
+      async executar(args) {
+        const agora = new Date();
+        const limite = limitar(args.limite, 20, 40);
+        const quer = normalizar(args.turma);
+        const [turmas, provas] = await Promise.all([turmasDaEscola(), provasDaEscola()]);
+        const alvo = turmas.filter(t => (args.incluir_inativas === true || t.ativa !== false) && (!quer || normalizar(t.nome).includes(quer)));
+        return {
+          totalEncontradas: alvo.length,
+          mostrando: Math.min(alvo.length, limite),
+          turmas: alvo.slice(0, limite).map(t => ({
+            nome: txt(t.nome, 60),
+            ativa: t.ativa !== false,
+            alunos: Array.isArray(t.alunos) ? t.alunos.length : null,
+            provasAtivas: provas.filter(p => String(p.turmaId) === String(t._id) && situacaoProva(p, agora) === 'ativa').length
+          }))
+        };
+      }
+    },
+    {
+      nome: 'escola_provas',
+      descricao: 'SUPER ADMIN: lista provas de TODOS os professores, com turma, professor, prazo e quantos alunos já entregaram. Use para "quais provas estão ativas?", "provas do professor X", "provas da turma Y", "provas encerradas".',
+      parametros: {
+        type: 'object',
+        properties: {
+          filtro: { type: 'string', enum: ['ativas', 'encerradas', 'rascunhos', 'todas'], description: 'Padrão: ativas.' },
+          turma: { type: 'string', description: 'Parte do nome da turma (opcional).' },
+          professor: { type: 'string', description: 'Parte do nome do professor (opcional).' },
+          limite: { type: 'integer', description: '1 a 15. Padrão 8.' }
+        },
+        additionalProperties: false
+      },
+      async executar(args) {
+        const agora = new Date();
+        const filtro = ['ativas', 'encerradas', 'rascunhos', 'todas'].includes(args.filtro) ? args.filtro : 'ativas';
+        const limite = limitar(args.limite, 8, 15);
+        const [turmas, provas] = await Promise.all([turmasDaEscola(), provasDaEscola()]);
+        const nomeTurma = new Map(turmas.map(t => [String(t._id), t.nome]));
+        const nomeProf = await nomesDe(provas.map(p => p[CAMPOS.provaProfessor]));
+        const quemTurma = normalizar(args.turma), quemProf = normalizar(args.professor);
+
+        const alvo = provas.filter(p => {
+          const sit = situacaoProva(p, agora);
+          const okFiltro = filtro === 'todas' || (filtro === 'ativas' && sit === 'ativa')
+            || (filtro === 'encerradas' && sit === 'encerrada') || (filtro === 'rascunhos' && sit.startsWith('rascunho'));
+          const okTurma = !quemTurma || normalizar(nomeTurma.get(String(p.turmaId))).includes(quemTurma);
+          const okProf = !quemProf || normalizar(nomeProf.get(String(p[CAMPOS.provaProfessor]))).includes(quemProf);
+          return okFiltro && okTurma && okProf;
+        });
+
+        const pagina = alvo.slice(0, limite);
+        const estados = pagina.length ? await estadoDosAlunos({ $in: pagina.map(p => p._id) }) : new Map();
+        const contagem = new Map();
+        for (const e of estados.values()) if (e.entregue) contagem.set(e.provaId, (contagem.get(e.provaId) || 0) + 1);
+
+        return {
+          totalEncontradas: alvo.length,
+          mostrando: pagina.length,
+          provas: pagina.map(p => ({
+            titulo: txt(p.titulo),
+            turma: txt(nomeTurma.get(String(p.turmaId)), 60) || null,
+            professor: nomeProf.get(String(p[CAMPOS.provaProfessor])) || null,
+            situacao: situacaoProva(p, agora),
+            prazoFinal: fmtData(p.dataLimite) || 'sem prazo definido',
+            entregas: contagem.get(String(p._id)) || 0
+          }))
+        };
+      }
+    },
+    {
+      nome: 'escola_situacao_prova',
+      descricao: 'SUPER ADMIN: andamento de UMA prova de qualquer professor — quantos alunos entregaram, estão fazendo, não iniciaram, aguardam correção e a média. Pode listar quem não entregou. Use para "como está a prova X?", "quem ainda não fez a prova Y?".',
+      parametros: {
+        type: 'object',
+        properties: {
+          prova: { type: 'string', description: 'Parte do título da prova.' },
+          turma: { type: 'string', description: 'Parte do nome da turma, para desempatar (opcional).' },
+          listar_pendentes: { type: 'boolean', description: 'true só se pediram para saber QUEM ainda não entregou.' }
+        },
+        required: ['prova'],
+        additionalProperties: false
+      },
+      async executar(args) {
+        const busca = normalizar(args.prova);
+        if (!busca) return { erro: 'Informe o nome da prova.' };
+        const agora = new Date();
+        const [turmas, provas] = await Promise.all([turmasDaEscola(), provasDaEscola()]);
+        const nomeTurma = new Map(turmas.map(t => [String(t._id), t.nome]));
+        const quemTurma = normalizar(args.turma);
+        const achadas = provas.filter(p => normalizar(p.titulo).includes(busca)
+          && (!quemTurma || normalizar(nomeTurma.get(String(p.turmaId))).includes(quemTurma)));
+
+        if (!achadas.length) return { erro: 'Nenhuma prova com esse nome.', provasRecentes: provas.slice(0, 5).map(p => txt(p.titulo)) };
+        if (achadas.length > 1) {
+          return {
+            ambiguo: true,
+            instrucao: 'Peça para escolher uma das opções (pode informar a turma).',
+            opcoes: achadas.slice(0, 6).map(p => `${txt(p.titulo)} (${txt(nomeTurma.get(String(p.turmaId)), 40) || 'sem turma'}, ${situacaoProva(p, agora)})`)
+          };
+        }
+
+        const prova = achadas[0];
+        const [turma, extra, estados, prof] = await Promise.all([
+          prova.turmaId ? M('Turma').findById(prova.turmaId).select('nome alunos').lean() : null,
+          M('Prova').findById(prova._id).select('alunosAtribuidos').lean(),
+          estadoDosAlunos(prova._id),
+          nomesDe([prova[CAMPOS.provaProfessor]])
+        ]);
+        const atribuidos = ids((extra && extra.alunosAtribuidos) || []);
+        const alunosIds = atribuidos.length ? atribuidos : ids((turma && turma.alunos) || []);
+
+        let entregues = 0, andamento = 0, aguardando = 0, anuladas = 0;
+        const notas = [], naoEntregaram = [];
+        for (const id of alunosIds) {
+          const e = estados.get(`${prova._id}|${id}`);
+          if (e && e.entregue) {
+            entregues++;
+            if (e.aguardandoCorrecao) aguardando++;
+            else if (typeof e.nota === 'number') notas.push(e.nota);
+          } else {
+            if (e && e.andamento) andamento++;
+            else if (e && e.anulada) anuladas++;
+            naoEntregaram.push({ id, andamento: !!(e && e.andamento), anulada: !!(e && e.anulada) });
+          }
+        }
+
+        const resposta = {
+          prova: txt(prova.titulo),
+          turma: txt(turma && turma.nome, 60) || null,
+          professor: prof.get(String(prova[CAMPOS.provaProfessor])) || null,
+          situacao: situacaoProva(prova, agora),
+          prazoFinal: fmtData(prova.dataLimite) || 'sem prazo definido',
+          totalAlunos: alunosIds.length,
+          entregaram: entregues,
+          fazendoAgora: andamento,
+          provasAnuladas: anuladas,
+          naoIniciaram: alunosIds.length - entregues - andamento - anuladas,
+          aguardandoCorrecao: aguardando,
+          mediaDasNotasDefinitivas: notas.length ? Number((notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(2)) : null,
+          qtdNaMedia: notas.length
+        };
+        if (args.listar_pendentes === true && naoEntregaram.length) {
+          const users = await M('User').find({ _id: { $in: naoEntregaram.map(n => n.id).slice(0, 40) } }).select('nome').lean();
+          const info = new Map(naoEntregaram.map(n => [n.id, n]));
+          resposta.alunosQueNaoEntregaram = users.map(u => {
+            const n = info.get(String(u._id));
+            return nomeCurto(u.nome) + (n && n.andamento ? ' (fazendo agora)' : n && n.anulada ? ' (prova anulada)' : '');
+          });
+          if (naoEntregaram.length > 40) resposta.observacao = `Lista cortada: mostrando 40 de ${naoEntregaram.length}.`;
+        }
+        return resposta;
+      }
+    },
+    {
+      nome: 'escola_buscar_pessoa',
+      descricao: 'SUPER ADMIN: procura uma pessoa pelo nome e informa o perfil e a turma (sem e-mail, CPF ou telefone). Use para "quem é fulano?", "em que turma está a aluna X?".',
+      parametros: {
+        type: 'object',
+        properties: { nome: { type: 'string', description: 'Pelo menos 3 letras do nome.' } },
+        required: ['nome'],
+        additionalProperties: false
+      },
+      async executar(args) {
+        const nome = String(args.nome || '').trim();
+        if (nome.length < 3) return { erro: 'Informe pelo menos 3 letras do nome.' };
+        const users = await M('User').find({ nome: new RegExp(escaparRegex(nome), 'i') }).select('nome role turmaId').limit(8).lean();
+        if (!users.length) return { total: 0, pessoas: [] };
+        const turmas = await M('Turma').find({ _id: { $in: ids(users.map(u => u.turmaId)) } }).select('nome').lean();
+        const nomeTurma = new Map(turmas.map(t => [String(t._id), t.nome]));
+        return {
+          total: users.length,
+          observacao: users.length >= 8 ? 'Mostrando as 8 primeiras; peça um nome mais completo para refinar.' : undefined,
+          pessoas: users.map(u => ({
+            nome: txt(u.nome, 80),
+            perfil: ROTULO_ROLE[String(u.role || '').toLowerCase()] || txt(u.role, 30) || null,
+            turma: txt(nomeTurma.get(String(u.turmaId)), 60) || null
+          }))
+        };
+      }
+    }
+  ];
+
+  // =========================================================================
   // REGISTRO: papel (user.role, normalizado) -> ferramentas
   // Chave = papel em minúsculas, sem acento, com "-" trocado por "_"
   // ('assistente-social' e 'gestao-adm' do User.js caem em assistente_social / gestao_adm).
@@ -1275,13 +1526,44 @@ function criarFerramentas(getModel) {
     admin: com(), super_admin: com(), recepcao: com(), coordenacao_patio: com(), gestao_adm: com()
   };
 
+  // 🆕 SUPER ADMIN: acesso a TUDO que existe — todos os setores + a visão da escola inteira.
+  // (Ferramentas "só do próprio usuário" de aluno/professor ficam de fora: para o super admin
+  //  devolveriam dados vazios. No lugar delas há as ferramentas escola_*.)
+  const SETORES_DO_SUPER_ADMIN = ['biblioteca', 'enfermaria', 'psicologia', 'supervisao', 'assistente_social', 'gestao_geral',
+                                  'secretaria', 'protagonismo', 'cozinha', 'setor_pedagogico', 'coordenacao_patio', 'recepcao', 'gestao_adm'];
+  (function montarSuperAdmin() {
+    const vistas = new Map();
+    [...escola, ...SETORES_DO_SUPER_ADMIN.flatMap(k => REGISTRO[k] || [])].forEach(f => { if (!vistas.has(f.nome)) vistas.set(f.nome, f); });
+    REGISTRO.super_admin = [...vistas.values()];
+  })();
+
   function ferramentasDoPapel(role) {
     return REGISTRO[normalizar(role).replace(/[\s-]+/g, '_')] || [];
   }
 
   /** Definições no formato "tools" da API (o que a IA enxerga). */
-  function definicoesPara(role) {
-    return ferramentasDoPapel(role).map(f => ({
+  // Para quem tem MUITAS ferramentas (super admin), manda à IA só as relevantes para a pergunta
+  // (menos tokens por mensagem). A execução continua validando contra a lista COMPLETA do papel.
+  const PALAVRAS_FRACAS = new Set(['qual', 'quais', 'quantos', 'quantas', 'como', 'esta', 'estao', 'tenho', 'temos', 'sobre', 'para',
+    'pelo', 'pela', 'minha', 'meus', 'todos', 'todas', 'hoje', 'mais', 'menos', 'muito', 'alguma', 'algum', 'existe', 'existem', 'quero', 'preciso']);
+  function filtrarPorRelevancia(lista, dica) {
+    const palavras = [...new Set(normalizar(dica).split(/[^a-z0-9]+/)
+      .filter(w => w.length >= 4 && !PALAVRAS_FRACAS.has(w))
+      .map(w => (w.length >= 6 && w.endsWith('s') ? w.slice(0, -1) : w)))];
+    const fixas = lista.filter(f => f.nome.startsWith('escola_'));
+    const relevantes = lista.filter(f => !f.nome.startsWith('escola_'))
+      .map(f => {
+        const alvo = normalizar(`${f.nome.replace(/_/g, ' ')} ${f.descricao}`);
+        return { f, pts: palavras.reduce((s, w) => s + (alvo.includes(w) ? 1 : 0), 0) };
+      })
+      .filter(x => x.pts > 0).sort((a, b) => b.pts - a.pts).slice(0, 14).map(x => x.f);
+    return [...fixas, ...relevantes];
+  }
+
+  function definicoesPara(role, dica) {
+    let lista = ferramentasDoPapel(role);
+    if (dica && lista.length > 20) lista = filtrarPorRelevancia(lista, dica);
+    return lista.map(f => ({
       type: 'function',
       function: { name: f.nome, description: f.descricao, parameters: f.parametros }
     }));
