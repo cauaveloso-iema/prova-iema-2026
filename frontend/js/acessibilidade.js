@@ -24,6 +24,83 @@
     else window.addEventListener('load', () => setTimeout(carregar, 1500));
 })();
 
+// ============================================
+// 🆕 LAYOUT MOBILE DOS BOTÕES FLUTUANTES (chatbot + acessibilidade)
+// Mesmo bloco nos dois arquivos (cada página pode carregar só um deles);
+// a trava window.__fwLayout faz rodar uma vez só.
+//   --fw-nav-h          altura da barra inferior do app (0 se não houver): os botões ficam ACIMA dela
+//   --fw-vh             altura realmente visível (desconta o teclado virtual)
+//   --fw-kb             altura do teclado virtual
+//   html.fw-sheet-open  há uma janela (chat/painel) aberta no celular: esconde os botões flutuantes
+//   evento fw:sheet     {id, aberto}: só uma janela por vez no celular
+// ============================================
+(function fwLayout() {
+    if (window.__fwLayout) return;
+    const root = document.documentElement;
+    const mobile = window.matchMedia('(max-width: 768px)');
+    const abertas = new Set();
+    const IGNORAR = '.chatbot-container, .accessibility-toggle, .voice-command-toggle, .accessibility-panel, [vw], [vw-access-button], [vw-plugin-wrapper]';
+    let timer = null;
+    let tecladoAberto = false;
+
+    const medirViewport = () => {
+        const vv = window.visualViewport;
+        const h = vv ? vv.height : window.innerHeight;
+        const kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+        const abriu = kb > 100;                         // menos de 100px = barra do navegador, não teclado
+        root.style.setProperty('--fw-vh', Math.round(h) + 'px');
+        root.style.setProperty('--fw-kb', (abriu ? Math.round(kb) : 0) + 'px');
+        if (abriu !== tecladoAberto) {
+            tecladoAberto = abriu;
+            window.dispatchEvent(new CustomEvent('fw:viewport', { detail: { teclado: abriu } }));
+        }
+    };
+
+    // Procura a barra fixa na base da tela (menu inferior do app, aviso de cookies...)
+    const medirNav = () => {
+        if (!mobile.matches) { root.style.setProperty('--fw-nav-h', '0px'); return; }
+        if (tecladoAberto) return;                       // com o teclado aberto a barra fica escondida
+        const w = window.innerWidth, h = window.innerHeight;
+        let alt = 0;
+        for (const el of document.elementsFromPoint(Math.round(w / 2), h - 3)) {
+            if (el.closest(IGNORAR)) continue;
+            for (let n = el; n && n !== document.body && n !== root; n = n.parentElement) {
+                const pos = getComputedStyle(n).position;
+                if (pos !== 'fixed' && pos !== 'sticky') continue;
+                const r = n.getBoundingClientRect();
+                if (r.width >= w * 0.85 && r.bottom >= h - 2 && r.height >= 40 && r.height <= 160) alt = Math.max(alt, h - r.top);
+            }
+            if (alt) break;
+        }
+        root.style.setProperty('--fw-nav-h', Math.round(alt) + 'px');
+    };
+
+    const agendar = () => { clearTimeout(timer); timer = setTimeout(medirNav, 150); };
+
+    const iniciar = () => {
+        medirViewport(); medirNav();
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', () => { medirViewport(); agendar(); });
+            window.visualViewport.addEventListener('scroll', medirViewport);
+        }
+        window.addEventListener('resize', () => { medirViewport(); agendar(); });
+        window.addEventListener('orientationchange', () => setTimeout(() => { medirViewport(); medirNav(); }, 300));
+        if (mobile.addEventListener) mobile.addEventListener('change', agendar);
+        new MutationObserver(agendar).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+        [600, 2000, 5000].forEach(ms => setTimeout(medirNav, ms));   // apps que montam a barra depois do load
+    };
+    if (document.body) iniciar(); else document.addEventListener('DOMContentLoaded', iniciar);
+
+    window.__fwLayout = {
+        medir() { medirViewport(); medirNav(); },
+        setSheet(id, aberto) {
+            if (aberto) abertas.add(id); else abertas.delete(id);
+            root.classList.toggle('fw-sheet-open', abertas.size > 0);
+            window.dispatchEvent(new CustomEvent('fw:sheet', { detail: { id, aberto: !!aberto } }));
+        }
+    };
+})();
+
 class SistemaAcessibilidade {
     constructor() {
         this.toolsVisible = false;
@@ -926,6 +1003,38 @@ class SistemaAcessibilidade {
                     grid-template-columns: 1fr;
                 }
             }
+
+            /* ===== 🆕 MOBILE (≤768px): botões EMPILHADOS acima do chatbot e da barra inferior do app;
+                       painel vira folha que respeita o teclado; alvos de toque de 44px ===== */
+            @media (max-width: 768px) {
+                .accessibility-toggle {
+                    width: 48px; height: 48px; font-size: 20px; border-radius: 14px;
+                    right: calc(20px + env(safe-area-inset-right, 0px));
+                    bottom: calc(var(--fw-nav-h, 0px) + 16px + 56px + 12px + env(safe-area-inset-bottom, 0px));
+                }
+                .voice-command-toggle {
+                    width: 48px; height: 48px; font-size: 18px; border-radius: 14px;
+                    right: calc(20px + env(safe-area-inset-right, 0px));
+                    bottom: calc(var(--fw-nav-h, 0px) + 16px + 56px + 12px + 48px + 12px + env(safe-area-inset-bottom, 0px));
+                }
+                .accessibility-panel {
+                    left: 12px; right: 12px; width: auto; max-width: none;
+                    bottom: calc(var(--fw-nav-h, 0px) + 12px + env(safe-area-inset-bottom, 0px) + var(--fw-kb, 0px));
+                    max-height: calc(var(--fw-vh, 100vh) - var(--fw-nav-h, 0px) - 24px - env(safe-area-inset-top, 0px));
+                    flex-direction: column;
+                }
+                .accessibility-panel.visible { display: flex; }
+                .panel-header { flex-shrink: 0; padding: 12px 16px; }
+                .panel-header h3 { font-size: 15px; }
+                .panel-close { width: 44px; height: 44px; font-size: 18px; }
+                .panel-body { flex: 1; min-height: 0; max-height: none; padding: 16px; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+                .reading-feedback { bottom: calc(var(--fw-nav-h, 0px) + 10px + env(safe-area-inset-bottom, 0px)); }
+                /* janela aberta: esconde os botões flutuantes (o painel tem o próprio X) */
+                html.fw-sheet-open .chatbot-container .chatbot-toggle,
+                html.fw-sheet-open .accessibility-toggle,
+                html.fw-sheet-open .voice-command-toggle,
+                html.fw-sheet-open [vw-access-button] { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
+            }
         `;
         
         document.head.appendChild(style);
@@ -1196,6 +1305,12 @@ class SistemaAcessibilidade {
         // Botão de fechar painel
         document.getElementById('closePanel').addEventListener('click', () => {
             this.closePanel();
+        });
+
+        // 🆕 Celular: só uma janela por vez (se o chat abrir, o painel fecha)
+        window.addEventListener('fw:sheet', (e) => {
+            const d = e.detail || {};
+            if (d.aberto && d.id !== 'acessibilidade' && this.toolsVisible && window.matchMedia('(max-width: 768px)').matches) this.closePanel(false);
         });
 
         // Fechar com ESC
@@ -2121,6 +2236,7 @@ class SistemaAcessibilidade {
             panel.classList.remove('hidden');
             panel.classList.add('visible');
             toggle.classList.add('active');
+            if (window.__fwLayout) window.__fwLayout.setSheet('acessibilidade', true);
             
             setTimeout(() => {
                 document.getElementById('closePanel').focus();
@@ -2133,7 +2249,7 @@ class SistemaAcessibilidade {
         }
     }
 
-    closePanel() {
+    closePanel(devolverFoco = true) {
         this.toolsVisible = false;
         const panel = document.getElementById('accessibilityPanel');
         const toggle = document.getElementById('accessibilityToggle');
@@ -2141,8 +2257,10 @@ class SistemaAcessibilidade {
         panel.classList.remove('visible');
         panel.classList.add('hidden');
         toggle.classList.remove('active');
+        if (window.__fwLayout) window.__fwLayout.setSheet('acessibilidade', false);
         
-        toggle.focus();
+        // 🆕 (devolverFoco=false quando outra janela acabou de abrir: não rouba o foco dela)
+        if (devolverFoco) toggle.focus();
     }
 
     adjustFontSize(action) {

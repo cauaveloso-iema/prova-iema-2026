@@ -84,6 +84,83 @@ const CHATBOT_PERFIS = {
     }
 };
 
+// ============================================
+// 🆕 LAYOUT MOBILE DOS BOTÕES FLUTUANTES (chatbot + acessibilidade)
+// Mesmo bloco nos dois arquivos (cada página pode carregar só um deles);
+// a trava window.__fwLayout faz rodar uma vez só.
+//   --fw-nav-h          altura da barra inferior do app (0 se não houver): os botões ficam ACIMA dela
+//   --fw-vh             altura realmente visível (desconta o teclado virtual)
+//   --fw-kb             altura do teclado virtual
+//   html.fw-sheet-open  há uma janela (chat/painel) aberta no celular: esconde os botões flutuantes
+//   evento fw:sheet     {id, aberto}: só uma janela por vez no celular
+// ============================================
+(function fwLayout() {
+    if (window.__fwLayout) return;
+    const root = document.documentElement;
+    const mobile = window.matchMedia('(max-width: 768px)');
+    const abertas = new Set();
+    const IGNORAR = '.chatbot-container, #chatbotWindow, .accessibility-toggle, .voice-command-toggle, .accessibility-panel, [vw], [vw-access-button], [vw-plugin-wrapper]';
+    let timer = null;
+    let tecladoAberto = false;
+
+    const medirViewport = () => {
+        const vv = window.visualViewport;
+        const h = vv ? vv.height : window.innerHeight;
+        const kb = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+        const abriu = kb > 100;                         // menos de 100px = barra do navegador, não teclado
+        root.style.setProperty('--fw-vh', Math.round(h) + 'px');
+        root.style.setProperty('--fw-kb', (abriu ? Math.round(kb) : 0) + 'px');
+        if (abriu !== tecladoAberto) {
+            tecladoAberto = abriu;
+            window.dispatchEvent(new CustomEvent('fw:viewport', { detail: { teclado: abriu } }));
+        }
+    };
+
+    // Procura a barra fixa na base da tela (menu inferior do app, aviso de cookies...)
+    const medirNav = () => {
+        if (!mobile.matches) { root.style.setProperty('--fw-nav-h', '0px'); return; }
+        if (tecladoAberto) return;                       // com o teclado aberto a barra fica escondida
+        const w = window.innerWidth, h = window.innerHeight;
+        let alt = 0;
+        for (const el of document.elementsFromPoint(Math.round(w / 2), h - 3)) {
+            if (el.closest(IGNORAR)) continue;
+            for (let n = el; n && n !== document.body && n !== root; n = n.parentElement) {
+                const pos = getComputedStyle(n).position;
+                if (pos !== 'fixed' && pos !== 'sticky') continue;
+                const r = n.getBoundingClientRect();
+                if (r.width >= w * 0.85 && r.bottom >= h - 2 && r.height >= 40 && r.height <= 160) alt = Math.max(alt, h - r.top);
+            }
+            if (alt) break;
+        }
+        root.style.setProperty('--fw-nav-h', Math.round(alt) + 'px');
+    };
+
+    const agendar = () => { clearTimeout(timer); timer = setTimeout(medirNav, 150); };
+
+    const iniciar = () => {
+        medirViewport(); medirNav();
+        if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', () => { medirViewport(); agendar(); });
+            window.visualViewport.addEventListener('scroll', medirViewport);
+        }
+        window.addEventListener('resize', () => { medirViewport(); agendar(); });
+        window.addEventListener('orientationchange', () => setTimeout(() => { medirViewport(); medirNav(); }, 300));
+        if (mobile.addEventListener) mobile.addEventListener('change', agendar);
+        new MutationObserver(agendar).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+        [600, 2000, 5000].forEach(ms => setTimeout(medirNav, ms));   // apps que montam a barra depois do load
+    };
+    if (document.body) iniciar(); else document.addEventListener('DOMContentLoaded', iniciar);
+
+    window.__fwLayout = {
+        medir() { medirViewport(); medirNav(); },
+        setSheet(id, aberto) {
+            if (aberto) abertas.add(id); else abertas.delete(id);
+            root.classList.toggle('fw-sheet-open', abertas.size > 0);
+            window.dispatchEvent(new CustomEvent('fw:sheet', { detail: { id, aberto: !!aberto } }));
+        }
+    };
+})();
+
 class SistemaProvasChatbot {
     constructor() {
         this.isOpen = false;
@@ -214,7 +291,7 @@ class SistemaProvasChatbot {
     // ============================================
     coletarElementosVisiveis() {
         try {
-            const ignorar = '#chatbotContainer, #accessibilityPanel, .accessibility-toggle, .voice-command-toggle, #toggle-buttons-btn, [vw], [vw-access-button]';
+            const ignorar = '#chatbotContainer, #chatbotWindow, #accessibilityPanel, .accessibility-toggle, .voice-command-toggle, #toggle-buttons-btn, [vw], [vw-access-button]';
             const emLista = 'table, tbody, li, [role="row"], [role="listitem"], [class*="lista"], [class*="list-"], [class*="aluno-"]';
             const limpar = (t) => String(t || '').replace(/\s+/g, ' ').trim();
             const visivel = (el) => {
@@ -270,7 +347,7 @@ class SistemaProvasChatbot {
 
     // Mostra no cabeçalho do chat em qual painel o assistente está ajudando
     atualizarSubtitulo() {
-        const el = document.querySelector('#chatbotContainer .chatbot-subtitle');
+        const el = document.querySelector('#chatbotWindow .chatbot-subtitle');
         if (!el) return;
         const perfil = this.currentPage || 'padrao';
         el.textContent = perfil === 'padrao' ? 'EducaPleno' : `Ajudando em: ${this.obterNomePerfil(perfil)}`;
@@ -1039,6 +1116,81 @@ class SistemaProvasChatbot {
                     height: min(78vh, 620px) !important; max-height: none !important;
                 }
             }
+
+            /* ===== 🆕 MOBILE (≤768px): botão acima da barra inferior do app, janela como folha,
+                       alvos de toque de 40px+ e texto legível ===== */
+            @media (max-width: 768px) {
+                .chatbot-container {
+                    bottom: calc(var(--fw-nav-h, 0px) + 16px + env(safe-area-inset-bottom, 0px));
+                    right: calc(16px + env(safe-area-inset-right, 0px));
+                }
+                .chatbot-minimize, .chatbot-close { width: 40px; height: 40px; font-size: 16px; border-radius: 10px; }
+                .header-controls { gap: 6px; }
+                .chatbot-input-area textarea { font-size: 16px; } /* abaixo de 16px o iPhone dá zoom ao tocar no campo */
+                .send-button { width: 40px; height: 40px; font-size: 15px; }
+                .message { font-size: 14px; }
+                .chatbot-action-btn { font-size: 12px; height: 36px; }
+                .char-count { font-size: 11px; }
+                .chatbot-messages { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+                /* janela aberta: esconde os botões flutuantes (não cobrem "Enviar" nem o painel) */
+                html.fw-sheet-open .chatbot-container .chatbot-toggle,
+                html.fw-sheet-open .accessibility-toggle,
+                html.fw-sheet-open .voice-command-toggle,
+                html.fw-sheet-open [vw-access-button] { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; }
+            }
+            @media (max-width: 600px) {
+                /* folha segue o teclado virtual: --fw-vh = altura visível, --fw-kb = altura do teclado */
+                .chatbot-container .chatbot-window,
+                .chatbot-container[data-fw-h] .chatbot-window {
+                    bottom: calc(12px + env(safe-area-inset-bottom, 0px) + var(--fw-kb, 0px)) !important;
+                    height: min(calc(var(--fw-vh, 100vh) - 24px - env(safe-area-inset-top, 0px)), 640px) !important;
+                    border-radius: 18px !important;
+                }
+            }
+
+            /* 🆕 Folha do celular FORA do container (ver posicionarJanela):
+               algum CSS do container (transform, filter...) fazia o
+               "position: fixed" da janela ficar preso dentro dele (só ~32px de largura). */
+            .chatbot-window.chatbot-sheet {
+                position: fixed !important;
+                left: calc(12px + env(safe-area-inset-left, 0px)) !important;
+                right: calc(12px + env(safe-area-inset-right, 0px)) !important;
+                top: auto !important;
+                bottom: calc(12px + env(safe-area-inset-bottom, 0px) + var(--fw-kb, 0px)) !important;
+                width: auto !important; max-width: none !important;
+                height: min(calc(var(--fw-vh, 100vh) - 24px - env(safe-area-inset-top, 0px)), 640px) !important;
+                max-height: none !important;
+                border-radius: 18px !important;
+                transform: none !important;
+                z-index: 100000 !important;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            }
+            /* Cabeçalho da folha: o nome encolhe (com "..."), os botões nunca saem da tela */
+            .chatbot-sheet .chatbot-header { padding: 10px 10px 10px 14px; gap: 8px; }
+            .chatbot-sheet .header-content,
+            .chatbot-sheet .header-brand,
+            .chatbot-sheet .header-info { min-width: 0; }
+            .chatbot-sheet .header-content { flex: 1 1 auto; overflow: hidden; }
+            .chatbot-sheet .header-avatar, .chatbot-sheet .chatbot-avatar { flex-shrink: 0; }
+            .chatbot-sheet .chatbot-subtitle { max-width: 100%; }
+            .chatbot-sheet .chatbot-status { flex-shrink: 0; }
+            .chatbot-sheet .status-indicator { padding: 6px; }
+            .chatbot-sheet .status-text { display: none; }            /* fica só a bolinha verde/vermelha */
+            .chatbot-sheet .header-controls { flex-shrink: 0; margin-left: 0; }
+            .chatbot-sheet .chatbot-minimize, .chatbot-sheet .chatbot-close { width: 38px; height: 38px; }
+            /* Ações rápidas: TODAS visíveis de uma vez, em grade de 3 colunas compacta */
+            .chatbot-sheet .chatbot-actions {
+                display: grid !important;
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 5px; padding: 8px 10px; overflow: visible;
+            }
+            .chatbot-sheet .chatbot-action-btn {
+                min-width: 0 !important; width: 100%; flex: none;
+                height: 32px !important; padding: 0 4px !important; gap: 3px;
+                font-size: 11px !important; border-radius: 8px;
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+                display: block; line-height: 32px;
+            }
         `;
         document.head.appendChild(style);
     }
@@ -1047,6 +1199,18 @@ class SistemaProvasChatbot {
         document.getElementById('chatbotToggle').addEventListener('click', () => this.toggleChat());
         document.getElementById('closeChatbot').addEventListener('click', () => this.closeChat());
         document.getElementById('minimizeChatbot').addEventListener('click', () => this.minimizeChat());
+        // 🆕 Girou a tela / mudou o tamanho: janela vira folha (celular) ou volta para perto do botão
+        window.matchMedia('(max-width: 600px)').addEventListener('change', () => this.posicionarJanela());
+        // 🆕 Celular: só uma janela por vez (se o painel de acessibilidade abrir, o chat recolhe)
+        window.addEventListener('fw:sheet', (e) => {
+            const d = e.detail || {};
+            if (d.aberto && d.id !== 'chat' && this.isOpen && window.matchMedia('(max-width: 768px)').matches) this.minimizeChat();
+        });
+        // 🆕 Teclado virtual abriu/fechou: mantém a última mensagem visível
+        window.addEventListener('fw:viewport', () => {
+            const m = document.getElementById('chatbotMessages');
+            if (this.isOpen && m) m.scrollTop = m.scrollHeight;
+        });
         document.getElementById('sendMessage').addEventListener('click', () => this.sendMessage());
         
         const textarea = document.getElementById('chatbotInput');
@@ -1147,29 +1311,103 @@ class SistemaProvasChatbot {
         this.isOpen = !this.isOpen;
         const windowElement = document.getElementById('chatbotWindow');
         if (this.isOpen) {
+            this.posicionarJanela();
             windowElement.classList.add('active');
+            this.avisarSheet(true);
             this.atualizarContexto(true);
             window.dispatchEvent(new CustomEvent('widgets:abriu', { detail: { id: 'chat' } }));
-            document.getElementById('chatbotInput').focus();
+            // 🆕 No celular não abre o teclado sozinho (ele cobriria a conversa); a pessoa toca no campo
+            if (!window.matchMedia('(pointer: coarse)').matches) document.getElementById('chatbotInput').focus();
             this.updateQuickActions();
             this.resetInactivityTimer();
             this.clearNotification();
         } else {
             windowElement.classList.remove('active');
+            this.esconderFlutuantes(false);
+            this.avisarSheet(false);
             this.resetInactivityTimer();
             window.dispatchEvent(new CustomEvent('widgets:fechou', { detail: { id: 'chat' } }));
         }
     }
 
+    // 🆕 No celular a janela sai de dentro do container do botão e vai para o <body>.
+    // Motivo: algum CSS do container (transform, filter, will-change...) fazia ele virar
+    // a referência do "position: fixed" dos filhos. Aí a folha usava a largura do
+    // botão (56px) em vez da tela. No computador ela volta para o container (abre ao lado do botão).
+    posicionarJanela() {
+        const janela = document.getElementById('chatbotWindow');
+        const container = document.getElementById('chatbotContainer');
+        if (!janela || !container) return;
+        const celular = window.matchMedia('(max-width: 600px)').matches;
+        if (celular) {
+            if (janela.parentElement !== document.body) document.body.appendChild(janela);
+            janela.classList.add('chatbot-sheet');
+            // espera a folha aparecer para saber o que está por cima dela
+            requestAnimationFrame(() => this.esconderFlutuantes(true));
+            // o VLibras às vezes se reposiciona/redesenha logo depois: confere de novo
+            setTimeout(() => this.esconderFlutuantes(true), 400);
+            setTimeout(() => this.esconderFlutuantes(true), 1500);
+        } else {
+            this.esconderFlutuantes(false);
+            janela.classList.remove('chatbot-sheet');
+            if (janela.parentElement !== container) container.insertBefore(janela, container.firstChild);
+        }
+    }
+
+    // 🆕 Celular: esconde botões flutuantes (VLibras, acessibilidade...) que ficam POR CIMA da folha.
+    // Eles costumam ter z-index enorme, então o CSS sozinho não basta.
+    esconderFlutuantes(esconder) {
+        const ATTR = 'data-chat-escondido';
+        if (!esconder) {
+            document.querySelectorAll('[' + ATTR + ']').forEach(el => {
+                el.style.removeProperty('opacity');
+                el.style.removeProperty('visibility');
+                el.style.removeProperty('pointer-events');
+                el.removeAttribute(ATTR);
+            });
+            return;
+        }
+        const janela = document.getElementById('chatbotWindow');
+        if (!janela || !janela.classList.contains('active')) return;
+        const rj = janela.getBoundingClientRect();
+        const conhecidos = '[vw-access-button], [vw-access-button] *, [vw] .access-button, [vw] .pop-up, .accessibility-toggle, .voice-command-toggle, #toggle-buttons-btn';
+        const candidatos = new Set(document.querySelectorAll(conhecidos));
+        // qualquer outro botão fixo pequeno que esteja sobre a folha
+        document.querySelectorAll('body *').forEach(el => {
+            if (el === janela || janela.contains(el) || el.closest('#chatbotContainer')) return;
+            const cs = getComputedStyle(el);
+            if (cs.position !== 'fixed' || cs.visibility === 'hidden' || cs.display === 'none') return;
+            const r = el.getBoundingClientRect();
+            if (r.width < 20 || r.height < 20 || r.width > 100 || r.height > 100) return;
+            const cobre = r.left < rj.right && r.right > rj.left && r.top < rj.bottom && r.bottom > rj.top;
+            if (cobre) candidatos.add(el);
+        });
+        candidatos.forEach(el => {
+            if (janela.contains(el)) return;
+            el.setAttribute(ATTR, '');
+            el.style.setProperty('opacity', '0', 'important');
+            el.style.setProperty('visibility', 'hidden', 'important');
+            el.style.setProperty('pointer-events', 'none', 'important');
+        });
+    }
+
+    // 🆕 Avisa o layout mobile (esconde botões flutuantes enquanto a janela está aberta)
+    avisarSheet(aberto) {
+        if (window.__fwLayout) window.__fwLayout.setSheet('chat', aberto);
+    }
     minimizeChat() {
         this.isOpen = false;
+        this.esconderFlutuantes(false);
         document.getElementById('chatbotWindow').classList.remove('active');
+        this.avisarSheet(false);
         window.dispatchEvent(new CustomEvent('widgets:fechou', { detail: { id: 'chat' } }));
     }
 
     closeChat() {
         this.isOpen = false;
+        this.esconderFlutuantes(false);
         document.getElementById('chatbotWindow').classList.remove('active');
+        this.avisarSheet(false);
         if (this.inactivityTimer) clearTimeout(this.inactivityTimer);
         window.dispatchEvent(new CustomEvent('widgets:fechou', { detail: { id: 'chat' } }));
     }

@@ -59,6 +59,11 @@
                     alunoTurma: r.alunoTurma || '',
                     provaId: r.provaId,
                     provaTitulo: r.provaTitulo || 'Prova',
+                    // 🆕 usados pelos filtros (se a API não mandar, vêm da lista de provas)
+                    professorId: r.professorId || (r.professor && (r.professor._id || r.professor.id)) || (r.prova && (r.prova.professorId || r.prova.criadoPor)) || '',
+                    professorNome: r.professorNome || (r.professor && r.professor.nome) || (r.prova && (r.prova.professorNome || (r.prova.professor && r.prova.professor.nome))) || '',
+                    disciplina: r.disciplina || r.provaDisciplina || (r.prova && r.prova.disciplina) || '',
+                    prova: r.prova && typeof r.prova === 'object' ? r.prova : undefined,
                     dataRealizacao: r.dataRealizacao || r.createdAt,
                     // 🔥 NOTA AUTOMÁTICA (online)
                     notaAutomatica: r.notaAutomatica !== undefined ? r.notaAutomatica : r.nota,
@@ -89,6 +94,9 @@
                     comNotaManual: resultados.filter(r => r.tipoNota === 'manual').length,
                     comNotaAutomatica: resultados.filter(r => r.tipoNota === 'automatica').length
                 });
+
+                // 🆕 Completa professor/disciplina/turma (para os filtros)
+                await this.rfPrepararDados(resultados);
 
                 // Calcular estatísticas
                 const aprovados = resultados.filter(r => r.nota && r.nota >= 7 && !r.cancelada).length;
@@ -139,8 +147,7 @@
                     
                     this.inicializarGraficosResultados(dadosGraficos);
                     this.configurarEventosResultados();
-                    this.atualizarContadoresCards();
-                    this.atualizarTabelaPaginada();
+                    this.filtrarTabelaResultados();   // 🆕 aplica filtros salvos, atualiza tabela e cards
                 }, 100);
 
             } catch (error) {
@@ -482,55 +489,8 @@
                         </div>
                     </div>
 
-                    <!-- FILTROS AVANÇADOS (MESMO ESTILO) -->
-                    <div class="filters-card">
-                        <div class="filters-row" style="display: flex; gap: 15px; flex-wrap: wrap; align-items: flex-end;">
-                            <div class="filter-group" style="flex: 2;">
-                                <label style="display: block; font-size: 12px; color: #6c757d; margin-bottom: 5px;"><i class="fas fa-search"></i> Buscar</label>
-                                <input type="text" id="searchResultados" placeholder="Aluno, prova, turma, email..." 
-                                    class="filter-input" style="width: 100%; padding: 8px 12px; border: 1px solid #dee2e6; border-radius: 8px; font-size: 13px;" 
-                                    onkeyup="admin.filtrarTabelaResultados()">
-                            </div>
-                            
-                            <!-- 🔥 FILTRO POR STATUS (MESMO ESTILO) -->
-                            <div class="filter-group" style="flex: 1;">
-                                <label style="display: block; font-size: 12px; color: #6c757d; margin-bottom: 5px;"><i class="fas fa-filter"></i> Status</label>
-                                <select id="filtroStatusAdmin" class="filter-select" style="width: 100%; padding: 8px 12px; border: 1px solid #dee2e6; border-radius: 8px; font-size: 13px;" onchange="admin.filtrarTabelaResultados()">
-                                    <option value="todos">Todos os status</option>
-                                    <option value="aprovado">✅ Aprovados (≥7)</option>
-                                    <option value="reprovado">❌ Reprovados (<7)</option>
-                                    <option value="pendente">⏳ Aguardando correção</option>
-                                    <option value="cancelado" style="color: #dc3545;">🚫 Cancelados</option>
-                                </select>
-                            </div>
-                            
-                            <div class="filter-group" style="flex: 1;">
-                                <label style="display: block; font-size: 12px; color: #6c757d; margin-bottom: 5px;"><i class="fas fa-calendar"></i> Período</label>
-                                <select id="filtroPeriodo" class="filter-select" style="width: 100%; padding: 8px 12px; border: 1px solid #dee2e6; border-radius: 8px; font-size: 13px;" onchange="admin.filtrarTabelaResultados()">
-                                    <option value="todos">Todos</option>
-                                    <option value="hoje">Hoje</option>
-                                    <option value="semana">Esta semana</option>
-                                    <option value="mes">Este mês</option>
-                                </select>
-                            </div>
-                            
-                            <div class="filter-group" style="flex: 1;">
-                                <label style="display: block; font-size: 12px; color: #6c757d; margin-bottom: 5px;"><i class="fas fa-sort"></i> Ordenar</label>
-                                <select id="filtroOrdenacao" class="filter-select" style="width: 100%; padding: 8px 12px; border: 1px solid #dee2e6; border-radius: 8px; font-size: 13px;" onchange="admin.ordenarResultados()">
-                                    <option value="data_desc">Mais recentes</option>
-                                    <option value="data_asc">Mais antigos</option>
-                                    <option value="nome_asc">Aluno (A-Z)</option>
-                                    <option value="nome_desc">Aluno (Z-A)</option>
-                                    <option value="nota_desc">Maior nota</option>
-                                    <option value="nota_asc">Menor nota</option>
-                                </select>
-                            </div>
-                            
-                            <button class="btn-clear-filters" onclick="admin.limparFiltrosAdmin()" style="padding: 8px 16px; background: #6c757d; color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 13px; display: flex; align-items: center; gap: 5px; height: 38px;">
-                                <i class="fas fa-eraser"></i> Limpar
-                            </button>
-                        </div>
-                    </div>
+                    <!-- 🆕 FILTROS AVANÇADOS (professor, turma, prova, disciplina, datas, nota...) -->
+                    ${this.rfRenderFiltros()}
 
                     <!-- TABELA DE RESULTADOS COM AÇÕES (MESMO ESTILO) -->
                     <div class="table-container" style="background: white; border-radius: 16px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.05);">
@@ -1057,48 +1017,6 @@
                     }
                 </style>
             `;
-        },
-                // ============ CONFIGURAR EVENTOS DOS RESULTADOS ============
-        configurarEventosResultados() {
-            console.log('🔧 Configurando eventos dos resultados...');
-            
-            // Configurar filtros
-            const searchInput = document.getElementById('searchResultados');
-            if (searchInput) {
-                // Remover listener antigo clonando e substituindo
-                const newSearch = searchInput.cloneNode(true);
-                searchInput.parentNode.replaceChild(newSearch, searchInput);
-                newSearch.addEventListener('input', () => this.filtrarTabelaResultados());
-            }
-            
-            const filtroStatus = document.getElementById('filtroStatusAdmin');
-            if (filtroStatus) {
-                const newFiltro = filtroStatus.cloneNode(true);
-                filtroStatus.parentNode.replaceChild(newFiltro, filtroStatus);
-                newFiltro.addEventListener('change', () => this.filtrarTabelaResultados());
-            }
-            
-            const filtroPeriodo = document.getElementById('filtroPeriodo');
-            if (filtroPeriodo) {
-                const newPeriodo = filtroPeriodo.cloneNode(true);
-                filtroPeriodo.parentNode.replaceChild(newPeriodo, filtroPeriodo);
-                newPeriodo.addEventListener('change', () => this.filtrarTabelaResultados());
-            }
-            
-            const filtroOrdenacao = document.getElementById('filtroOrdenacao');
-            if (filtroOrdenacao) {
-                const newOrdenacao = filtroOrdenacao.cloneNode(true);
-                filtroOrdenacao.parentNode.replaceChild(newOrdenacao, filtroOrdenacao);
-                newOrdenacao.addEventListener('change', () => this.ordenarResultados());
-            }
-            
-            // Botão limpar filtros
-            const btnLimpar = document.querySelector('.btn-clear-filters');
-            if (btnLimpar) {
-                const newBtn = btnLimpar.cloneNode(true);
-                btnLimpar.parentNode.replaceChild(newBtn, btnLimpar);
-                newBtn.addEventListener('click', () => this.limparFiltrosAdmin());
-            }
         },
 
         // ============ VER DETALHES DE CANCELAMENTO (APENAS PARA CANCELADOS) ============
@@ -2109,6 +2027,7 @@
                 <h1>📊 Relatório de Resultados</h1>
                 <p>Gerado em: ${dataAtual}</p>
                 <p>Total de registros: ${this.resultadosFiltrados.length}</p>
+                <p>Filtros aplicados: ${typeof this.rfDescreverFiltros === 'function' ? this.rfEsc(this.rfDescreverFiltros()) : 'Nenhum'}</p>
             </div>
 
             <div class="stats-grid">
@@ -2220,6 +2139,8 @@
                     'Matrícula',
                     'Turma',
                     'Prova',
+                    'Professor',
+                    'Disciplina',
                     'Data',
                     'Nota',
                     'Acertos',
@@ -2250,6 +2171,8 @@
                         `"${alunoMatricula}"`,
                         `"${alunoTurma}"`,
                         `"${provaTitulo}"`,
+                        `"${String(r.professorNome || '').replace(/"/g, '""')}"`,
+                        `"${String(r.disciplina || '').replace(/"/g, '""')}"`,
                         `"${data}"`,
                         r.nota || '',
                         r.acertos,
@@ -2783,223 +2706,12 @@
             }
         },
 
-                // ============ ATUALIZAR CONTADORES DOS CARDS (VERSÃO CORRIGIDA) ============
-        atualizarContadoresCards() {
-            if (!this.resultadosCompletos) return;
-            
-            const resultados = this.resultadosCompletos;
-            
-            // Calcular estatísticas com a lógica correta
-            let aprovados = 0;
-            let reprovados = 0;
-            let pendentes = 0;
-            let canceladas = 0;
-            
-            resultados.forEach(r => {
-                // 🔥 CORREÇÃO: Só é cancelado se cancelada === true
-                if (r.cancelada === true) {
-                    canceladas++;
-                }
-                // Se não tem nota OU nota não foi liberada → pendente (aguardando correção)
-                else if (r.nota === null || r.nota === undefined || r.notaLiberada === false) {
-                    pendentes++;
-                }
-                // Tem nota e foi liberada
-                else {
-                    if (r.nota >= 7) {
-                        aprovados++;
-                    } else {
-                        reprovados++;
-                    }
-                }
-            });
-            
-            // Atualizar os cards por posição
-            const statsNumbers = document.querySelectorAll('.stat-number');
-            
-            if (statsNumbers.length >= 5) {
-                statsNumbers[0].textContent = resultados.length;      // Total
-                statsNumbers[1].textContent = aprovados;              // Aprovados
-                statsNumbers[2].textContent = reprovados;             // Reprovados
-                statsNumbers[3].textContent = pendentes;              // Pendentes (Aguardando Correção)
-                if (statsNumbers[4]) statsNumbers[4].textContent = canceladas; // Canceladas
-                
-                console.log('✅ Cards atualizados:', { 
-                    total: resultados.length, 
-                    aprovados, 
-                    reprovados, 
-                    pendentes, 
-                    canceladas 
-                });
-            }
-            
-            // Atualizar média e taxa de aprovação (apenas notas liberadas)
-            const notasValidas = resultados.filter(r => 
-                !r.cancelada && r.nota !== null && r.nota !== undefined && r.notaLiberada === true
-            ).map(r => r.nota);
-            
-            const mediaGeral = notasValidas.length > 0 
-                ? (notasValidas.reduce((a, b) => a + b, 0) / notasValidas.length).toFixed(2)
-                : '0.00';
-            
-            const taxaAprovacao = notasValidas.length > 0 
-                ? Math.round((aprovados / notasValidas.length) * 100)
-                : 0;
-            
-            // Atualizar os textos dos cards
-            const mediaElement = document.querySelector('.stat-card.danger .stat-details span:last-child');
-            if (mediaElement) {
-                mediaElement.innerHTML = `<i class="fas fa-chart-line"></i> Média: ${mediaGeral}`;
-            }
-            
-            const taxaElement = document.querySelector('.stat-card.success .stat-details span:last-child');
-            if (taxaElement) {
-                taxaElement.innerHTML = `<i class="fas fa-percent"></i> ${taxaAprovacao}%`;
-            }
-            
-            // Atualizar alunos e provas
-            const totalAlunos = new Set(resultados.map(r => r.alunoId)).size;
-            const totalProvas = new Set(resultados.map(r => r.provaId)).size;
-            
-            const alunosElement = document.querySelector('.stat-card.primary .stat-details span:first-child');
-            const provasElement = document.querySelector('.stat-card.primary .stat-details span:last-child');
-            
-            if (alunosElement) {
-                alunosElement.innerHTML = `<i class="fas fa-users"></i> ${totalAlunos} alunos`;
-            }
-            if (provasElement) {
-                provasElement.innerHTML = `<i class="fas fa-tasks"></i> ${totalProvas} provas`;
-            }
-        },
 
-        // ============ FILTRAR TABELA DE RESULTADOS (COM STATUS CORRETO) ============
-        filtrarTabelaResultados() {
-            if (!this.resultadosCompletos) return;
 
-            const search = document.getElementById('searchResultados')?.value.toLowerCase() || '';
-            const status = document.getElementById('filtroStatusAdmin')?.value || 'todos';
-            const periodo = document.getElementById('filtroPeriodo')?.value || 'todos';
 
-            const agora = new Date();
-            this.resultadosFiltrados = this.resultadosCompletos.filter(r => {
-                // Filtro de busca
-                const matchSearch = search === '' || 
-                    (r.alunoNome && r.alunoNome.toLowerCase().includes(search)) ||
-                    (r.alunoEmail && r.alunoEmail.toLowerCase().includes(search)) ||
-                    (r.provaTitulo && r.provaTitulo.toLowerCase().includes(search)) ||
-                    (r.alunoTurma && r.alunoTurma.toLowerCase().includes(search)) ||
-                    (r.alunoMatricula && r.alunoMatricula.toLowerCase().includes(search));
 
-                // 🔥 FILTRO DE STATUS CORRIGIDO
-                let matchStatus = true;
-                
-                // Verificar se é cancelada
-                const isCancelada = (r.nota === 0 && r.status === 'pendente') || 
-                                    r.cancelada === true || 
-                                    r.motivoCancelamento;
-                
-                if (status !== 'todos') {
-                    if (status === 'aprovado') {
-                        matchStatus = !isCancelada && r.nota && r.nota >= 7 && r.notaLiberada === true;
-                    } else if (status === 'reprovado') {
-                        matchStatus = !isCancelada && r.nota && r.nota < 7 && r.notaLiberada === true;
-                    } else if (status === 'pendente') {
-                        // AGUARDANDO CORREÇÃO = tem nota E notaLiberada false
-                        matchStatus = !isCancelada && r.nota !== null && r.nota !== undefined && r.notaLiberada === false;
-                    } else if (status === 'cancelado') {
-                        matchStatus = isCancelada;
-                    }
-                }
 
-                // Filtro de período
-                let matchPeriodo = true;
-                if (periodo !== 'todos') {
-                    const dataR = new Date(r.dataRealizacao || r.createdAt);
-                    if (periodo === 'hoje') {
-                        matchPeriodo = dataR.toDateString() === agora.toDateString();
-                    } else if (periodo === 'semana') {
-                        const umaSemana = new Date(agora - 7 * 24 * 60 * 60 * 1000);
-                        matchPeriodo = dataR >= umaSemana;
-                    } else if (periodo === 'mes') {
-                        const umMes = new Date(agora);
-                        umMes.setMonth(umMes.getMonth() - 1);
-                        matchPeriodo = dataR >= umMes;
-                    }
-                }
 
-                return matchSearch && matchStatus && matchPeriodo;
-            });
-
-            this.paginaAtual = 1;
-            this.atualizarTabelaPaginada();
-            if (typeof this.atualizarContadoresCards === 'function') {
-                this.atualizarContadoresCards();
-            }
-        },
-
-        ordenarResultados() {
-            if (!this.resultadosFiltrados) return;
-
-            const ordenacao = document.getElementById('filtroOrdenacao')?.value || 'data_desc';
-
-            switch(ordenacao) {
-                case 'data_desc':
-                    this.resultadosFiltrados.sort((a, b) => new Date(b.dataRealizacao) - new Date(a.dataRealizacao));
-                    break;
-                case 'data_asc':
-                    this.resultadosFiltrados.sort((a, b) => new Date(a.dataRealizacao) - new Date(b.dataRealizacao));
-                    break;
-                case 'nome_asc':
-                    this.resultadosFiltrados.sort((a, b) => a.alunoNome.localeCompare(b.alunoNome));
-                    break;
-                case 'nome_desc':
-                    this.resultadosFiltrados.sort((a, b) => b.alunoNome.localeCompare(a.alunoNome));
-                    break;
-                case 'nota_desc':
-                    this.resultadosFiltrados.sort((a, b) => (b.nota || 0) - (a.nota || 0));
-                    break;
-                case 'nota_asc':
-                    this.resultadosFiltrados.sort((a, b) => (a.nota || 0) - (b.nota || 0));
-                    break;
-            }
-
-            this.paginaAtual = 1;
-            this.atualizarTabelaPaginada();
-        },
-
-        filtrarPorStatus(status) {
-            const select = document.getElementById('filtroStatus');
-            if (select) {
-                select.value = status;
-                this.filtrarTabelaResultados();
-            }
-        },
-
-        // ============ FILTRAR POR STATUS (ADMIN) ============
-        filtrarPorStatusAdmin(status) {
-            const select = document.getElementById('filtroStatusAdmin');
-            if (select) {
-                select.value = status;
-                this.filtrarTabelaResultados();
-            }
-        },
-
-        limparFiltros() {
-            document.getElementById('searchResultados').value = '';
-            document.getElementById('filtroStatus').value = 'todos';
-            document.getElementById('filtroPeriodo').value = 'todos';
-            document.getElementById('filtroOrdenacao').value = 'data_desc';
-            this.filtrarTabelaResultados();
-        },
-
-        // ============ LIMPAR FILTROS (ADMIN) ============
-        limparFiltrosAdmin() {
-            document.getElementById('searchResultados').value = '';
-            document.getElementById('filtroStatusAdmin').value = 'todos';
-            document.getElementById('filtroPeriodo').value = 'todos';
-            document.getElementById('filtroOrdenacao').value = 'data_desc';
-            this.filtrarTabelaResultados();
-        },
 
         paginaAnterior() {
             if (this.paginaAtual > 1) {
@@ -3015,6 +2727,648 @@
                 this.atualizarTabelaPaginada();
             }
         },
+
+        // ============================================================================
+        // 🆕 FILTROS AVANÇADOS DE RESULTADOS
+        // Professor, turma, prova, disciplina, status, tipo de nota, liberação,
+        // período (com datas), faixa de nota e ordenação. As listas se filtram entre si
+        // (ex.: escolher um professor mostra só as turmas/provas dele) e os filtros
+        // ficam salvos enquanto a aba do navegador estiver aberta.
+        // ============================================================================
+
+        rfEsc(t) {
+            return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        },
+
+        rfNorm(t) {
+            return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+        },
+
+        rfId(v) {
+            if (!v) return '';
+            if (typeof v === 'object') return String(v._id || v.id || '');
+            return String(v);
+        },
+
+        // Lê professor/disciplina/turma de uma prova (aceita vários formatos de API)
+        rfInfoProva(p) {
+            if (!p || typeof p !== 'object') return {};
+            const prof = p.professor || p.professorId || p.criadoPor || p.autor || p.usuario || null;
+            const profObj = prof && typeof prof === 'object' ? prof : null;
+            let turma = '';
+            if (p.turma && typeof p.turma === 'object') turma = p.turma.nome || '';
+            else if (p.turmaNome) turma = p.turmaNome;
+            else if (Array.isArray(p.turmas)) turma = p.turmas.map(t => (t && typeof t === 'object') ? t.nome : '').filter(Boolean).join(', ');
+            return {
+                professorId: profObj ? this.rfId(profObj) : (typeof prof === 'string' ? prof : ''),
+                professorNome: p.professorNome || (profObj && (profObj.nome || profObj.name)) || p.criadoPorNome || '',
+                disciplina: p.disciplina && typeof p.disciplina === 'object' ? (p.disciplina.nome || '') : (p.disciplina || ''),
+                turma
+            };
+        },
+
+        // Busca a lista de provas UMA vez para descobrir o professor de cada prova
+        // (só se os resultados não trouxerem essa informação)
+        async rfCarregarProvas() {
+            if (this.rfProvasMap) return this.rfProvasMap;
+            const token = localStorage.getItem('auth_token');
+            for (const url of ['/api/admin/provas', '/api/provas']) {
+                try {
+                    const ctrl = new AbortController();
+                    const timer = setTimeout(() => ctrl.abort(), 4000);
+                    const resp = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` }, signal: ctrl.signal });
+                    clearTimeout(timer);
+                    if (!resp.ok) continue;
+                    const data = await resp.json();
+                    const lista = Array.isArray(data) ? data
+                        : (data.provas || (data.data && (data.data.provas || (Array.isArray(data.data) ? data.data : null))) || []);
+                    if (!Array.isArray(lista) || lista.length === 0) continue;
+                    const mapa = new Map();
+                    lista.forEach(p => {
+                        const info = this.rfInfoProva(p);
+                        [p._id, p.id].filter(Boolean).forEach(id => mapa.set(String(id), info));
+                    });
+                    this.rfProvasMap = mapa;
+                    return mapa;
+                } catch (e) { /* tenta a próxima rota */ }
+            }
+            this.rfProvasMap = new Map();
+            return this.rfProvasMap;
+        },
+
+        // Completa professor/disciplina/turma de cada resultado (não apaga o que já existe)
+        rfAplicarEnriquecimento(lista) {
+            if (!Array.isArray(lista)) return;
+            const mapa = this.rfProvasMap || new Map();
+            lista.forEach(r => {
+                if (!r || r.__rfOk) return;
+                if (r.professorId && typeof r.professorId === 'object') {
+                    r.professorNome = r.professorNome || r.professorId.nome || '';
+                    r.professorId = this.rfId(r.professorId);
+                }
+                const prova = r.prova && typeof r.prova === 'object' ? this.rfInfoProva(r.prova) : {};
+                const daLista = mapa.get(this.rfId(r.provaId)) || {};
+                r.professorNome = r.professorNome || prova.professorNome || daLista.professorNome || '';
+                r.professorId = this.rfId(r.professorId) || prova.professorId || daLista.professorId || '';
+                r.disciplina = r.disciplina || r.provaDisciplina || prova.disciplina || daLista.disciplina || '';
+                r.alunoTurma = r.alunoTurma || r.turmaNome || prova.turma || daLista.turma || '';
+                if (mapa.size || r.professorNome) r.__rfOk = true;
+            });
+        },
+
+        async rfPrepararDados(lista) {
+            const faltaProfessor = lista.some(r => !r.professorNome);
+            if (faltaProfessor) await this.rfCarregarProvas();
+            this.rfAplicarEnriquecimento(lista);
+        },
+
+        // Situação ÚNICA usada pelos filtros E pelos cards (antes cada um contava de um jeito)
+        rfStatusDe(r) {
+            const cancelada = r.cancelada === true || !!r.motivoCancelamento || (r.nota === 0 && r.status === 'pendente');
+            if (cancelada) return 'cancelado';
+            const temNota = r.nota !== null && r.nota !== undefined && r.nota !== '';
+            if (!temNota || r.notaLiberada === false) return 'pendente';
+            return Number(r.nota) >= 7 ? 'aprovado' : 'reprovado';
+        },
+
+        rfChaves(r) {
+            const provaId = this.rfId(r.provaId);
+            return {
+                professor: r.professorId || (r.professorNome ? 'nome:' + r.professorNome : ''),
+                turma: r.alunoTurma || '',
+                prova: provaId || (r.provaTitulo ? 'titulo:' + r.provaTitulo : ''),
+                disciplina: r.disciplina || ''
+            };
+        },
+
+        rfLerFiltros() {
+            const v = (id) => { const el = document.getElementById(id); return el ? String(el.value || '').trim() : ''; };
+            return {
+                busca: v('searchResultados'),
+                professor: v('filtroProfessor'),
+                turma: v('filtroTurma'),
+                prova: v('filtroProva'),
+                disciplina: v('filtroDisciplina'),
+                status: v('filtroStatusAdmin') || 'todos',
+                tipoNota: v('filtroTipoNota'),
+                liberacao: v('filtroLiberacao'),
+                periodo: v('filtroPeriodo') || 'todos',
+                dataIni: v('filtroDataIni'),
+                dataFim: v('filtroDataFim'),
+                notaMin: v('filtroNotaMin'),
+                notaMax: v('filtroNotaMax'),
+                ordenacao: v('filtroOrdenacao') || 'data_desc'
+            };
+        },
+
+        // ignorar: nome de um filtro que NÃO deve ser aplicado (para montar as listas e os cards)
+        rfPassa(r, f, ignorar) {
+            const k = this.rfChaves(r);
+            if (ignorar !== 'professor' && f.professor && k.professor !== f.professor) return false;
+            if (ignorar !== 'turma' && f.turma && k.turma !== f.turma) return false;
+            if (ignorar !== 'prova' && f.prova && k.prova !== f.prova) return false;
+            if (ignorar !== 'disciplina' && f.disciplina && k.disciplina !== f.disciplina) return false;
+            if (ignorar !== 'status' && f.status && f.status !== 'todos' && this.rfStatusDe(r) !== f.status) return false;
+
+            if (f.tipoNota) {
+                const manual = r.tipoNota === 'manual' || (r.notaManual !== null && r.notaManual !== undefined);
+                if (f.tipoNota === 'manual' && !manual) return false;
+                if (f.tipoNota === 'automatica' && manual) return false;
+            }
+            if (f.liberacao) {
+                const liberada = r.notaLiberada === true;
+                if (f.liberacao === 'liberada' && !liberada) return false;
+                if (f.liberacao === 'nao_liberada' && liberada) return false;
+            }
+
+            if (f.busca) {
+                const termo = this.rfNorm(f.busca);
+                const alvo = this.rfNorm([r.alunoNome, r.alunoEmail, r.alunoMatricula, r.alunoTurma, r.provaTitulo, r.professorNome, r.disciplina].join(' '));
+                if (!termo.split(/\s+/).every(p => alvo.includes(p))) return false;
+            }
+
+            const data = new Date(r.dataRealizacao || r.createdAt);
+            const dataOk = !isNaN(data);
+            if (f.periodo && f.periodo !== 'todos') {
+                if (!dataOk) return false;
+                const agora = new Date();
+                const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
+                let inicio = null;
+                if (f.periodo === 'hoje') inicio = hoje;
+                else if (f.periodo === 'semana') inicio = new Date(hoje.getTime() - 6 * 86400000);
+                else if (f.periodo === 'mes') inicio = new Date(hoje.getTime() - 29 * 86400000);
+                else if (f.periodo === 'bimestre') inicio = new Date(hoje.getTime() - 59 * 86400000);
+                else if (f.periodo === 'ano') inicio = new Date(agora.getFullYear(), 0, 1);
+                if (inicio && data < inicio) return false;
+            }
+            if (f.dataIni) {
+                const ini = new Date(f.dataIni + 'T00:00:00');
+                if (!dataOk || data < ini) return false;
+            }
+            if (f.dataFim) {
+                const fim = new Date(f.dataFim + 'T23:59:59');
+                if (!dataOk || data > fim) return false;
+            }
+
+            if (f.notaMin !== '' || f.notaMax !== '') {
+                const temNota = r.nota !== null && r.nota !== undefined && r.nota !== '';
+                if (!temNota) return false;
+                const n = Number(r.nota);
+                if (f.notaMin !== '' && n < Number(f.notaMin)) return false;
+                if (f.notaMax !== '' && n > Number(f.notaMax)) return false;
+            }
+            return true;
+        },
+
+        rfOrdenar(lista, ordem) {
+            const txt = (a, b) => String(a || '').localeCompare(String(b || ''), 'pt-BR', { sensitivity: 'base' });
+            const data = (r) => new Date(r.dataRealizacao || r.createdAt || 0).getTime() || 0;
+            const nota = (r) => (r.nota === null || r.nota === undefined || r.nota === '') ? -1 : Number(r.nota);
+            const regras = {
+                data_desc: (a, b) => data(b) - data(a),
+                data_asc: (a, b) => data(a) - data(b),
+                nome_asc: (a, b) => txt(a.alunoNome, b.alunoNome),
+                nome_desc: (a, b) => txt(b.alunoNome, a.alunoNome),
+                nota_desc: (a, b) => nota(b) - nota(a),
+                nota_asc: (a, b) => nota(a) - nota(b),
+                prova_asc: (a, b) => txt(a.provaTitulo, b.provaTitulo) || txt(a.alunoNome, b.alunoNome),
+                turma_asc: (a, b) => txt(a.alunoTurma, b.alunoTurma) || txt(a.alunoNome, b.alunoNome),
+                professor_asc: (a, b) => txt(a.professorNome, b.professorNome) || txt(a.provaTitulo, b.provaTitulo)
+            };
+            return lista.slice().sort(regras[ordem] || regras.data_desc);
+        },
+
+        // HTML do bloco de filtros (entra no lugar do antigo "filters-card")
+        rfRenderFiltros() {
+            const sel = (id, icone, rotulo, opcoes, extra = '') => `
+                <div class="rf-group" ${extra}>
+                    <label for="${id}"><i class="fas ${icone}"></i> ${rotulo}</label>
+                    <select id="${id}" class="rf-input">${opcoes}</select>
+                </div>`;
+            return `
+            <div class="rf-card filters-card">
+                <div class="rf-topo">
+                    <div class="rf-titulo"><i class="fas fa-sliders-h"></i> Filtros
+                        <span class="rf-contagem" id="rfContagem" hidden></span>
+                    </div>
+                    <div class="rf-resumo" id="rfResumo"></div>
+                </div>
+
+                <div class="rf-grid">
+                    <div class="rf-group rf-busca">
+                        <label for="searchResultados"><i class="fas fa-search"></i> Buscar</label>
+                        <input type="search" id="searchResultados" class="rf-input" autocomplete="off"
+                            placeholder="Aluno, matrícula, prova, professor...">
+                    </div>
+                    ${sel('filtroProfessor', 'fa-chalkboard-teacher', 'Professor', '<option value="">Todos os professores</option>')}
+                    ${sel('filtroTurma', 'fa-users', 'Turma', '<option value="">Todas as turmas</option>')}
+                    ${sel('filtroProva', 'fa-file-alt', 'Prova', '<option value="">Todas as provas</option>')}
+                    ${sel('filtroStatusAdmin', 'fa-filter', 'Status', `
+                        <option value="todos">Todos os status</option>
+                        <option value="aprovado">✅ Aprovados (≥7)</option>
+                        <option value="reprovado">❌ Reprovados (&lt;7)</option>
+                        <option value="pendente">⏳ Aguardando correção/liberação</option>
+                        <option value="cancelado">🚫 Cancelados</option>`)}
+                    ${sel('filtroPeriodo', 'fa-calendar', 'Período', `
+                        <option value="todos">Todo o período</option>
+                        <option value="hoje">Hoje</option>
+                        <option value="semana">Últimos 7 dias</option>
+                        <option value="mes">Últimos 30 dias</option>
+                        <option value="bimestre">Últimos 60 dias</option>
+                        <option value="ano">Este ano</option>`)}
+                    ${sel('filtroOrdenacao', 'fa-sort', 'Ordenar por', `
+                        <option value="data_desc">Mais recentes</option>
+                        <option value="data_asc">Mais antigos</option>
+                        <option value="nome_asc">Aluno (A-Z)</option>
+                        <option value="nome_desc">Aluno (Z-A)</option>
+                        <option value="nota_desc">Maior nota</option>
+                        <option value="nota_asc">Menor nota</option>
+                        <option value="prova_asc">Prova (A-Z)</option>
+                        <option value="turma_asc">Turma (A-Z)</option>
+                        <option value="professor_asc">Professor (A-Z)</option>`)}
+                </div>
+
+                <div class="rf-mais" id="rfMais" hidden>
+                    <div class="rf-grid">
+                        ${sel('filtroDisciplina', 'fa-book', 'Disciplina', '<option value="">Todas as disciplinas</option>', 'id="rfGrupoDisciplina"')}
+                        ${sel('filtroTipoNota', 'fa-pen', 'Tipo de nota', `
+                            <option value="">Todas</option>
+                            <option value="automatica">💻 Automática (online)</option>
+                            <option value="manual">📝 Manual (impressa)</option>`)}
+                        ${sel('filtroLiberacao', 'fa-lock-open', 'Liberação', `
+                            <option value="">Todas</option>
+                            <option value="liberada">🔓 Nota liberada</option>
+                            <option value="nao_liberada">🔒 Não liberada</option>`)}
+                        <div class="rf-group">
+                            <label><i class="fas fa-calendar-alt"></i> Datas (de / até)</label>
+                            <div class="rf-par">
+                                <input type="date" id="filtroDataIni" class="rf-input" aria-label="Data inicial">
+                                <input type="date" id="filtroDataFim" class="rf-input" aria-label="Data final">
+                            </div>
+                        </div>
+                        <div class="rf-group">
+                            <label><i class="fas fa-star-half-alt"></i> Nota (mín / máx)</label>
+                            <div class="rf-par">
+                                <input type="number" id="filtroNotaMin" class="rf-input" min="0" max="10" step="0.1" placeholder="0" inputmode="decimal" aria-label="Nota mínima">
+                                <input type="number" id="filtroNotaMax" class="rf-input" min="0" max="10" step="0.1" placeholder="10" inputmode="decimal" aria-label="Nota máxima">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="rf-rodape">
+                    <div class="rf-chips" id="rfChips"></div>
+                    <div class="rf-botoes">
+                        <button type="button" class="rf-btn" id="rfBtnMais" aria-expanded="false" aria-controls="rfMais">
+                            <i class="fas fa-plus"></i> <span>Mais filtros</span>
+                        </button>
+                        <button type="button" class="rf-btn rf-btn-limpar btn-clear-filters" id="rfBtnLimpar">
+                            <i class="fas fa-eraser"></i> Limpar
+                        </button>
+                    </div>
+                </div>
+            </div>
+            <style>
+                .rf-card { background: #fff; border-radius: 16px; padding: 18px 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.05); margin-bottom: 20px; }
+                .rf-topo { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+                .rf-titulo { font-weight: 600; color: #374151; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+                .rf-contagem { background: #4f46e5; color: #fff; border-radius: 999px; font-size: 11px; padding: 2px 8px; font-weight: 600; }
+                .rf-resumo { font-size: 13px; color: #6b7280; }
+                .rf-resumo strong { color: #111827; }
+                .rf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+                .rf-busca { grid-column: span 2; }
+                .rf-group { display: flex; flex-direction: column; min-width: 0; }
+                .rf-group label { font-size: 12px; color: #6b7280; margin-bottom: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+                .rf-input { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #dee2e6; border-radius: 8px; font-size: 13px; background: #fff; color: #111827; height: 38px; box-sizing: border-box; }
+                .rf-input:focus { outline: none; border-color: #6366f1; box-shadow: 0 0 0 3px rgba(99,102,241,0.15); }
+                .rf-input.rf-ativo { border-color: #6366f1; background: #eef2ff; }
+                .rf-input:disabled { background: #f3f4f6; color: #9ca3af; }
+                .rf-par { display: flex; gap: 6px; }
+                .rf-mais { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #e5e7eb; }
+                .rf-rodape { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+                .rf-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 0; }
+                .rf-chip { display: inline-flex; align-items: center; gap: 6px; background: #eef2ff; color: #3730a3; border: 1px solid #c7d2fe; border-radius: 999px; padding: 4px 6px 4px 10px; font-size: 12px; max-width: 260px; }
+                .rf-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+                .rf-chip button { border: none; background: #c7d2fe; color: #3730a3; width: 20px; height: 20px; border-radius: 50%; cursor: pointer; font-size: 12px; line-height: 1; flex-shrink: 0; }
+                .rf-chip button:hover { background: #a5b4fc; }
+                .rf-botoes { display: flex; gap: 8px; margin-left: auto; }
+                .rf-btn { padding: 8px 14px; background: #f3f4f6; color: #374151; border: 1px solid #e5e7eb; border-radius: 8px; cursor: pointer; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; height: 38px; white-space: nowrap; }
+                .rf-btn:hover { background: #e5e7eb; }
+                .rf-btn-limpar { background: #6c757d; color: #fff; border-color: #6c757d; }
+                .rf-btn-limpar:hover { background: #5a6268; }
+                @media (max-width: 600px) {
+                    .rf-card { padding: 14px; }
+                    .rf-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
+                    .rf-busca { grid-column: 1 / -1; }
+                    .rf-input { font-size: 16px; height: 42px; } /* evita zoom no iPhone */
+                    .rf-botoes { width: 100%; }
+                    .rf-botoes .rf-btn { flex: 1; justify-content: center; height: 42px; }
+                }
+            </style>`;
+        },
+
+        // Monta as opções de professor/turma/prova/disciplina com a contagem de resultados.
+        // Cada lista considera os OUTROS filtros (ex.: com um professor escolhido, só aparecem as turmas dele).
+        rfAtualizarOpcoes(f) {
+            const todos = this.resultadosCompletos || [];
+            const campos = [
+                { campo: 'professor', id: 'filtroProfessor', todos: 'Todos os professores', vazio: 'Sem dados de professor', rotulo: r => r.professorNome || 'Professor não identificado' },
+                { campo: 'turma', id: 'filtroTurma', todos: 'Todas as turmas', vazio: 'Sem turmas', rotulo: r => r.alunoTurma },
+                { campo: 'prova', id: 'filtroProva', todos: 'Todas as provas', vazio: 'Sem provas', rotulo: r => r.provaTitulo || 'Prova' },
+                { campo: 'disciplina', id: 'filtroDisciplina', todos: 'Todas as disciplinas', vazio: 'Sem disciplinas', rotulo: r => r.disciplina }
+            ];
+            campos.forEach(c => {
+                const select = document.getElementById(c.id);
+                if (!select) return;
+                const existe = todos.some(r => this.rfChaves(r)[c.campo]);
+                const mapa = new Map();
+                todos.forEach(r => {
+                    const chave = this.rfChaves(r)[c.campo];
+                    if (!chave) return;
+                    if (!mapa.has(chave)) mapa.set(chave, { rotulo: c.rotulo(r) || chave, n: 0 });
+                    if (this.rfPassa(r, f, c.campo)) mapa.get(chave).n++;
+                });
+                const atual = f[c.campo] || '';
+                const itens = [...mapa.entries()]
+                    .filter(([chave, info]) => info.n > 0 || chave === atual)
+                    .sort((a, b) => a[1].rotulo.localeCompare(b[1].rotulo, 'pt-BR', { sensitivity: 'base' }));
+                let html = `<option value="">${existe ? c.todos : c.vazio}</option>`;
+                itens.forEach(([chave, info]) => {
+                    html += `<option value="${this.rfEsc(chave)}"${chave === atual ? ' selected' : ''}>${this.rfEsc(info.rotulo)} (${info.n})</option>`;
+                });
+                select.innerHTML = html;
+                select.value = atual;
+                select.disabled = !existe;
+                if (c.campo === 'disciplina') {
+                    const grupo = document.getElementById('rfGrupoDisciplina');
+                    if (grupo) grupo.style.display = existe ? '' : 'none';
+                }
+                if (c.campo === 'professor') {
+                    select.title = existe ? '' : 'Os resultados não trazem o professor da prova';
+                }
+            });
+        },
+
+        rfRotulos() {
+            return {
+                busca: 'Busca', professor: 'Professor', turma: 'Turma', prova: 'Prova', disciplina: 'Disciplina',
+                status: 'Status', tipoNota: 'Tipo de nota', liberacao: 'Liberação', periodo: 'Período',
+                dataIni: 'De', dataFim: 'Até', notaMin: 'Nota mín.', notaMax: 'Nota máx.'
+            };
+        },
+
+        // Texto legível de um filtro ativo (usa o texto da opção escolhida no select)
+        rfTextoDe(campo, f) {
+            const ids = {
+                busca: 'searchResultados', professor: 'filtroProfessor', turma: 'filtroTurma', prova: 'filtroProva',
+                disciplina: 'filtroDisciplina', status: 'filtroStatusAdmin', tipoNota: 'filtroTipoNota',
+                liberacao: 'filtroLiberacao', periodo: 'filtroPeriodo', dataIni: 'filtroDataIni', dataFim: 'filtroDataFim',
+                notaMin: 'filtroNotaMin', notaMax: 'filtroNotaMax'
+            };
+            const el = document.getElementById(ids[campo]);
+            if (el && el.tagName === 'SELECT' && el.selectedOptions[0]) {
+                return el.selectedOptions[0].textContent.replace(/\s*\(\d+\)\s*$/, '').trim();
+            }
+            if (campo === 'dataIni' || campo === 'dataFim') {
+                const [a, m, d] = String(f[campo]).split('-');
+                return d ? `${d}/${m}/${a}` : f[campo];
+            }
+            return f[campo];
+        },
+
+        rfAtivos(f) {
+            const vazio = { status: 'todos', periodo: 'todos' };
+            return Object.keys(this.rfRotulos()).filter(c => f[c] !== undefined && f[c] !== '' && f[c] !== vazio[c]);
+        },
+
+        // Descrição dos filtros (usada também no PDF)
+        rfDescreverFiltros() {
+            const f = this.rfLerFiltros();
+            const rot = this.rfRotulos();
+            const ativos = this.rfAtivos(f);
+            if (!ativos.length) return 'Nenhum (todos os resultados)';
+            return ativos.map(c => `${rot[c]}: ${this.rfTextoDe(c, f)}`).join(' • ');
+        },
+
+        rfRenderChips(f) {
+            const box = document.getElementById('rfChips');
+            const rot = this.rfRotulos();
+            const ativos = this.rfAtivos(f);
+            if (box) {
+                box.innerHTML = ativos.map(c => `
+                    <span class="rf-chip"><span>${this.rfEsc(rot[c])}: <strong>${this.rfEsc(this.rfTextoDe(c, f))}</strong></span>
+                        <button type="button" data-rf-limpar="${c}" aria-label="Remover filtro ${this.rfEsc(rot[c])}">✕</button>
+                    </span>`).join('');
+            }
+            const cont = document.getElementById('rfContagem');
+            if (cont) {
+                cont.hidden = ativos.length === 0;
+                cont.textContent = ativos.length === 1 ? '1 ativo' : `${ativos.length} ativos`;
+            }
+            const resumo = document.getElementById('rfResumo');
+            if (resumo) {
+                const total = (this.resultadosCompletos || []).length;
+                const n = (this.resultadosFiltrados || []).length;
+                resumo.innerHTML = ativos.length ? `Mostrando <strong>${n}</strong> de ${total} resultados` : `<strong>${total}</strong> resultados`;
+            }
+            // destaca os campos que estão filtrando
+            const mapaIds = {
+                searchResultados: 'busca', filtroProfessor: 'professor', filtroTurma: 'turma', filtroProva: 'prova',
+                filtroDisciplina: 'disciplina', filtroStatusAdmin: 'status', filtroTipoNota: 'tipoNota', filtroLiberacao: 'liberacao',
+                filtroPeriodo: 'periodo', filtroDataIni: 'dataIni', filtroDataFim: 'dataFim', filtroNotaMin: 'notaMin', filtroNotaMax: 'notaMax'
+            };
+            Object.entries(mapaIds).forEach(([id, campo]) => {
+                const el = document.getElementById(id);
+                if (el) el.classList.toggle('rf-ativo', ativos.includes(campo));
+            });
+        },
+
+        rfChaveStorage() {
+            return 'rf-resultados-admin';
+        },
+
+        rfSalvar(f) {
+            try { sessionStorage.setItem(this.rfChaveStorage(), JSON.stringify(f)); } catch (e) { /* sem storage */ }
+        },
+
+        rfCarregarSalvos() {
+            try { return JSON.parse(sessionStorage.getItem(this.rfChaveStorage()) || 'null'); } catch (e) { return null; }
+        },
+
+        rfEscreverFiltros(f) {
+            const ids = {
+                busca: 'searchResultados', professor: 'filtroProfessor', turma: 'filtroTurma', prova: 'filtroProva',
+                disciplina: 'filtroDisciplina', status: 'filtroStatusAdmin', tipoNota: 'filtroTipoNota',
+                liberacao: 'filtroLiberacao', periodo: 'filtroPeriodo', dataIni: 'filtroDataIni', dataFim: 'filtroDataFim',
+                notaMin: 'filtroNotaMin', notaMax: 'filtroNotaMax', ordenacao: 'filtroOrdenacao'
+            };
+            Object.entries(ids).forEach(([campo, id]) => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                const padrao = campo === 'status' || campo === 'periodo' ? 'todos' : campo === 'ordenacao' ? 'data_desc' : '';
+                el.value = f && f[campo] !== undefined ? f[campo] : padrao;
+                if (el.tagName === 'SELECT' && el.selectedIndex === -1) el.value = padrao;
+            });
+        },
+
+        rfAbrirMais(abrir) {
+            const painel = document.getElementById('rfMais');
+            const btn = document.getElementById('rfBtnMais');
+            if (!painel || !btn) return;
+            painel.hidden = !abrir;
+            btn.setAttribute('aria-expanded', String(abrir));
+            btn.querySelector('i').className = abrir ? 'fas fa-minus' : 'fas fa-plus';
+            btn.querySelector('span').textContent = abrir ? 'Menos filtros' : 'Mais filtros';
+        },
+
+        // Liga os eventos dos filtros (chamado depois de desenhar a tela)
+        rfBind() {
+            const card = document.querySelector('.rf-card');
+            if (!card || card.__rfLigado) return;
+            card.__rfLigado = true;
+
+            let timer = null;
+            card.addEventListener('input', (e) => {
+                if (!e.target.matches('#searchResultados, #filtroNotaMin, #filtroNotaMax')) return;
+                clearTimeout(timer);
+                timer = setTimeout(() => this.filtrarTabelaResultados(), 250);
+            });
+            card.addEventListener('change', (e) => {
+                if (!e.target.matches('select, input[type="date"], input[type="number"]')) return;
+                // escolher datas exatas substitui o período rápido (e vice-versa)
+                if (e.target.matches('#filtroDataIni, #filtroDataFim') && e.target.value) {
+                    const p = document.getElementById('filtroPeriodo'); if (p) p.value = 'todos';
+                }
+                if (e.target.id === 'filtroPeriodo' && e.target.value !== 'todos') {
+                    ['filtroDataIni', 'filtroDataFim'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+                }
+                // trocou o professor: turma/prova que não são dele deixam de valer
+                if (e.target.id === 'filtroProfessor') {
+                    const f = this.rfLerFiltros();
+                    ['turma', 'prova'].forEach(campo => {
+                        if (!f[campo]) return;
+                        const ok = (this.resultadosCompletos || []).some(r => this.rfChaves(r)[campo] === f[campo] && this.rfPassa(r, f, campo));
+                        if (!ok) document.getElementById(campo === 'turma' ? 'filtroTurma' : 'filtroProva').value = '';
+                    });
+                }
+                this.filtrarTabelaResultados();
+            });
+            card.addEventListener('click', (e) => {
+                const chip = e.target.closest('[data-rf-limpar]');
+                if (chip) {
+                    const f = this.rfLerFiltros();
+                    const campo = chip.getAttribute('data-rf-limpar');
+                    f[campo] = campo === 'status' || campo === 'periodo' ? 'todos' : '';
+                    this.rfAtualizarOpcoes(f);
+                    this.rfEscreverFiltros(f);
+                    this.filtrarTabelaResultados();
+                    return;
+                }
+                if (e.target.closest('#rfBtnMais')) {
+                    this.rfAbrirMais(document.getElementById('rfMais').hidden);
+                    return;
+                }
+                if (e.target.closest('#rfBtnLimpar')) this.limparFiltrosAdmin();
+            });
+
+            // restaura os filtros da última visita (nesta aba)
+            const salvos = this.rfCarregarSalvos();
+            if (salvos) {
+                this.rfAtualizarOpcoes(salvos);
+                this.rfEscreverFiltros(salvos);
+                const avancados = ['disciplina', 'tipoNota', 'liberacao', 'dataIni', 'dataFim', 'notaMin', 'notaMax'];
+                if (avancados.some(c => salvos[c])) this.rfAbrirMais(true);
+            }
+        },
+
+        configurarEventosResultados() {
+            this.rfBind();
+        },
+
+        // ============ FILTRAR TABELA DE RESULTADOS (TODOS OS FILTROS) ============
+        filtrarTabelaResultados() {
+            if (!this.resultadosCompletos) return;
+            this.rfAplicarEnriquecimento(this.resultadosCompletos);
+
+            const f = this.rfLerFiltros();
+            this.rfSalvar(f);
+
+            const filtrados = this.resultadosCompletos.filter(r => this.rfPassa(r, f));
+            this.resultadosFiltrados = this.rfOrdenar(filtrados, f.ordenacao);
+            // cards mostram os números dos filtros atuais, sem o status (para não zerarem os outros cards)
+            this.resultadosBaseCards = this.resultadosCompletos.filter(r => this.rfPassa(r, f, 'status'));
+
+            this.rfAtualizarOpcoes(f);
+            this.rfRenderChips(f);
+
+            this.paginaAtual = 1;
+            this.atualizarTabelaPaginada();
+            if (typeof this.atualizarContadoresCards === 'function') this.atualizarContadoresCards();
+        },
+
+        ordenarResultados() {
+            this.filtrarTabelaResultados();
+        },
+
+        filtrarPorStatus(status) {
+            this.filtrarPorStatusAdmin(status);
+        },
+
+        filtrarPorStatusAdmin(status) {
+            const select = document.getElementById('filtroStatusAdmin');
+            if (select) {
+                select.value = status;
+                this.filtrarTabelaResultados();
+                const tabela = document.querySelector('.table-container');
+                if (tabela && window.matchMedia('(max-width: 768px)').matches) tabela.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        },
+
+        limparFiltros() {
+            this.limparFiltrosAdmin();
+        },
+
+        limparFiltrosAdmin() {
+            const f = { status: 'todos', periodo: 'todos', ordenacao: 'data_desc' };
+            this.rfAtualizarOpcoes(f);
+            this.rfEscreverFiltros(f);
+            this.filtrarTabelaResultados();
+        },
+
+        // ============ CARDS (respeitam os filtros, exceto o de status) ============
+        atualizarContadoresCards() {
+            if (!this.resultadosCompletos) return;
+            const resultados = this.resultadosBaseCards || this.resultadosCompletos;
+
+            const cont = { aprovado: 0, reprovado: 0, pendente: 0, cancelado: 0 };
+            resultados.forEach(r => { cont[this.rfStatusDe(r)]++; });
+
+            const statsNumbers = document.querySelectorAll('.stat-number');
+            if (statsNumbers.length >= 4) {
+                statsNumbers[0].textContent = resultados.length;
+                statsNumbers[1].textContent = cont.aprovado;
+                statsNumbers[2].textContent = cont.reprovado;
+                statsNumbers[3].textContent = cont.pendente;
+                if (statsNumbers[4]) statsNumbers[4].textContent = cont.cancelado;
+            }
+
+            const validas = resultados.filter(r => ['aprovado', 'reprovado'].includes(this.rfStatusDe(r))).map(r => Number(r.nota));
+            const mediaGeral = validas.length ? (validas.reduce((a, b) => a + b, 0) / validas.length).toFixed(2) : '0.00';
+            const taxaAprovacao = validas.length ? Math.round((cont.aprovado / validas.length) * 100) : 0;
+
+            const mediaElement = document.querySelector('.stat-card.danger .stat-details span:last-child');
+            if (mediaElement) mediaElement.innerHTML = `<i class="fas fa-chart-line"></i> Média: ${mediaGeral}`;
+            const taxaElement = document.querySelector('.stat-card.success .stat-details span:last-child');
+            if (taxaElement) taxaElement.innerHTML = `<i class="fas fa-percent"></i> ${taxaAprovacao}%`;
+
+            const totalAlunos = new Set(resultados.map(r => r.alunoId)).size;
+            const totalProvas = new Set(resultados.map(r => this.rfId(r.provaId))).size;
+            const alunosElement = document.querySelector('.stat-card.primary .stat-details span:first-child');
+            const provasElement = document.querySelector('.stat-card.primary .stat-details span:last-child');
+            if (alunosElement) alunosElement.innerHTML = `<i class="fas fa-users"></i> ${totalAlunos} alunos`;
+            if (provasElement) provasElement.innerHTML = `<i class="fas fa-tasks"></i> ${totalProvas} provas`;
+        },
+
 
         renderSemResultados() {
             return `

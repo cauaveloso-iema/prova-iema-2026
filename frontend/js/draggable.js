@@ -410,13 +410,55 @@
         }, 120);
     });
 
+    // ------------------------------------------------------------------
+    // 🆕 Celular: com uma janela aberta (chat ou painel = html.fw-sheet-open),
+    // TODOS os botões flutuantes somem — inclusive o VLibras, que tem z-index enorme
+    // e fica por cima de tudo. Este arquivo sabe exatamente qual elemento do VLibras
+    // está fixo na tela (w.el), então esconde o elemento certo.
+    // ------------------------------------------------------------------
+    const OCULTO = 'data-fw-oculto';
+    const PROPS_OCULTAR = [['opacity', '0'], ['visibility', 'hidden'], ['pointer-events', 'none']];
+    const mobileQ = window.matchMedia('(max-width: 768px)');
+
+    function aplicarOcultacao() {
+        const ocultar = document.documentElement.classList.contains('fw-sheet-open') && mobileQ.matches;
+        if (!ocultar) {
+            document.querySelectorAll('[' + OCULTO + ']').forEach(el => {
+                PROPS_OCULTAR.forEach(([p]) => el.style.removeProperty(p));
+                el.removeAttribute(OCULTO);
+            });
+            return;
+        }
+        const alvos = new Set();
+        WIDGETS.forEach(w => { if (w.id !== 'chat' && w.el) alvos.add(w.el); });
+        document.querySelectorAll('[vw-access-button], [vw-access-button] *, [vw] .access-button, #toggle-buttons-btn, #voiceCommandToggle')
+            .forEach(el => alvos.add(el));
+        const painelAberto = document.querySelector('#accessibilityPanel.visible');
+        const toggleAcess = document.getElementById('accessibilityToggle');
+        if (toggleAcess && !painelAberto) alvos.add(toggleAcess);
+        alvos.forEach(el => {
+            if (el.closest('#chatbotWindow, #accessibilityPanel, [vw-plugin-wrapper]')) return;   // nunca esconde a janela aberta
+            el.setAttribute(OCULTO, '');
+            PROPS_OCULTAR.forEach(([p, v]) => {
+                if (el.style.getPropertyValue(p) !== v || el.style.getPropertyPriority(p) !== 'important') setImp(el, p, v);
+            });
+        });
+    }
+    new MutationObserver(aplicarOcultacao).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    if (mobileQ.addEventListener) mobileQ.addEventListener('change', aplicarOcultacao);
+    window.addEventListener('fw:sheet', () => { aplicarOcultacao(); setTimeout(aplicarOcultacao, 400); });
+
     // O VLibras só pode ser configurado quando o plugin terminou de carregar e está visível
     window.addEventListener('vlibras:pronto', () => { window.__vlibrasPronto = true; setTimeout(configurarPendentes, 600); });
 
     function iniciar() {
         configurarPendentes();
         // Os botões são criados por scripts diferentes, em momentos diferentes (e o 🎮 mostra/esconde o VLibras)
-        setInterval(configurarPendentes, 800);
+        setInterval(() => {
+            configurarPendentes();
+            // o VLibras pode redesenhar o botão e "desfazer" o esconderijo: reaplica enquanto houver janela aberta
+            if (document.documentElement.classList.contains('fw-sheet-open')) aplicarOcultacao();
+        }, 800);
         document.addEventListener('click', (e) => {
             if (e.target.closest && e.target.closest('#toggle-buttons-btn')) setTimeout(configurarPendentes, 400);
         });

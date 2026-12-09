@@ -156,6 +156,7 @@ window.__adminSimplesMixins['resultados-exportacao'] = {
                 <h1>📊 Relatório de Resultados</h1>
                 <p>Gerado em: ${dataAtual}</p>
                 <p>Total de registros: ${this.resultadosFiltrados.length}</p>
+                <p>Filtros aplicados: ${typeof this.rfDescreverFiltros === 'function' ? this.rfEsc(this.rfDescreverFiltros()) : 'Nenhum'}</p>
             </div>
 
             <div class="stats-grid">
@@ -267,6 +268,8 @@ window.__adminSimplesMixins['resultados-exportacao'] = {
                     'Matrícula',
                     'Turma',
                     'Prova',
+                    'Professor',
+                    'Disciplina',
                     'Data',
                     'Nota',
                     'Acertos',
@@ -297,6 +300,8 @@ window.__adminSimplesMixins['resultados-exportacao'] = {
                         `"${alunoMatricula}"`,
                         `"${alunoTurma}"`,
                         `"${provaTitulo}"`,
+                        `"${String(r.professorNome || '').replace(/"/g, '""')}"`,
+                        `"${String(r.disciplina || '').replace(/"/g, '""')}"`,
                         `"${data}"`,
                         r.nota || '',
                         r.acertos,
