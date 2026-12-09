@@ -614,6 +614,7 @@
                             <label style="display: block; margin-bottom: 8px; font-weight: 500; color: #374151;">
                                 <i class="fas fa-user-graduate"></i> Selecione o(s) aluno(s):
                             </label>
+                            <input type="search" id="buscaAlunoImpressao" placeholder="🔍 Buscar aluno pelo nome..." autocomplete="off" oninput="adminSimples.filtrarAlunos(this.value)" onfocus="this.style.borderColor='#4f46e5'" onblur="this.style.borderColor='#d1d5db'" style="width: 100%; box-sizing: border-box; padding: 9px 12px; margin-bottom: 8px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 0.9rem; outline: none;">
                             <div id="listaAlunosCheckbox" style="max-height: 220px; overflow-y: auto; background: white; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px;">
                                 ${listaHTML}
                             </div>
@@ -687,9 +688,45 @@
         }
     },
 
+    // Com a busca ativa, "Selecionar/Desmarcar todos" age só nos alunos visíveis
     selecionarTodosAlunos(marcar) {
-        document.querySelectorAll('.checkbox-aluno').forEach(cb => { cb.checked = marcar; });
+        document.querySelectorAll('.checkbox-aluno').forEach(cb => {
+            const label = cb.closest('label');
+            if (label && label.style.display === 'none') return;
+            cb.checked = marcar;
+        });
         this.atualizarContadorSelecionados();
+    },
+
+    // ============ BUSCA DE ALUNO POR NOME ============
+    // Filtra a lista sem perder o que já foi marcado (marcados ocultos continuam selecionados).
+    filtrarAlunos(termo) {
+        const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+        const palavras = norm(termo).split(/\s+/).filter(Boolean);
+        const lista = document.getElementById('listaAlunosCheckbox');
+        if (!lista) return;
+
+        let visiveis = 0;
+        lista.querySelectorAll('.checkbox-aluno').forEach(cb => {
+            const label = cb.closest('label');
+            if (!label) return;
+            const mostrar = palavras.every(p => norm(label.textContent).includes(p));
+            label.style.display = mostrar ? 'flex' : 'none';
+            if (mostrar) visiveis++;
+        });
+
+        let aviso = lista.querySelector('.aviso-sem-resultado-aluno');
+        if (visiveis === 0 && palavras.length > 0) {
+            if (!aviso) {
+                aviso = document.createElement('div');
+                aviso.className = 'aviso-sem-resultado-aluno';
+                aviso.style.cssText = 'padding: 10px; color: #6b7280; text-align: center; font-size: 0.9rem;';
+                lista.appendChild(aviso);
+            }
+            aviso.textContent = 'Nenhum aluno encontrado para "' + String(termo).trim() + '"';
+        } else if (aviso) {
+            aviso.remove();
+        }
     },
 
     getAlunosSelecionados() {
