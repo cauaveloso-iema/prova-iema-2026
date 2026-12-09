@@ -1549,14 +1549,14 @@ function criarFerramentas(getModel) {
   function filtrarPorRelevancia(lista, dica) {
     const palavras = [...new Set(normalizar(dica).split(/[^a-z0-9]+/)
       .filter(w => w.length >= 4 && !PALAVRAS_FRACAS.has(w))
-      .map(w => (w.length >= 6 && w.endsWith('s') ? w.slice(0, -1) : w)))];
+      .map(w => (w.length >= 6 ? w.slice(0, 5) : w)))];
     const fixas = lista.filter(f => f.nome.startsWith('escola_'));
     const relevantes = lista.filter(f => !f.nome.startsWith('escola_'))
       .map(f => {
         const alvo = normalizar(`${f.nome.replace(/_/g, ' ')} ${f.descricao}`);
         return { f, pts: palavras.reduce((s, w) => s + (alvo.includes(w) ? 1 : 0), 0) };
       })
-      .filter(x => x.pts > 0).sort((a, b) => b.pts - a.pts).slice(0, 14).map(x => x.f);
+      .filter(x => x.pts > 0).sort((a, b) => b.pts - a.pts).slice(0, 18).map(x => x.f);
     return [...fixas, ...relevantes];
   }
 
