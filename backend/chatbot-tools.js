@@ -1557,6 +1557,8 @@ function criarFerramentas(getModel) {
         return { f, pts: palavras.reduce((s, w) => s + (alvo.includes(w) ? 1 : 0), 0) };
       })
       .filter(x => x.pts > 0).sort((a, b) => b.pts - a.pts).slice(0, 18).map(x => x.f);
+    // pergunta de seguimento sem palavra-chave (ex.: consegue consultar?): manda TODAS as ferramentas
+    if (!relevantes.length) return lista;
     return [...fixas, ...relevantes];
   }
 
@@ -1565,7 +1567,7 @@ function criarFerramentas(getModel) {
     if (dica && lista.length > 20) lista = filtrarPorRelevancia(lista, dica);
     return lista.map(f => ({
       type: 'function',
-      function: { name: f.nome, description: f.descricao, parameters: f.parametros }
+      function: { name: f.nome, description: lista.length > 20 ? String(f.descricao).slice(0, 170) : f.descricao, parameters: f.parametros }
     }));
   }
 
@@ -1593,7 +1595,190 @@ function criarFerramentas(getModel) {
     }
   }
 
-  return { definicoesPara, executar, ferramentasDoPapel };
+
+  // =========================================================================
+  // 🆕 CONSULTA DIRETA (SEM IA)
+  // Perguntas de dados ("quantos...", "como estão...", "tenho...") são respondidas
+  // direto do banco: reconhece o assunto, chama a ferramenta e formata o resultado.
+  // Se não reconhecer, devolve null e o chatbot segue o fluxo normal (IA).
+  // =========================================================================
+  const PALAVRAS = {
+    aprovacao: 'aprovação', concluidas: 'concluídas', ha: 'há', ate: 'até', questoes: 'questões', situacao: 'situação', avaliacoes: 'avaliações', inscricoes: 'inscrições',
+    inscricao: 'inscrição', observacao: 'observação', notificacoes: 'notificações', pendencias: 'pendências',
+    substituicoes: 'substituições', refeicoes: 'refeições', refeicao: 'refeição', providencia: 'providência',
+    providencias: 'providências', nao: 'não', horario: 'horário', periodo: 'período', media: 'média', medio: 'médio',
+    eleicao: 'eleição', lider: 'líder', proximas: 'próximas', tambem: 'também', declaracoes: 'declarações',
+    autorizacao: 'autorização', remarcacoes: 'remarcações', codigo: 'código', titulo: 'título', duracao: 'duração',
+    ultimas: 'últimas', usuarios: 'usuários', usuario: 'usuário', atendimentos: 'atendimentos', responsavel: 'responsável',
+    responsaveis: 'responsáveis', alimentacao: 'alimentação', definitivas: 'definitivas', anuladas: 'anuladas',
+    iniciaram: 'iniciaram', correcao: 'correção', visitantes: 'visitantes', emprestados: 'emprestados', tutoria: 'tutoria',
+    vagas: 'vagas', espera: 'espera', rodizio: 'rodízio', gestao: 'gestão', assistencia: 'assistência', unica: 'única',
+    ativas: 'ativas', atribuidos: 'atribuídos', acolhimento: 'acolhimento', cardapio: 'cardápio', lancamento: 'lançamento',
+    atraso: 'atraso', minutos: 'minutos', professores: 'professores', distintos: 'distintos', total: 'total'
+  };
+  const rotuloChave = (k) => cap1(String(k).replace(/([A-Z])/g, ' $1').toLowerCase().split(/[\s_]+/).filter(Boolean).map(w => PALAVRAS[w] || w).join(' '));
+  function cap1(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  const vazioV = (v) => v === null || v === undefined || v === '';
+  const fmtPrim = (v) => (v === true ? 'sim' : v === false ? 'não' : String(v));
+
+  function linhaItem(it) {
+    if (it === null || typeof it !== 'object') return fmtPrim(it);
+    if (Object.keys(it).length === 2 && 'nome' in it && 'total' in it) return `${it.nome}: ${it.total}`;
+    const partes = [];
+    Object.keys(it).forEach((k, i) => {
+      const v = it[k];
+      if (vazioV(v) || (Array.isArray(v) && !v.length)) return;
+      const s = Array.isArray(v) ? v.map(fmtPrim).join(', ') : (typeof v === 'object' ? Object.entries(v).filter(([, x]) => !vazioV(x)).map(([a, x]) => `${rotuloChave(a)} ${fmtPrim(x)}`).join(', ') : fmtPrim(v));
+      partes.push(i === 0 ? s : `${rotuloChave(k)}: ${s}`);
+    });
+    return partes.join(' · ');
+  }
+
+  const CHAVES_NOTA = ['aviso', 'observacao', 'instrucao'];
+  function fmtObjeto(obj, nivel = 0) {
+    const pad = '  '.repeat(nivel);
+    const linhas = [];
+    for (const [k, v] of Object.entries(obj)) {
+      if (vazioV(v) || CHAVES_NOTA.includes(k)) continue;
+      const r = rotuloChave(k);
+      if (Array.isArray(v)) {
+        if (!v.length) { linhas.push(`${pad}• ${r}: nenhum`); continue; }
+        if (v.every(x => x === null || typeof x !== 'object')) { linhas.push(`${pad}• ${r}: ${v.map(fmtPrim).join(', ')}`); continue; }
+        linhas.push(`${pad}• ${r}:`);
+        v.forEach(x => linhas.push(`${pad}  - ${linhaItem(x)}`));
+      } else if (typeof v === 'object') {
+        linhas.push(`${pad}• ${r}:`);
+        linhas.push(...fmtObjeto(v, nivel + 1));
+      } else {
+        linhas.push(`${pad}• ${r}: ${fmtPrim(v)}`);
+      }
+    }
+    return linhas;
+  }
+
+  function formatarResultado(titulo, r) {
+    if (!r || typeof r !== 'object') return null;
+    if (r.erro && !r.provasRecentes) return `⚠️ ${r.erro}`;
+    if (r.ambiguo) return `🤔 Encontrei mais de uma opção. Qual delas?\n\n- ${(r.opcoes || []).join('\n- ')}`;
+    const notas = CHAVES_NOTA.filter(k => k !== 'instrucao' && r[k]).map(k => `ℹ️ ${r[k]}`);
+    const corpo = fmtObjeto(r).join('\n');
+    return [titulo, corpo || 'Nenhum dado encontrado.', ...notas].join('\n\n').replace(/\n\n(ℹ️)/, '\n\n$1');
+  }
+
+  // ---- reconhecimento do pedido ----
+  const COMO_FAZER = /como (eu )?(faco|fazer|posso|registr|cri|cadastr|ger|adicion|edit|exclu|funciona|usar|configur|imprim|finaliz|remarc)|onde (fica|eu|clico|acho)|passo a passo|o que (e |significa|posso|da pra)|para que serve|me explica|explique/;
+  const PEDIDO_DE_DADOS = /(quant|qual\b|quais|quem|tenho|temos|\btem\b|\bha\b|existe|como (esta|estao|anda|andam|foi|foram)|situacao|resumo|total|lista|mostr|\bver\b|consult|status|\bja\b|pendente|hoje|semana|ontem|amanha|aberto|aberta)/;
+
+  function periodoDe(n) {
+    const a = n.match(/\b(20\d\d)\b/);
+    if (a) return { periodo: 'ano', ano: parseInt(a[1], 10) };
+    if (/\bano\b|neste ano|este ano/.test(n)) return { periodo: 'ano' };
+    if (/\bmes\b|30 dias|mensal|ultimos 30/.test(n)) return { periodo: '30dias' };
+    if (/semana|7 dias|semanal/.test(n)) return { periodo: '7dias' };
+    return { periodo: 'hoje' };
+  }
+  const filtroDe = (n) => ({
+    filtro: /encerrad|conclu|passad|finalizad/.test(n) ? 'encerradas' : /rascunho/.test(n) ? 'rascunhos' : /\btodas\b/.test(n) ? 'todas' : 'ativas'
+  });
+
+  const R = (tool, titulo, re, args) => ({ tool, titulo, re, args });
+
+  const ROTAS_ANTES = [
+    R('atrasos_professores_resumo', '⏰ Atrasos de professores', /atras.*professor|professor.*atras/, periodoDe),
+    R('atrasos_alunos', '⏰ Atrasos de alunos', /atras/, periodoDe)
+  ];
+
+  const ROTAS = [
+    // ----- dados do próprio usuário -----
+    R('cardapio_do_dia', '🍽️ Cardápio', /cardapio|merenda|o que (tem|vai ter|vao servir|serve)/, (n) => (/amanha/.test(n) ? { data: isoDia(new Date(Date.now() + 86400000)) } : {})),
+    R('minhas_notificacoes', '🔔 Suas notificações', /notifica/, (n) => ({ incluir_lidas: /todas|lidas/.test(n) && !/nao lidas/.test(n) })),
+    R('minha_agenda', '📅 Sua agenda', /agenda|compromisso|reuniao|calendario|evento/, (n) => ({ dias: /amanha/.test(n) ? 2 : /\bmes\b/.test(n) ? 30 : /semana/.test(n) ? 7 : /hoje/.test(n) ? 1 : 7 })),
+    // ----- aluno -----
+    R('minha_inscricao_acolhimento', '🤝 Sua inscrição no acolhimento', /fui aprovad|minha inscricao|sou acolhedor|meu acolhimento/),
+    R('minhas_provas_pendentes', '📝 Suas provas pendentes', /prova.*(pendente|fazer|aberta)|pendente.*prova|tenho prova|pra fazer|para fazer|prazo/),
+    R('minhas_notas', '⭐ Seus resultados', /\bnotas?\b|resultado|saiu/),
+    R('minha_turma', '🏫 Sua turma', /(minha|qual|em que|que) turma|turma (eu|sou)/),
+    R('minha_alimentacao', '🍽️ Sua alimentação', /almoc|refei|lanche|rodizio|comer|comi\b/),
+    R('meu_tutor', '👨‍🏫 Seu tutor', /\btutor/),
+    R('meu_clube', '🎯 Seu clube', /(meu|qual|em que) clube/),
+    // ----- professor -----
+    R('minhas_substituicoes', '🔄 Suas substituições', /substitui/),
+    R('minhas_tutorias', '👨‍🏫 Suas tutorias', /tutor/),
+    R('meus_protocolos_de_prova', '📄 Seus protocolos de prova', /protocolo/),
+    R('meus_termos_de_visita', '🚌 Seus termos de visita', /termo|visita|saida/),
+    R('minhas_provas', '📚 Suas provas', /prova/, filtroDe),
+    R('minhas_turmas', '🏫 Suas turmas', /turma|quantos alunos/),
+    R('meus_tablets', '📱 Seus tablets', /tablet/),
+    // ----- escola inteira (super admin) -----
+    R('escola_resumo', '📊 Visão geral da escola', /(quantos|quantas|total).*(aluno|professor|usuario|turma|prova)|visao geral|resumo (da escola|geral)|escola/),
+    R('escola_provas', '📚 Provas da escola', /prova/, filtroDe),
+    R('escola_turmas', '🏫 Turmas da escola', /turma/),
+    // ----- setores -----
+    R('biblioteca_status', '📚 Biblioteca', /biblioteca.*(aberta|fechada|horario|fecha|abre)|(aberta|fechada|horario|fecha|abre).*biblioteca/),
+    R('biblioteca_resumo', '📚 Biblioteca', /biblioteca|visitas/, (n) => ({ ...periodoDe(n), listar_em_visita: /quem (esta|ta|estao)/.test(n) })),
+    R('autorizacoes_pendentes_visto', '📋 Aguardando visto da secretaria', /autoriza|justificativa|segunda chamada|visto|uniforme/, (n) => ({ listar: /lista|liste|quais|mostr/.test(n) })),
+    R('declaracoes_pendentes_impressao', '🖨️ Declarações pendentes de impressão', /declara/),
+    R('feedback_refeicoes', '⭐ Avaliação das refeições', /feedback|avalia|gostaram|satisfa|comentario|sugest|nota.*(refei|almoc|lanche)/, (n) => ({ ...periodoDe(n), incluir_comentarios: /comentario|sugest|acharam|disseram/.test(n) })),
+    R('refeicoes_resumo', '🍽️ Refeições servidas', /refei|almoc|lanche|comeram/, periodoDe),
+    R('rodizio_turmas', '🔄 Rodízio de almoço', /rodizio/),
+    R('protocolos_prova_resumo', '📄 Protocolos de provas', /protocolo|recebimento.*prova/, periodoDe),
+    R('provas_adaptadas', '♿ Provas adaptadas', /adaptad/),
+    R('substituicoes_resumo', '🔄 Substituições de professores', /substitui/, periodoDe),
+    R('acolhedores_resumo', '🤝 Inscrições de acolhedores', /acolhedor|inscri.*acolh|acolh.*inscri/),
+    R('inscricoes_clubes_resumo', '🎯 Inscrições nos clubes', /inscri.*clube|clube.*inscri|lista de espera/),
+    R('clubes_e_inscricoes', '🎯 Protagonismo: clubes, eleição e acolhimento', /clube|eleicao|lider|acolhimento|vagas|inscri/),
+    R('aniversariantes', '🎂 Aniversariantes', /aniversari|faz anos/, (n) => ({ quando: /semana/.test(n) ? 'semana' : /\bmes\b/.test(n) ? 'mes' : 'hoje' })),
+    R('tutores_resumo', '👨‍🏫 Tutoria', /tutor/),
+    R('termos_de_visita_resumo', '🚌 Visitas e saídas pedagógicas', /visita|termo|saida/),
+    R('atendimentos_protagonismo_resumo', '📊 Atendimentos do Protagonismo', /protagonismo.*atendiment|atendiment.*protagonismo/, periodoDe)
+  ];
+
+  // setor citado na pergunta -> par de ferramentas (resumo / pendências)
+  const SETORES = [
+    ['supervisao', /supervis/, 'Supervisão'], ['psicologia', /psicolog/, 'Psicologia'],
+    ['assistente_social', /assistente social|servico social|assistencia social/, 'Assistência Social'],
+    ['enfermaria', /enfermaria|enfermeir/, 'Enfermaria'], ['gestao_geral', /gestao geral/, 'Gestão Geral']
+  ];
+  // setor "padrão" de cada papel (para "quantos atendimentos hoje?" sem citar o setor)
+  const SETOR_DO_PAPEL = { supervisao: 'supervisao', psicologia: 'psicologia', assistente_social: 'assistente_social', enfermaria: 'enfermaria', gestao_geral: 'gestao_geral' };
+  const PENDENCIA = /pendenc|24h|24 horas|aberto ha|abertos ha|assinatura|remarca|atrasad|antigo/;
+
+  function acharRota(n, role, disp) {
+    const tem = (t) => disp.has(t);
+    for (const r of ROTAS_ANTES) if (tem(r.tool) && r.re.test(n)) return r;
+
+    // setores de atendimento
+    const papel = normalizar(role).replace(/[\s-]+/g, '_');
+    let setor = SETORES.find(([, re]) => re.test(n));
+    if (!setor && /atendiment|pendenc|assinatura|remarca|24h/.test(n) && SETOR_DO_PAPEL[papel]) setor = SETORES.find(([c]) => c === SETOR_DO_PAPEL[papel]);
+    if (setor) {
+      const [chave, , nome] = setor;
+      const pend = `pendencias_${chave}`, res = `resumo_${chave}`;
+      if (PENDENCIA.test(n) && tem(pend)) return R(pend, `⚠️ Pendências — ${nome}`, null, () => ({}));
+      if (tem(res)) return R(res, `📊 Atendimentos — ${nome}`, null, periodoDe);
+    }
+    if (papel === 'protagonismo' && /atendiment/.test(n) && tem('atendimentos_protagonismo_resumo')) return R('atendimentos_protagonismo_resumo', '📊 Atendimentos do Protagonismo', null, periodoDe);
+
+    for (const r of ROTAS) if (tem(r.tool) && r.re.test(n)) return r;
+    return null;
+  }
+
+  /** Responde perguntas de dados sem IA. Retorna texto, ou null se não for uma consulta reconhecida. */
+  async function consultaDireta(mensagem, auth) {
+    if (!auth || !auth.userId) return null;
+    const n = normalizar(mensagem);
+    if (!n || n.length > 200 || COMO_FAZER.test(n) || !PEDIDO_DE_DADOS.test(n)) return null;
+    const disp = new Set(ferramentasDoPapel(auth.role).map(f => f.nome));
+    const rota = acharRota(n, auth.role, disp);
+    if (!rota) return null;
+    let resultado;
+    try { resultado = JSON.parse(await executar(rota.tool, JSON.stringify(rota.args ? rota.args(n) : {}), auth)); }
+    catch (e) { return null; }
+    console.log(`⚡ Chatbot consulta direta (sem IA): ${rota.tool} | ${auth.role}`);
+    return formatarResultado(rota.titulo, resultado);
+  }
+
+  return { definicoesPara, executar, ferramentasDoPapel, consultaDireta };
 }
 
 // ---------------------------------------------------------------------------

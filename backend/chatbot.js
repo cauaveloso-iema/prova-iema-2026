@@ -2046,7 +2046,7 @@ Se não receber o email, verifique a pasta de spam ou contate o suporte.`;
         L.push('', `BASE DE CONHECIMENTO — PAINEL ${nome.toUpperCase()}:`);
         let total = 0;
         for (const item of itens) {
-          if (total + item.length > 11000) break;   // limite de tamanho do prompt
+          if (total + item.length > (ehSuper ? 4500 : 11000)) break;   // limite de tamanho do prompt
           L.push(item);
           total += item.length;
         }
@@ -2088,12 +2088,12 @@ Se não receber o email, verifique a pasta de spam ou contate o suporte.`;
         if (f.passos) p.push(`Passos: ${f.passos.join(' ')}`);
         const listas = [f.tipos, f.opcoes, f.oQuePodeFazer, f.oQueMostra].filter(Array.isArray).flat();
         if (listas.length) p.push(listas.slice(0, 10).join('; '));
-        return p.join(' — ').slice(0, 500);
+        return p.join(' — ').slice(0, 350);
       });
       if (itens.length) {
         L.push('', `DETALHE — PAINEL ${(NOMES_PERFIS[chave] || chave).toUpperCase()}:`);
         let total = 0;
-        for (const it of itens) { if (total + it.length > 5000) break; L.push(it); total += it.length; }
+        for (const it of itens) { if (total + it.length > 2200) break; L.push(it); total += it.length; }
       }
     }
     return L.join('\n');
@@ -2104,6 +2104,19 @@ Se não receber o email, verifique a pasta de spam ou contate o suporte.`;
   // ============================================
   async generateResponse(userMessage, perfil, conversationHistory = [], ctx = {}) {
     ctx = { ...ctx, perguntaAtual: userMessage };
+
+    // 0) Consulta direta: perguntas de dados são respondidas do banco, SEM IA (mais rápido, exato e sem custo de tokens)
+    if (ctx.auth && typeof ferramentas.consultaDireta === 'function') {
+      try {
+        const direta = await Promise.race([
+          ferramentas.consultaDireta(userMessage, ctx.auth),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('tempo esgotado')), 10000))
+        ]);
+        if (direta) return { sucesso: true, resposta: direta, modelo: 'consulta' };
+      } catch (e) {
+        console.warn('⚠️ Chatbot: consulta direta falhou, seguindo para a IA:', e.message);
+      }
+    }
     // 1) IA (tenta o modelo principal e, se falhar, os alternativos)
     if (this.isAvailable()) {
       const messages = [
@@ -2182,7 +2195,7 @@ Se não receber o email, verifique a pasta de spam ou contate o suporte.`;
       ...(modelo.startsWith('openai/gpt-oss') ? { reasoning_effort: 'low' } : {})
     };
     const opts = { timeout: 12000, maxRetries: 0 };   // sem tentativas automáticas escondidas
-    const dica = messages.filter(m => m.role === 'user').slice(-2).map(m => m.content).join(' ');
+    const dica = messages.filter(m => m.role === 'user').slice(-4).map(m => m.content).join(' ');
     const defs = this.ferramentasDe(auth, dica);
 
     const semFerramentas = async () => {
@@ -2294,6 +2307,10 @@ Telefone: ${SISTEMA_INFO.telefoneSuporte}`;
       // Nunca de context.* — o frontend pode ser adulterado. Não vai para o prompt.
       auth: userId && userRole ? { userId: String(userId), role: String(userRole) } : null
     };
+
+    // Diagnóstico: mostra no log do servidor se a pessoa chegou com identidade (JWT) e quantas ferramentas ela tem
+    console.log(`🤖 Chatbot: perfil=${perfil} | auth=${ctx.auth ? ctx.auth.role : 'AUSENTE'} | ferramentas=${this.ferramentasDe(ctx.auth).length}`);
+    if (!ctx.auth) console.warn('⚠️ Chatbot: sem auth (userId/userRole não chegaram do JWT) — a rota /api/chatbot/message precisa passar userId e userRole de req.user para processMessage');
 
     const result = await this.generateResponse(
       message.trim().slice(0, 600),
