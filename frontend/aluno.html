@@ -535,7 +535,7 @@
                     const chips = [];
                     if (u.curso) chips.push(`<span class="hero-chip"><i class="fas fa-graduation-cap"></i> ${u.curso}</span>`);
                     if (u.turma) chips.push(`<span class="hero-chip"><i class="fas fa-users"></i> Turma ${u.turma}</span>`);
-                    if (u.periodo) chips.push(`<span class="hero-chip"><i class="fas fa-calendar-week"></i> ${u.periodo}</span>`);
+                    if (u.ano) chips.push(`<span class="hero-chip"><i class="fas fa-calendar-week"></i> ${u.ano}º ano</span>`);
                     chipsEl.innerHTML = chips.join('');
                 }
 
@@ -592,13 +592,25 @@
                 if (href.startsWith('mailto:') || href.startsWith('tel:')) return;
                 if (href.startsWith('http') && !href.includes(window.location.hostname)) return;
                 const loader = document.getElementById('global-loader');
-                if (loader) loader.classList.add('ativo');
+                if (loader) {
+                    loader.classList.add('ativo');
+                    // Segurança: se a navegação não acontecer, nunca deixa a tela presa
+                    setTimeout(() => loader.classList.remove('ativo'), 8000);
+                }
             });
 
             setTimeout(observarAlunoDetails, 300);
         });
 
         window.renderizarHeroAluno = renderizarHeroAluno;
+
+        // Ao voltar de outra página (ex.: Editar Perfil) o navegador pode restaurar
+        // esta tela do cache com o loader ainda ligado: desliga e recarrega os dados.
+        window.addEventListener('pageshow', function(e) {
+            const loader = document.getElementById('global-loader');
+            if (loader) loader.classList.remove('ativo');
+            if (e.persisted) window.location.reload();
+        });
 
     })();
     </script>

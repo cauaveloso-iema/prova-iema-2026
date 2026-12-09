@@ -279,6 +279,83 @@ function esconderLoading() {
 }
 
 // ============================================
+// 🛟 ROBUSTEZ: nada pode ficar "Carregando..." para sempre
+// ============================================
+
+// 1) Toda chamada à API tem tempo limite (evita requisição pendurada)
+(function instalarTimeoutNaApi() {
+    if (window.__fetchComTimeoutInstalado) return;
+    window.__fetchComTimeoutInstalado = true;
+    const fetchOriginal = window.fetch.bind(window);
+    const LIMITE_MS = 45000;
+
+    window.fetch = function(input, init) {
+        try {
+            const url = typeof input === 'string' ? input : ((input && input.url) || '');
+            const temSignal = !!(init && init.signal);
+            if (!url.includes('/api/') || temSignal) return fetchOriginal(input, init);
+
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), LIMITE_MS);
+            return fetchOriginal(input, Object.assign({}, init || {}, { signal: ctrl.signal }))
+                .finally(() => clearTimeout(timer));
+        } catch (e) {
+            return fetchOriginal(input, init);
+        }
+    };
+})();
+
+// 2) Desliga qualquer tela de loading (overlay do aluno.js e loader global do aluno.html)
+function desligarLoadings() {
+    try { esconderLoading(); } catch (_) {}
+    const g = document.getElementById('global-loader');
+    if (g) g.classList.remove('ativo');
+}
+
+// 3) Recarregar o painel (botão "Tentar novamente")
+window.recarregarPainelAluno = function() {
+    desligarLoadings();
+    window.location.reload();
+};
+
+// 4) Se alguma seção continuar com o spinner depois do prazo, troca por mensagem + botão
+function verificarCarregamentoPreso() {
+    const secoes = [
+        ['provasPendentes', 'as provas pendentes'],
+        ['provasConcluidas', 'as provas concluídas'],
+        ['turmasAluno', 'suas turmas']
+    ];
+    let algumaPresa = false;
+    secoes.forEach(([id, rotulo]) => {
+        const el = document.getElementById(id);
+        if (el && el.querySelector(':scope > .loading')) {
+            algumaPresa = true;
+            el.innerHTML = `
+                <div class="loading" style="text-align:center;padding:24px;">
+                    <i class="fas fa-exclamation-triangle" style="font-size:28px;color:#f59e0b;"></i>
+                    <p style="margin:10px 0;">Não foi possível carregar ${rotulo}.</p>
+                    <button type="button" onclick="recarregarPainelAluno()"
+                        style="padding:10px 18px;border:none;border-radius:10px;background:#0d6efd;color:#fff;font-weight:600;cursor:pointer;">
+                        <i class="fas fa-rotate-right"></i> Tentar novamente
+                    </button>
+                </div>`;
+        }
+    });
+    if (algumaPresa) desligarLoadings();
+}
+
+// 5) Erros não tratados também não podem deixar a tela presa
+window.addEventListener('unhandledrejection', (e) => {
+    console.error('⚠️ Promise rejeitada sem tratamento:', e.reason);
+    desligarLoadings();
+});
+
+// 6) Voltou do histórico (bfcache): garante estado limpo
+window.addEventListener('pageshow', () => {
+    desligarLoadings();
+});
+
+// ============================================
 // INIT
 // ============================================
 
@@ -335,11 +412,22 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    carregarDadosAluno().then(() => {
-        verificarAtualizacoesStatus();
-        iniciarVerificacaoPeriodica();
-        iniciarVerificacaoPeriodicaFace();
-    });
+    // Rede de segurança: se algo ficar preso, mostra erro + botão "Tentar novamente"
+    setTimeout(verificarCarregamentoPreso, 20000);
+
+    Promise.resolve()
+        .then(() => carregarDadosAluno())
+        .catch(err => {
+            console.error('❌ Erro ao carregar dados do aluno:', err);
+            try { mostrarErro('Não foi possível carregar tudo. Tente novamente.'); } catch (_) {}
+        })
+        .finally(desligarLoadings)
+        .then(() => {
+            // Cada rotina isolada: uma falha não derruba as outras
+            [verificarAtualizacoesStatus, iniciarVerificacaoPeriodica, iniciarVerificacaoPeriodicaFace].forEach(fn => {
+                try { if (typeof fn === 'function') fn(); } catch (e) { console.error('⚠️ Falha em rotina de inicialização:', e); }
+            });
+        });
     setTimeout(() => {
         carregarFotoPerfilAluno();
     }, 500);

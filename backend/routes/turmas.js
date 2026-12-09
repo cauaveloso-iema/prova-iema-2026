@@ -355,8 +355,20 @@ router.get('/', authenticateTokenLocal, async (req, res) => {
       .populate('alunos', 'nome email')
       .sort({ createdAt: -1 });
 
+    // Contagem REAL de provas: consulta a coleção Prova em vez de contar os IDs guardados em
+    // Turma.provas (essa lista fica com IDs "órfãos" quando um rascunho é apagado/limpo e fazia
+    // a tela mostrar "1 prova" sem existir nenhuma). Para o aluno, rascunhos e provas não
+    // publicadas não contam, pois ele não as enxerga.
+    const filtroContagemProvas = req.userRole === 'aluno'
+      ? { status: { $ne: 'rascunho' }, publicada: { $ne: false } }
+      : {};
+
     const turmasComInfo = await Promise.all(turmas.map(async (t) => {
       let eixoInfo = null;
+      // Se o modelo Prova não carregou, volta ao comportamento antigo em vez de derrubar a lista
+      const totalProvasReais = Prova
+        ? await Prova.countDocuments({ turmaId: t._id, ...filtroContagemProvas })
+        : (t.provas ? t.provas.length : 0);
 
       if (t.eixo) {
         const eixo = await Eixo.findOne({ nome: t.eixo });
@@ -385,7 +397,7 @@ router.get('/', authenticateTokenLocal, async (req, res) => {
           email: t.professorId.email
         } : null,
         totalAlunos: t.alunos ? t.alunos.length : 0,
-        totalProvas: t.provas ? t.provas.length : 0,
+        totalProvas: totalProvasReais,
         dataCriacao: t.createdAt || t.dataCriacao,
         ativa: t.ativa !== false,
         isDoEixoDoAluno: eixoDoAluno ? t.eixo === eixoDoAluno : false
@@ -2078,7 +2090,7 @@ publicoRouter.get('/cursos', async (req, res) => {
             _id: t._id ? t._id.toString() : `${curso._id}_${t.codigo}`,
             codigo: t.codigo,
             nome: `Turma ${t.codigo}`,
-            periodo: t.periodo,
+            ano: t.ano,
             vagas: t.vagas || 40,
             ativa: t.ativa !== false,
             eixo: curso.eixo,
@@ -2099,7 +2111,7 @@ publicoRouter.get('/cursos', async (req, res) => {
             cursoId: curso._id,
             ativa: { $ne: false }
           })
-            .select('codigo nome periodo vagas ativa eixo disciplina')
+            .select('codigo nome ano vagas ativa eixo disciplina')
             .sort({ codigo: 1 })
             .lean();
 
@@ -2108,7 +2120,7 @@ publicoRouter.get('/cursos', async (req, res) => {
               _id: t._id,
               codigo: t.codigo,
               nome: t.nome || `Turma ${t.codigo}`,
-              periodo: t.periodo,
+              ano: t.ano,
               vagas: t.vagas,
               ativa: t.ativa !== false,
               eixo: t.eixo,
@@ -2128,7 +2140,7 @@ publicoRouter.get('/cursos', async (req, res) => {
               ],
               ativa: { $ne: false }
             })
-              .select('codigo nome periodo vagas ativa eixo disciplina')
+              .select('codigo nome ano vagas ativa eixo disciplina')
               .sort({ codigo: 1 })
               .lean();
 
@@ -2137,7 +2149,7 @@ publicoRouter.get('/cursos', async (req, res) => {
                 _id: t._id,
                 codigo: t.codigo,
                 nome: t.nome || `Turma ${t.codigo}`,
-                periodo: t.periodo,
+                ano: t.ano,
                 vagas: t.vagas,
                 ativa: t.ativa !== false,
                 eixo: t.eixo,
@@ -2255,7 +2267,7 @@ publicoRouter.get('/cursos/:id', async (req, res) => {
           _id: t._id ? t._id.toString() : `${curso._id}_${t.codigo}`,
           codigo: t.codigo,
           nome: `Turma ${t.codigo}`,
-          periodo: t.periodo,
+          ano: t.ano,
           vagas: t.vagas || 40,
           ativa: t.ativa !== false,
           origem: 'array_embutido'
@@ -2267,13 +2279,13 @@ publicoRouter.get('/cursos/:id', async (req, res) => {
       const turmasReais = await Turma.find({
         cursoId: curso._id,
         ativa: { $ne: false }
-      }).select('codigo nome periodo vagas ativa').sort({ codigo: 1 }).lean();
+      }).select('codigo nome ano vagas ativa').sort({ codigo: 1 }).lean();
 
       turmasFormatadas = turmasReais.map(t => ({
         _id: t._id,
         codigo: t.codigo,
         nome: t.nome || `Turma ${t.codigo}`,
-        periodo: t.periodo,
+        ano: t.ano,
         vagas: t.vagas,
         ativa: t.ativa !== false,
         origem: 'colecao_turma'
@@ -2358,7 +2370,7 @@ publicoRouter.get('/turmas-publicas', async (req, res) => {
             }
 
             let query = Turma.find({ ativa: { $ne: false } })
-                .select('_id codigo nome periodo cursoId eixoId eixo disciplina')
+                .select('_id codigo nome ano cursoId eixoId eixo disciplina')
                 .sort({ codigo: 1 })
                 .setOptions({ skipAutopopulate: true }) // 🔥 evita professorId/alunos desnecessários
                 .lean();
@@ -2375,7 +2387,7 @@ publicoRouter.get('/turmas-publicas', async (req, res) => {
                     _id: String(t._id),
                     codigo: t.codigo || null,
                     nome: t.nome || `Turma ${t.codigo || ''}`.trim(),
-                    periodo: t.periodo || null,
+                    ano: t.ano || null,
                     cursoId: (t.cursoId && t.cursoId._id) ? String(t.cursoId._id) : (t.cursoId ? String(t.cursoId) : null),
                     cursoNome: (t.cursoId && t.cursoId.nome) ? t.cursoId.nome : null,
                     eixoId: (t.eixoId && t.eixoId._id) ? String(t.eixoId._id) : (t.eixoId ? String(t.eixoId) : null),
@@ -2405,7 +2417,7 @@ publicoRouter.get('/turmas-publicas', async (req, res) => {
                         _id: t._id ? String(t._id) : `${curso._id}_${t.codigo}`,
                         codigo: t.codigo || null,
                         nome: t.nome || `Turma ${t.codigo || ''}`.trim(),
-                        periodo: t.periodo || null,
+                        ano: t.ano || null,
                         cursoId: String(curso._id),
                         cursoNome: curso.nome,
                         eixoId: null, // turma embutida não tem eixoId

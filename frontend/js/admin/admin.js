@@ -2993,7 +2993,7 @@ class AdminPanel {
                                         ${curso.turmas?.map(t => `
                                             <div class="turma-item ${t.ativa ? '' : 'inativa'}">
                                                 <span class="turma-codigo">${t.codigo}</span>
-                                                <span class="turma-periodo">${t.periodo}ª Série</span>
+                                                <span class="turma-ano">${t.ano}º ano</span>
                                                 <span class="turma-vagas">${t.vagas} vagas</span>
                                                 <span class="turma-status ${t.ativa ? 'ativa' : 'inativa'}">
                                                     ${t.ativa ? 'Ativa' : 'Inativa'}
@@ -3146,7 +3146,7 @@ class AdminPanel {
                     min-width: 80px;
                 }
                 
-                .turma-periodo {
+                .turma-ano {
                     background: #667eea;
                     color: white;
                     padding: 2px 8px;
@@ -3412,7 +3412,7 @@ class AdminPanel {
                     <div style="background: #eff6ff; border-left: 4px solid #3b82f6; padding: 12px 15px; border-radius: 8px; margin: 0 20px 20px 20px; font-size: 13px; color: #1e40af;">
                         <i class="fas fa-info-circle"></i>
                         <strong>O que é uma Turma Curricular?</strong>
-                        É a <strong>série/código do curso</strong> (ex: 101, 201, 301). Ela define o período e o número de vagas. Depois, nas "Turmas" do sistema, você vincula professores e alunos a essas séries.
+                        É a <strong>série/código do curso</strong> (ex: 101, 201, 301). Ela define o ano (1º, 2º ou 3º) e o número de vagas. Depois, nas "Turmas" do sistema, você vincula professores e alunos a essas séries.
                     </div>
 
                     <div style="padding: 10px 20px 20px 20px;">
@@ -3430,23 +3430,22 @@ class AdminPanel {
                                     style="width: 100%; padding: 12px 16px; border: 2px solid #e2e8f0; border-radius: 10px; font-size: 14px; box-sizing: border-box; text-transform: uppercase;"
                                     maxlength="10"
                                     required>
-                                <small style="color: #6b7280; font-size: 12px;">Use números e letras. Ex: 101 = 1º período</small>
+                                <small style="color: #6b7280; font-size: 12px;">Use números e letras. Ex: 101 = 1º ano</small>
                             </div>
 
-                            <!-- Período -->
+                            <!-- Ano -->
                             <div class="form-group" style="margin-bottom: 20px;">
                                 <label style="display: block; font-weight: 600; color: #334155; margin-bottom: 8px;">
                                     <i class="fas fa-calendar-alt" style="color: #3b82f6;"></i>
-                                    Período / Série <span style="color: #ef4444;">*</span>
+                                    Ano <span style="color: #ef4444;">*</span>
                                 </label>
-                                <select id="turmaCurricularPeriodo" 
+                                <select id="turmaCurricularAno" 
                                     style="width: 100%; padding: 12px 16px; border: 2px solid #e2e8f0; border-radius: 10px; font-size: 14px; background: white; box-sizing: border-box;"
                                     required>
-                                    <option value="">Selecione o período...</option>
-                                    <option value="1" ${turma?.periodo == 1 ? 'selected' : ''}>1ª Série / Período</option>
-                                    <option value="2" ${turma?.periodo == 2 ? 'selected' : ''}>2ª Série / Período</option>
-                                    <option value="3" ${turma?.periodo == 3 ? 'selected' : ''}>3ª Série / Período</option>
-                                    <option value="4" ${turma?.periodo == 4 ? 'selected' : ''}>4ª Série / Período</option>
+                                    <option value="">Selecione o ano...</option>
+                                    <option value="1" ${turma?.ano == 1 ? 'selected' : ''}>1º ano</option>
+                                    <option value="2" ${turma?.ano == 2 ? 'selected' : ''}>2º ano</option>
+                                    <option value="3" ${turma?.ano == 3 ? 'selected' : ''}>3º ano</option>
                                 </select>
                             </div>
 
@@ -3510,7 +3509,7 @@ class AdminPanel {
             
             try {
                 const codigo = document.getElementById('turmaCurricularCodigo')?.value?.trim()?.toUpperCase();
-                const periodo = document.getElementById('turmaCurricularPeriodo')?.value;
+                const ano = document.getElementById('turmaCurricularAno')?.value;
                 const vagas = parseInt(document.getElementById('turmaCurricularVagas')?.value) || 40;
                 const ativa = document.getElementById('turmaCurricularAtiva')?.checked !== false;
                 
@@ -3519,8 +3518,8 @@ class AdminPanel {
                     this.showToast('❌ Código da turma é obrigatório', 'error');
                     return;
                 }
-                if (!periodo) {
-                    this.showToast('❌ Período é obrigatório', 'error');
+                if (!ano) {
+                    this.showToast('❌ Ano é obrigatório', 'error');
                     return;
                 }
                 if (vagas < 1) {
@@ -3530,7 +3529,7 @@ class AdminPanel {
                 
                 const dados = {
                     codigo,
-                    periodo: parseInt(periodo),
+                    ano: parseInt(ano),
                     vagas,
                     ativa
                 };

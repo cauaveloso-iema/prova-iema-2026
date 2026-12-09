@@ -4,6 +4,26 @@
  * Leitor de tela + Comando por voz para navegação
  */
 
+// ============================================
+// 🆕 Garante o gerenciador de botões (draggable.js) em TODAS as páginas
+// (aluno, professor, setores...): se a página não carregou o draggable.js,
+// ele é carregado automaticamente da mesma pasta deste arquivo.
+// ============================================
+(function garantirGerenciadorDeBotoes() {
+    if (window.__garantirWidgets) return;
+    window.__garantirWidgets = true;
+    const atual = document.currentScript && document.currentScript.src;
+    const base = atual ? atual.replace(/[^\/?#]*([?#].*)?$/, '') : 'js/';
+    const carregar = () => {
+        if (window.__widgetsManager || document.querySelector('script[src*="draggable.js"]')) return;
+        const s = document.createElement('script');
+        s.src = base + 'draggable.js';
+        document.head.appendChild(s);
+    };
+    if (document.readyState === 'complete') setTimeout(carregar, 1500);
+    else window.addEventListener('load', () => setTimeout(carregar, 1500));
+})();
+
 class SistemaAcessibilidade {
     constructor() {
         this.toolsVisible = false;
@@ -82,7 +102,7 @@ class SistemaAcessibilidade {
             /* Botão principal */
             .accessibility-toggle {
                 position: fixed;
-                bottom: 100px;
+                bottom: 112px;
                 right: 20px;
                 width: 56px;
                 height: 56px;
@@ -112,7 +132,7 @@ class SistemaAcessibilidade {
             /* Botão de voz flutuante */
             .voice-command-toggle {
                 position: fixed;
-                bottom: 170px;
+                bottom: 204px;
                 right: 20px;
                 width: 56px;
                 height: 56px;
@@ -163,7 +183,7 @@ class SistemaAcessibilidade {
             /* Painel de ferramentas */
             .accessibility-panel {
                 position: fixed;
-                bottom: 240px;
+                bottom: 280px;
                 right: 20px;
                 width: 400px;
                 max-width: calc(100vw - 40px);
@@ -827,18 +847,18 @@ class SistemaAcessibilidade {
             /* Responsividade */
             @media (max-width: 768px) {
                 .accessibility-toggle {
-                    bottom: 80px;
+                    bottom: 108px;
                     right: 16px;
                 }
                 
                 .voice-command-toggle {
-                    bottom: 150px;
+                    bottom: 200px;
                     right: 16px;
                 }
                 
                 .accessibility-panel {
                     width: calc(100vw - 32px);
-                    bottom: 200px;
+                    bottom: 264px;
                     right: 16px;
                     max-height: 60vh;
                 }
@@ -881,14 +901,14 @@ class SistemaAcessibilidade {
                     width: 48px;
                     height: 48px;
                     font-size: 20px;
-                    bottom: 70px;
+                    bottom: 100px;
                 }
                 
                 .voice-command-toggle {
                     width: 48px;
                     height: 48px;
                     font-size: 18px;
-                    bottom: 130px;
+                    bottom: 180px;
                 }
                 
                 .accessibility-panel {

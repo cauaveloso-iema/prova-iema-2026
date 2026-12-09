@@ -582,35 +582,14 @@ router.get('/dashboard', authenticateTokenLocal, isSuperAdmin, async (req, res) 
     const hojeInicio = inicioDoDiaBrasil(hojeStr);
     const hojeFim = fimDoDiaBrasil(hojeStr);
 
-    const usuariosParaConexoes = await User.find({})
-      .select('lastLogin')
-      .lean();
-
-    stats.totalConexoesHoje = usuariosParaConexoes.filter(u =>
-      u.lastLogin && 
-      new Date(u.lastLogin) >= hojeInicio && 
-      new Date(u.lastLogin) <= hojeFim
-    ).length;
-
-    // 🆕 Média dos últimos 7 dias em BRT
-    let totalUltimos7 = 0;
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(hojeInicio.getTime() - i * 24 * 60 * 60 * 1000);
-      const dataStr = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/Sao_Paulo',
-        year: 'numeric', month: '2-digit', day: '2-digit'
-      }).format(d);
-      
-      const dInicio = inicioDoDiaBrasil(dataStr);
-      const dFim = fimDoDiaBrasil(dataStr);
-
-      totalUltimos7 += usuariosParaConexoes.filter(u =>
-        u.lastLogin &&
-        new Date(u.lastLogin) >= dInicio &&
-        new Date(u.lastLogin) <= dFim
-      ).length;
-    }
-    stats.mediaConexoesDiarias = Math.round(totalUltimos7 / 7);
+    // 🚀 Contagens feitas direto no banco (usa índice em lastLogin) em vez de carregar todos os usuários
+    const DIA_MS = 24 * 60 * 60 * 1000;
+    const [conexoesHojeCount, conexoes7diasCount] = await Promise.all([
+      User.countDocuments({ lastLogin: { $gte: hojeInicio, $lte: hojeFim } }),
+      User.countDocuments({ lastLogin: { $gte: new Date(hojeInicio.getTime() - 6 * DIA_MS), $lte: hojeFim } })
+    ]);
+    stats.totalConexoesHoje = conexoesHojeCount;
+    stats.mediaConexoesDiarias = Math.round(conexoes7diasCount / 7);
 
     res.json({
       success: true,
@@ -630,246 +609,332 @@ router.get('/dashboard', authenticateTokenLocal, isSuperAdmin, async (req, res) 
 });
 
 // ============================================================================
-// 🆕 HISTÓRICO DE CONEXÕES (CORRIGIDO — FUSO BRT)
+// 🚀 HISTÓRICO DE CONEXÕES — OTIMIZADO
+// ----------------------------------------------------------------------------
+// ANTES: carregava TODOS os usuários, montava 3 eventos por usuário em JS,
+//        ordenava, filtrava e paginava tudo em memória a cada clique.
+// AGORA: o MongoDB monta, filtra, ordena e pagina (aggregation + $facet).
+//        Só a página pedida (25/50/100 linhas) trafega até o navegador.
+//        + cache de 15s, índice em lastLogin e busca segura (regex escapada).
 // ============================================================================
-router.get('/historico-conexoes', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+const HIST_JANELA_ONLINE_MS = 30 * 60 * 1000;
+const HIST_CACHE_TTL_MS = 15 * 1000;
+const _histCache = new Map();
+let _histIndicesOk = false;
+
+function histCacheGet(key) {
+  const hit = _histCache.get(key);
+  if (hit && Date.now() - hit.t < HIST_CACHE_TTL_MS) return hit.v;
+  _histCache.delete(key);
+  return null;
+}
+
+function histCacheSet(key, v) {
+  if (_histCache.size > 100) _histCache.delete(_histCache.keys().next().value);
+  _histCache.set(key, { t: Date.now(), v });
+}
+
+// Índices que aceleram a consulta (criados uma única vez, sem travar a requisição)
+function garantirIndicesHistorico() {
+  if (_histIndicesOk) return;
+  _histIndicesOk = true;
   try {
+    User.collection.createIndex({ lastLogin: -1 }).catch(() => {});
+    User.collection.createIndex({ role: 1, lastLogin: -1 }).catch(() => {});
+    User.collection.createIndex({ turma: 1, role: 1 }).catch(() => {});
+  } catch (e) { /* silencioso: índice é só otimização */ }
+}
+
+// Lista leve de turmas para o filtro (substitui o download de 5000 alunos)
+router.get('/historico-conexoes/filtros', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+  try {
+    const cached = histCacheGet('__turmas__');
+    if (cached) return res.json(cached);
+
+    const turmas = await User.distinct('turma', { role: 'aluno', turma: { $nin: [null, ''] } });
+    const payload = {
+      success: true,
+      turmas: turmas
+        .filter(t => t && String(t).trim() !== '')
+        .sort((a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true }))
+    };
+    histCacheSet('__turmas__', payload);
+    res.json(payload);
+  } catch (error) {
+    logger.error('❌ Erro ao buscar filtros do histórico:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.get('/historico-conexoes', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+  const t0 = Date.now();
+  try {
+    garantirIndicesHistorico();
+
     const {
-      usuario,
-      role,
-      turma,
-      dataInicio,
-      dataFim,
-      periodo,
-      tipo,
-      dispositivo,
-      page = 1,
-      limit = 50
+      usuario, role, turma, dataInicio, dataFim,
+      periodo, tipo, dispositivo
     } = req.query;
 
-    logger.info(`📊 Admin ${req.userId} buscando histórico de conexões`);
+    const exportando = req.query.export === '1';
+    const pageNum = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const limitNum = Math.min(
+      Math.max(parseInt(req.query.limit, 10) || 50, 1),
+      exportando ? 5000 : 200
+    );
+    const skip = (pageNum - 1) * limitNum;
 
-    let userQuery = {};
-    if (role && role !== 'todos') userQuery.role = role;
-    if (turma && turma !== 'todas') userQuery.turma = turma;
+    // ---------- cache (a chave ignora o relógio; 15s de defasagem é aceitável)
+    const cacheKey = JSON.stringify([usuario, role, turma, dataInicio, dataFim, periodo, tipo, dispositivo, pageNum, limitNum]);
+    const emCache = histCacheGet(cacheKey);
+    if (emCache) {
+      res.set('Cache-Control', 'no-store');
+      return res.json({ ...emCache, _cache: true });
+    }
 
+    // ---------- filtros de USUÁRIO (resolvidos direto no banco)
+    const userMatch = { lastLogin: { $exists: true, $ne: null } };
+    if (role && role !== 'todos') userMatch.role = role;
+    if (turma && turma !== 'todas') userMatch.turma = turma;
     if (usuario && usuario.trim() !== '') {
-      const termo = usuario.trim();
-      userQuery.$or = [
-        { nome: { $regex: termo, $options: 'i' } },
-        { email: { $regex: termo, $options: 'i' } },
-        { matricula: { $regex: termo, $options: 'i' } }
-      ];
+      const rx = new RegExp(escapeRegex(usuario.trim().slice(0, 80)), 'i');
+      userMatch.$or = [{ nome: rx }, { email: rx }, { matricula: rx }];
     }
 
-    const usuarios = await User.find(userQuery)
-      .select('nome email role turma matricula lastLogin lastActive ultimoLogout createdAt onesignalPlayerId fotoPerfil curso')
-      .lean();
-
-    const conexoes = [];
-    const JANELA_ONLINE_MIN = 30;
-    const agoraMs = Date.now();
-
-    usuarios.forEach(u => {
-      if (u.lastLogin) {
-        const loginMs = new Date(u.lastLogin).getTime();
-        
-        let fimSessaoMs = loginMs;
-        let tipoSessao = 'ativa';
-        
-        if (u.ultimoLogout && new Date(u.ultimoLogout).getTime() > loginMs) {
-          fimSessaoMs = new Date(u.ultimoLogout).getTime();
-          tipoSessao = 'encerrada';
-        } else if (u.lastActive && new Date(u.lastActive).getTime() > loginMs) {
-          fimSessaoMs = new Date(u.lastActive).getTime();
-          tipoSessao = 'ativa';
-        }
-        
-        const duracaoMin = Math.max(0, Math.floor((fimSessaoMs - loginMs) / 60000));
-        
-        const ultimaAtividadeMs = u.lastActive ? new Date(u.lastActive).getTime() : loginMs;
-        const estaOnline = !u.ultimoLogout && (agoraMs - ultimaAtividadeMs) <= (JANELA_ONLINE_MIN * 60 * 1000);
-        
-        conexoes.push({
-          id: `login-${u._id}-${loginMs}`,
-          usuarioId: u._id,
-          usuarioNome: u.nome || 'Sem nome',
-          usuarioEmail: u.email || '',
-          usuarioRole: u.role || 'desconhecido',
-          usuarioTurma: u.turma || null,
-          usuarioMatricula: u.matricula || null,
-          usuarioCurso: u.curso || null,
-          usuarioFoto: u.fotoPerfil || null,
-          tipo: 'login',
-          dispositivo: u.onesignalPlayerId ? 'app' : 'web',
-          ip: 'Não registrado',
-          userAgent: 'Não registrado',
-          dataHora: new Date(u.lastLogin).toISOString(),
-          duracao: duracaoMin > 0 ? duracaoMin : null,
-          status: 'sucesso',
-          online: estaOnline
-        });
-      }
-
-      if (u.lastLogin) {
-        const loginMs = new Date(u.lastLogin).getTime();
-        const ultimaAtividadeMs = u.lastActive ? new Date(u.lastActive).getTime() : loginMs;
-        const temLogoutExplicito = u.ultimoLogout && new Date(u.ultimoLogout).getTime() > loginMs;
-        
-        const teveAtividade = ultimaAtividadeMs > loginMs;
-        const saiuDaJanela = (agoraMs - ultimaAtividadeMs) > (JANELA_ONLINE_MIN * 60 * 1000);
-        
-        if (temLogoutExplicito || (teveAtividade && saiuDaJanela)) {
-          const fimMs = temLogoutExplicito 
-            ? new Date(u.ultimoLogout).getTime()
-            : ultimaAtividadeMs;
-          
-          const duracaoMin = Math.max(0, Math.floor((fimMs - loginMs) / 60000));
-          
-          conexoes.push({
-            id: `logout-${u._id}-${fimMs}`,
-            usuarioId: u._id,
-            usuarioNome: u.nome || 'Sem nome',
-            usuarioEmail: u.email || '',
-            usuarioRole: u.role || 'desconhecido',
-            usuarioTurma: u.turma || null,
-            usuarioMatricula: u.matricula || null,
-            usuarioCurso: u.curso || null,
-            usuarioFoto: u.fotoPerfil || null,
-            tipo: 'logout',
-            dispositivo: u.onesignalPlayerId ? 'app' : 'web',
-            ip: 'Não registrado',
-            userAgent: 'Não registrado',
-            dataHora: new Date(fimMs).toISOString(),
-            duracao: duracaoMin,
-            status: 'encerrada',
-            online: false,
-            logoutExplicito: !!temLogoutExplicito
-          });
-        }
-      }
-
-      if (u.lastActive && u.lastLogin) {
-        const loginMs = new Date(u.lastLogin).getTime();
-        const ultimaAtividadeMs = new Date(u.lastActive).getTime();
-        
-        const temLogoutExplicito = u.ultimoLogout && new Date(u.ultimoLogout).getTime() > loginMs;
-        const estaOnline = !temLogoutExplicito && (agoraMs - ultimaAtividadeMs) <= (JANELA_ONLINE_MIN * 60 * 1000);
-
-        if (estaOnline) {
-          const duracaoSessao = Math.floor((agoraMs - loginMs) / 60000);
-          
-          conexoes.push({
-            id: `sessao-${u._id}-${ultimaAtividadeMs}`,
-            usuarioId: u._id,
-            usuarioNome: u.nome || 'Sem nome',
-            usuarioEmail: u.email || '',
-            usuarioRole: u.role || 'desconhecido',
-            usuarioTurma: u.turma || null,
-            usuarioMatricula: u.matricula || null,
-            usuarioCurso: u.curso || null,
-            usuarioFoto: u.fotoPerfil || null,
-            tipo: 'sessao_ativa',
-            dispositivo: u.onesignalPlayerId ? 'app' : 'web',
-            ip: 'Não registrado',
-            userAgent: 'Não registrado',
-            dataHora: new Date(u.lastActive).toISOString(),
-            duracao: duracaoSessao,
-            status: 'ativo',
-            online: true
-          });
-        }
-      }
-    });
-
-    conexoes.sort((a, b) => new Date(b.dataHora) - new Date(a.dataHora));
-
-    let filtradas = [...conexoes];
-
-    if (tipo && tipo !== 'todos') {
-      filtradas = filtradas.filter(c => c.tipo === tipo);
-    }
-
-    if (dispositivo && dispositivo !== 'todos') {
-      filtradas = filtradas.filter(c => c.dispositivo === dispositivo);
-    }
-
-    // 🆕 Filtros de data em BRT
-    if (dataInicio) {
-      const inicio = inicioDoDiaBrasil(dataInicio);
-      filtradas = filtradas.filter(c => new Date(c.dataHora) >= inicio);
-    }
-
-    if (dataFim) {
-      const fim = fimDoDiaBrasil(dataFim);
-      filtradas = filtradas.filter(c => new Date(c.dataHora) <= fim);
-    }
-
-    // 🆕 Período em BRT
-    if (periodo && periodo !== 'todos') {
-      const hojeStr = getDataHojeBR();
-      const hoje = inicioDoDiaBrasil(hojeStr);
-
-      if (periodo === 'hoje') {
-        const hojeFim = fimDoDiaBrasil(hojeStr);
-        filtradas = filtradas.filter(c => 
-          new Date(c.dataHora) >= hoje && new Date(c.dataHora) <= hojeFim
-        );
-      } else if (periodo === 'semana') {
-        const d = new Date(hoje.getTime() - 7 * 24 * 60 * 60 * 1000);
-        filtradas = filtradas.filter(c => new Date(c.dataHora) >= d);
-      } else if (periodo === 'mes') {
-        const d = new Date(hoje.getTime() - 30 * 24 * 60 * 60 * 1000);
-        filtradas = filtradas.filter(c => new Date(c.dataHora) >= d);
-      } else if (periodo === 'ano') {
-        const d = new Date(hoje.getTime() - 365 * 24 * 60 * 60 * 1000);
-        filtradas = filtradas.filter(c => new Date(c.dataHora) >= d);
-      }
-    }
-
-    const total = filtradas.length;
-    const pageNum = parseInt(page);
-    const limitNum = parseInt(limit);
-    const inicioP = (pageNum - 1) * limitNum;
-    const paginadas = filtradas.slice(inicioP, inicioP + limitNum);
-
-    // 🆕 Contagem de conexões HOJE em BRT
+    // ---------- filtros de EVENTO (tipo, dispositivo, datas em BRT)
     const hojeStr = getDataHojeBR();
     const hojeInicio = inicioDoDiaBrasil(hojeStr);
     const hojeFim = fimDoDiaBrasil(hojeStr);
+    const DIA = 24 * 60 * 60 * 1000;
 
-    const estatisticas = {
-      totalConexoes: conexoes.length,
-      conexoesHoje: conexoes.filter(c => {
-        const d = new Date(c.dataHora);
-        return d >= hojeInicio && d <= hojeFim;
-      }).length,
-      totalLogins: conexoes.filter(c => c.tipo === 'login').length,
-      totalLogouts: conexoes.filter(c => c.tipo === 'logout').length,
-      sessoesAtivas: conexoes.filter(c => c.tipo === 'sessao_ativa').length,
-      porDispositivo: {
-        web: conexoes.filter(c => c.dispositivo === 'web').length,
-        app: conexoes.filter(c => c.dispositivo === 'app').length
+    let gte = null;
+    let lte = null;
+    const subirGte = (d) => { if (d && (!gte || d > gte)) gte = d; };
+    const baixarLte = (d) => { if (d && (!lte || d < lte)) lte = d; };
+
+    if (dataInicio) subirGte(inicioDoDiaBrasil(dataInicio));
+    if (dataFim) baixarLte(fimDoDiaBrasil(dataFim));
+
+    if (periodo && periodo !== 'todos') {
+      if (periodo === 'hoje') { subirGte(hojeInicio); baixarLte(hojeFim); }
+      else if (periodo === 'semana') subirGte(new Date(hojeInicio.getTime() - 7 * DIA));
+      else if (periodo === 'mes') subirGte(new Date(hojeInicio.getTime() - 30 * DIA));
+      else if (periodo === 'ano') subirGte(new Date(hojeInicio.getTime() - 365 * DIA));
+    }
+
+    const filtroEvento = {};
+    if (tipo && tipo !== 'todos') filtroEvento.tipo = tipo;
+    if (dispositivo && dispositivo !== 'todos') filtroEvento.dispositivo = dispositivo;
+    if (gte || lte) {
+      filtroEvento.dataHora = {};
+      if (gte) filtroEvento.dataHora.$gte = gte;
+      if (lte) filtroEvento.dataHora.$lte = lte;
+    }
+
+    // ---------- pipeline
+    const agora = new Date();
+    const msDesde = (campo) => ({ $subtract: [agora, campo] });
+    const minutosEntre = (fim, ini) => ({
+      $max: [0, { $floor: { $divide: [{ $subtract: [fim, ini] }, 60000] } }]
+    });
+
+    const pipeline = [
+      { $match: userMatch },
+      {
+        $project: {
+          nome: 1, email: 1, role: 1, turma: 1, matricula: 1, curso: 1,
+          lastLogin: 1, lastActive: 1, ultimoLogout: 1,
+          temApp: {
+            $gt: [{ $strLenCP: { $ifNull: [{ $toString: '$onesignalPlayerId' }, ''] } }, 0]
+          }
+        }
       },
-      porRole: conexoes.reduce((acc, c) => {
-        acc[c.usuarioRole] = (acc[c.usuarioRole] || 0) + 1;
-        return acc;
-      }, {})
-    };
+      {
+        $addFields: {
+          _logoutExplicito: { $gt: [{ $ifNull: ['$ultimoLogout', new Date(0)] }, '$lastLogin'] },
+          _temActive: { $gt: ['$lastActive', null] },
+          _ativ: { $ifNull: ['$lastActive', '$lastLogin'] }
+        }
+      },
+      {
+        $addFields: {
+          _teveAtiv: { $gt: ['$_ativ', '$lastLogin'] },
+          _foraJanela: { $gt: [msDesde('$_ativ'), HIST_JANELA_ONLINE_MS] }
+        }
+      },
+      {
+        $addFields: {
+          _fimSessao: {
+            $cond: [
+              '$_logoutExplicito', '$ultimoLogout',
+              { $cond: ['$_teveAtiv', '$_ativ', '$lastLogin'] }
+            ]
+          },
+          _online: { $and: [{ $not: ['$_logoutExplicito'] }, { $not: ['$_foraJanela'] }] }
+        }
+      },
+      {
+        $addFields: {
+          eventos: {
+            $concatArrays: [
+              // LOGIN (sempre)
+              [{
+                tipo: 'login',
+                dataHora: '$lastLogin',
+                duracao: {
+                  $let: {
+                    vars: { m: minutosEntre('$_fimSessao', '$lastLogin') },
+                    in: { $cond: [{ $gt: ['$$m', 0] }, '$$m', null] }
+                  }
+                },
+                status: 'sucesso',
+                online: '$_online',
+                logoutExplicito: false
+              }],
+              // LOGOUT (explícito, ou sessão que ficou inativa)
+              {
+                $cond: [
+                  { $or: ['$_logoutExplicito', { $and: ['$_teveAtiv', '$_foraJanela'] }] },
+                  [{
+                    tipo: 'logout',
+                    dataHora: '$_fimSessao',
+                    duracao: minutosEntre('$_fimSessao', '$lastLogin'),
+                    status: 'encerrada',
+                    online: false,
+                    logoutExplicito: '$_logoutExplicito'
+                  }],
+                  []
+                ]
+              },
+              // SESSÃO ATIVA (online agora)
+              {
+                $cond: [
+                  { $and: ['$_temActive', '$_online'] },
+                  [{
+                    tipo: 'sessao_ativa',
+                    dataHora: '$lastActive',
+                    duracao: { $floor: { $divide: [msDesde('$lastLogin'), 60000] } },
+                    status: 'ativo',
+                    online: true,
+                    logoutExplicito: false
+                  }],
+                  []
+                ]
+              }
+            ]
+          }
+        }
+      },
+      { $unwind: '$eventos' },
+      {
+        $project: {
+          _id: 0,
+          usuarioId: '$_id',
+          usuarioNome: { $ifNull: ['$nome', 'Sem nome'] },
+          usuarioEmail: { $ifNull: ['$email', ''] },
+          usuarioRole: { $ifNull: ['$role', 'desconhecido'] },
+          usuarioTurma: { $ifNull: ['$turma', null] },
+          usuarioMatricula: { $ifNull: ['$matricula', null] },
+          usuarioCurso: { $ifNull: ['$curso', null] },
+          dispositivo: { $cond: ['$temApp', 'app', 'web'] },
+          tipo: '$eventos.tipo',
+          dataHora: '$eventos.dataHora',
+          duracao: '$eventos.duracao',
+          status: '$eventos.status',
+          online: '$eventos.online',
+          logoutExplicito: '$eventos.logoutExplicito'
+        }
+      },
+      {
+        $facet: {
+          lista: [
+            { $match: filtroEvento },
+            { $sort: { dataHora: -1, usuarioId: 1 } },
+            { $skip: skip },
+            { $limit: limitNum }
+          ],
+          total: [{ $match: filtroEvento }, { $count: 'n' }],
+          stats: [{
+            $group: {
+              _id: null,
+              totalConexoes: { $sum: 1 },
+              conexoesHoje: {
+                $sum: {
+                  $cond: [{ $and: [{ $gte: ['$dataHora', hojeInicio] }, { $lte: ['$dataHora', hojeFim] }] }, 1, 0]
+                }
+              },
+              totalLogins: { $sum: { $cond: [{ $eq: ['$tipo', 'login'] }, 1, 0] } },
+              totalLogouts: { $sum: { $cond: [{ $eq: ['$tipo', 'logout'] }, 1, 0] } },
+              sessoesAtivas: { $sum: { $cond: [{ $eq: ['$tipo', 'sessao_ativa'] }, 1, 0] } },
+              web: { $sum: { $cond: [{ $eq: ['$dispositivo', 'web'] }, 1, 0] } },
+              app: { $sum: { $cond: [{ $eq: ['$dispositivo', 'app'] }, 1, 0] } }
+            }
+          }],
+          porRole: [{ $group: { _id: '$usuarioRole', n: { $sum: 1 } } }]
+        }
+      }
+    ];
 
-    res.json({
+    const [resultado] = await User.aggregate(pipeline).allowDiskUse(true);
+
+    const lista = resultado.lista || [];
+    const total = resultado.total?.[0]?.n || 0;
+    const s = resultado.stats?.[0] || {};
+
+    // Fotos só dos usuários que aparecem na página (evita arrastar base64/paths no pipeline inteiro)
+    const idsPagina = [...new Set(lista.map(c => String(c.usuarioId)))];
+    const fotos = {};
+    if (idsPagina.length) {
+      const us = await User.find({ _id: { $in: idsPagina } }).select('fotoPerfil').lean();
+      us.forEach(u => { fotos[String(u._id)] = u.fotoPerfil || null; });
+    }
+
+    const conexoes = lista.map(c => {
+      const ms = new Date(c.dataHora).getTime();
+      return {
+        id: `${c.tipo}-${c.usuarioId}-${ms}`,
+        usuarioId: c.usuarioId,
+        usuarioNome: c.usuarioNome,
+        usuarioEmail: c.usuarioEmail,
+        usuarioRole: c.usuarioRole,
+        usuarioTurma: c.usuarioTurma,
+        usuarioMatricula: c.usuarioMatricula,
+        usuarioCurso: c.usuarioCurso,
+        usuarioFoto: fotos[String(c.usuarioId)] || null,
+        tipo: c.tipo,
+        dispositivo: c.dispositivo,
+        ip: 'Não registrado',
+        userAgent: 'Não registrado',
+        dataHora: new Date(c.dataHora).toISOString(),
+        duracao: c.duracao,
+        status: c.status,
+        online: c.online,
+        ...(c.tipo === 'logout' ? { logoutExplicito: !!c.logoutExplicito } : {})
+      };
+    });
+
+    const payload = {
       success: true,
-      conexoes: paginadas,
+      conexoes,
       total,
       page: pageNum,
       limit: limitNum,
-      pages: Math.ceil(total / limitNum),
-      estatisticas,
-      _debug: {
-        hojeBR: hojeStr,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
-      }
-    });
+      pages: Math.max(1, Math.ceil(total / limitNum)),
+      estatisticas: {
+        totalConexoes: s.totalConexoes || 0,
+        conexoesHoje: s.conexoesHoje || 0,
+        totalLogins: s.totalLogins || 0,
+        totalLogouts: s.totalLogouts || 0,
+        sessoesAtivas: s.sessoesAtivas || 0,
+        porDispositivo: { web: s.web || 0, app: s.app || 0 },
+        porRole: (resultado.porRole || []).reduce((acc, r) => { acc[r._id] = r.n; return acc; }, {})
+      },
+      _debug: { hojeBR: hojeStr, tempoMs: Date.now() - t0 }
+    };
+
+    histCacheSet(cacheKey, payload);
+    res.set('Cache-Control', 'no-store');
+    res.json(payload);
 
   } catch (error) {
     logger.error('❌ Erro ao buscar histórico de conexões:', error);
@@ -1112,7 +1177,7 @@ router.get('/usuarios', authenticateTokenLocal, isSuperAdmin, async (req, res) =
     const [usuarios, total] = await Promise.all([
       User.find(query)
         // 🔥 ADICIONADO: fotoPerfil e fotoPerfilTipo
-        .select('nome email cpf telefone matricula role eixo curso turma periodo departamento titulacao ativo forcePasswordChange precisaAcessibilidade condicaoAcessibilidade dataSolicitacaoAcessibilidade twoFactorEnabled telefoneVerificado createdAt updatedAt qrCodeUsuario qrCodeUsuarioGeradoEm qrCodeUsuarioTipo fotoPerfil fotoPerfilTipo')
+        .select('nome email cpf telefone matricula role eixo curso turma ano departamento titulacao ativo forcePasswordChange precisaAcessibilidade condicaoAcessibilidade dataSolicitacaoAcessibilidade twoFactorEnabled telefoneVerificado createdAt updatedAt qrCodeUsuario qrCodeUsuarioGeradoEm qrCodeUsuarioTipo fotoPerfil fotoPerfilTipo')
         .sort({ nome: 1 })
         .skip(skip)
         .limit(parseInt(limit))
@@ -1132,7 +1197,7 @@ router.get('/usuarios', authenticateTokenLocal, isSuperAdmin, async (req, res) =
       eixo: user.eixo || null,
       curso: user.curso || null,
       turma: user.turma || null,
-      periodo: user.periodo || null,
+      ano: user.ano || null,
       departamento: user.departamento || null,
       titulacao: user.titulacao || null,
       ativo: user.ativo !== false,
@@ -1293,7 +1358,7 @@ router.get('/usuarios/:id', authenticateTokenLocal, isSuperAdmin, async (req, re
     logger.info(`🔍 Admin ${req.userId} buscando usuário ${id}`);
 
     const user = await User.findById(id)
-      .select('nome email cpf telefone matricula role eixo curso turma periodo departamento titulacao ativo forcePasswordChange precisaAcessibilidade condicaoAcessibilidade outraCondicao dataSolicitacaoAcessibilidade acessibilidadeAprovadaPor twoFactorEnabled twoFactorBackupCodesShown telefoneVerificado lastLogin loginAttempts lockUntil onesignalPlayerId createdAt updatedAt fotoPerfil fotoPerfilTipo bio endereco numero complemento bairro cidade estado cep dataNascimento genero instagram linkedin website interesses ultimaAtualizacaoPerfil qrCodeUsuario qrCodeUsuarioGeradoEm qrCodeUsuarioTipo')
+      .select('nome email cpf telefone matricula role eixo curso turma ano departamento titulacao ativo forcePasswordChange precisaAcessibilidade condicaoAcessibilidade outraCondicao dataSolicitacaoAcessibilidade acessibilidadeAprovadaPor twoFactorEnabled twoFactorBackupCodesShown telefoneVerificado lastLogin loginAttempts lockUntil onesignalPlayerId createdAt updatedAt fotoPerfil fotoPerfilTipo bio endereco numero complemento bairro cidade estado cep dataNascimento genero instagram linkedin website interesses ultimaAtualizacaoPerfil qrCodeUsuario qrCodeUsuarioGeradoEm qrCodeUsuarioTipo')
       .lean();
 
     if (!user) {
@@ -1331,7 +1396,7 @@ router.get('/usuarios/:id', authenticateTokenLocal, isSuperAdmin, async (req, re
         eixo: user.eixo || null,
         curso: user.curso || null,
         turma: user.turma || null,
-        periodo: user.periodo || null,
+        ano: user.ano || null,
         departamento: user.departamento || null,
         titulacao: user.titulacao || null,
         ativo: user.ativo !== false,
@@ -5375,13 +5440,13 @@ router.delete('/cursos/:id', authenticateTokenLocal, isSuperAdmin, async (req, r
 router.post('/cursos/:cursoId/turmas', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {
     const { cursoId } = req.params;
-    const { codigo, periodo, vagas } = req.body;
+    const { codigo, ano, vagas } = req.body;
 
     const curso = await Curso.findById(cursoId);
     if (!curso) return res.status(404).json({ success: false, error: 'Curso não encontrado' });
 
-    if (!codigo || !periodo) {
-      return res.status(400).json({ success: false, error: 'Código e período são obrigatórios' });
+    if (!codigo || !ano) {
+      return res.status(400).json({ success: false, error: 'Código e ano são obrigatórios' });
     }
 
     const turmaExistente = curso.turmas.find(t => t.codigo === codigo.toUpperCase());
@@ -5391,7 +5456,7 @@ router.post('/cursos/:cursoId/turmas', authenticateTokenLocal, isSuperAdmin, asy
 
     const novaTurma = {
       codigo: codigo.toUpperCase(),
-      periodo,
+      ano: String(ano),
       vagas: vagas || 40,
       ativa: true
     };
@@ -5410,7 +5475,7 @@ router.post('/cursos/:cursoId/turmas', authenticateTokenLocal, isSuperAdmin, asy
 router.put('/cursos/:cursoId/turmas/:turmaId', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {
     const { cursoId, turmaId } = req.params;
-    const { codigo, periodo, vagas, ativa } = req.body;
+    const { codigo, ano, vagas, ativa } = req.body;
 
     const curso = await Curso.findById(cursoId);
     if (!curso) return res.status(404).json({ success: false, error: 'Curso não encontrado' });
@@ -5419,7 +5484,7 @@ router.put('/cursos/:cursoId/turmas/:turmaId', authenticateTokenLocal, isSuperAd
     if (!turma) return res.status(404).json({ success: false, error: 'Turma não encontrada' });
 
     if (codigo) turma.codigo = codigo.toUpperCase();
-    if (periodo) turma.periodo = periodo;
+    if (ano) turma.ano = String(ano);
     if (vagas) turma.vagas = vagas;
     if (ativa !== undefined) turma.ativa = ativa;
 

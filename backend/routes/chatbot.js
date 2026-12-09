@@ -63,6 +63,9 @@ router.post('/message', autenticarOpcional, async (req, res) => {
             route: req.headers.referer || req.headers.origin || req.body.route || '/',
             conversationHistory: conversationHistory || [],
             userId: req.userId,
+            // 🆕 papel e nome do usuário logado (o chatbot usa para ajudar no painel certo)
+            userRole: req.userRole,
+            userNome: req.userNome,
             context: context || {}
         });
 

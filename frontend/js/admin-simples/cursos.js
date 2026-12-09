@@ -87,7 +87,7 @@ window.__adminSimplesMixins['cursos'] = {
                                         ${curso.turmas?.map(t => `
                                             <div class="turma-item ${t.ativa ? '' : 'inativa'}">
                                                 <span class="turma-codigo">${t.codigo}</span>
-                                                <span class="turma-periodo">${t.periodo}ª Série</span>
+                                                <span class="turma-ano">${t.ano}º ano</span>
                                                 <span class="turma-vagas">${t.vagas} vagas</span>
                                                 <span class="turma-status ${t.ativa ? 'ativa' : 'inativa'}">
                                                     ${t.ativa ? 'Ativa' : 'Inativa'}
@@ -151,7 +151,7 @@ window.__adminSimplesMixins['cursos'] = {
                     align-items:center; gap:15px; border:1px solid #e5e7eb; }
                 .turma-item.inativa { opacity:0.7; background:#f3f4f6; }
                 .turma-codigo { font-weight:600; color:#1f2937; min-width:80px; }
-                .turma-periodo { background:#667eea; color:white; padding:2px 8px; border-radius:20px; font-size:11px; }
+                .turma-ano { background:#667eea; color:white; padding:2px 8px; border-radius:20px; font-size:11px; }
                 .turma-vagas { color:#6b7280; font-size:13px; }
                 .turma-status { padding:2px 8px; border-radius:20px; font-size:11px; font-weight:500; }
                 .turma-status.ativa { background:#d1fae5; color:#065f46; }
@@ -304,13 +304,12 @@ window.__adminSimplesMixins['cursos'] = {
                             style="width:100%;padding:10px;border:2px solid #e5e7eb;border-radius:8px;">
                     </div>
                     <div class="form-group" style="margin-bottom:15px;">
-                        <label style="display:block;margin-bottom:5px;font-weight:600;">Série</label>
-                        <select id="turmaPeriodo" class="form-control" required
+                        <label style="display:block;margin-bottom:5px;font-weight:600;">Ano</label>
+                        <select id="turmaAno" class="form-control" required
                             style="width:100%;padding:10px;border:2px solid #e5e7eb;border-radius:8px;">
-                            <option value="1" ${turma?.periodo === '1' ? 'selected' : ''}>1ª Série</option>
-                            <option value="2" ${turma?.periodo === '2' ? 'selected' : ''}>2ª Série</option>
-                            <option value="3" ${turma?.periodo === '3' ? 'selected' : ''}>3ª Série</option>
-                            <option value="4" ${turma?.periodo === '4' ? 'selected' : ''}>4ª Série</option>
+                            <option value="1" ${turma?.ano === '1' ? 'selected' : ''}>1º ano</option>
+                            <option value="2" ${turma?.ano === '2' ? 'selected' : ''}>2º ano</option>
+                            <option value="3" ${turma?.ano === '3' ? 'selected' : ''}>3º ano</option>
                         </select>
                     </div>
                     <div class="form-group" style="margin-bottom:15px;">
@@ -339,13 +338,13 @@ window.__adminSimplesMixins['cursos'] = {
         try {
             const dados = {
                 codigo: document.getElementById('turmaCodigo')?.value,
-                periodo: document.getElementById('turmaPeriodo')?.value,
+                ano: document.getElementById('turmaAno')?.value,
                 vagas: parseInt(document.getElementById('turmaVagas')?.value) || 40,
                 ativa: document.getElementById('turmaAtiva')?.checked !== false
             };
 
-            if (!dados.codigo || !dados.periodo) {
-                this.showToast('❌ Código e série são obrigatórios', 'error');
+            if (!dados.codigo || !dados.ano) {
+                this.showToast('❌ Código e ano são obrigatórios', 'error');
                 return;
             }
 
@@ -384,7 +383,7 @@ window.__adminSimplesMixins['cursos'] = {
 
         const confirmar = await this.confirmar(
             '🗑️ Excluir Turma',
-            `Excluir <strong>${turma.codigo} - ${turma.periodo}ª Série</strong> do curso <strong>${curso.nome}</strong>?`
+            `Excluir <strong>${turma.codigo} - ${turma.ano}º ano</strong> do curso <strong>${curso.nome}</strong>?`
         );
         if (!confirmar) return;
 

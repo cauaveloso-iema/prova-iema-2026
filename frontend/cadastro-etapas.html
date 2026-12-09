@@ -290,10 +290,15 @@
                     <small><i class="fas fa-info-circle"></i> Selecione o curso primeiro para ver as turmas disponíveis</small>
                 </div>
 
-                <!-- PERÍODO - OPCIONAL -->
+                <!-- ANO - OPCIONAL -->
                 <div class="form-group">
-                    <label for="registerPeriodo"><i class="fas fa-calendar-alt"></i> Período (opcional)</label>
-                    <input type="text" id="registerPeriodo" class="form-control" placeholder="Ex: 3º período">
+                    <label for="registerAno"><i class="fas fa-calendar-alt"></i> Ano (opcional)</label>
+                    <select id="registerAno" class="form-control">
+                        <option value="">Selecione seu ano</option>
+                        <option value="1">1º ano</option>
+                        <option value="2">2º ano</option>
+                        <option value="3">3º ano</option>
+                    </select>
                 </div>
 
                 <!-- ACESSIBILIDADE - SOMENTE PARA ALUNOS -->
@@ -961,8 +966,8 @@
                     const option = document.createElement('option');
                     option.value = turma.codigo;
                     let texto = `Turma ${turma.codigo}`;
-                    if (turma.periodo) {
-                        texto += ` (${turma.periodo}º período)`;
+                    if (turma.ano) {
+                        texto += ` (${turma.ano}º ano)`;
                     }
                     if (turma.vagas) {
                         texto += ` - ${turma.vagas} vagas`;
@@ -1194,7 +1199,7 @@
             if (role === 'aluno') {
                 const curso = document.getElementById('registerCurso').value;
                 const turma = document.getElementById('registerTurma').value;
-                const periodo = document.getElementById('registerPeriodo').value.trim();
+                const ano = document.getElementById('registerAno').value;
                 const matricula = document.getElementById('registerMatriculaAluno').value.trim();
 
                 if (!curso) {
@@ -1208,7 +1213,7 @@
 
                 dadosCadastro.curso = curso;
                 dadosCadastro.turma = turma;
-                dadosCadastro.periodo = periodo || undefined;
+                dadosCadastro.ano = ano || undefined;
                 dadosCadastro.matricula = matricula || undefined;
 
                 const radioAcessibilidade = document.querySelector('input[name="acessibilidade"]:checked');

@@ -16,7 +16,7 @@ router.post('/register', async (req, res) => {
   try {
     const {
       nome, cpf, telefone, email, password, role,
-      curso, turma, periodo, matricula,
+      curso, turma, ano, matricula,
       precisaAcessibilidade, condicaoAcessibilidade, outraCondicao,
       eixo, departamento, titulacao,
       socialProvider, socialEmail, socialPicture,
@@ -118,7 +118,7 @@ router.post('/register', async (req, res) => {
 
       dadosUsuario.curso = curso;
       dadosUsuario.turma = turma;
-      dadosUsuario.periodo = periodo || null;
+      dadosUsuario.ano = ano ? String(ano) : null;
 
       if (matricula && String(matricula).replace(/\D/g, '').length > 0) {
         dadosUsuario.matricula = String(matricula).replace(/\D/g, '').slice(0, 6);

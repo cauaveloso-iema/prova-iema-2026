@@ -24,6 +24,7 @@
     // ESTADO INICIAL: SEMPRE ESCONDIDO
     // ============================================
     let iconesVisiveis = false;   // ✅ começa ESCONDIDO
+    let usuarioInteragiu = false; // 🆕 vira true no primeiro clique do usuário (as reaplicações automáticas param)
 
     // ✅ Limpa qualquer estado salvo antigo
     try {
@@ -191,6 +192,7 @@
         if (mostrar !== null) {
             iconesVisiveis = mostrar;
         } else {
+            usuarioInteragiu = true;   // 🆕 clique real: a partir daqui o usuário manda
             iconesVisiveis = !iconesVisiveis;
         }
 
@@ -308,16 +310,18 @@
         // ✅ Estado inicial: SEMPRE ESCONDIDO
         setTimeout(() => {
             console.log('📌 Aplicando estado inicial: ESCONDIDO (ícones ocultos)');
-            toggleIcones(false);  // ← força ESCONDIDO
+            if (!usuarioInteragiu) toggleIcones(false);  // ← força ESCONDIDO (só se o usuário ainda não clicou)
         }, 200);
 
         // 🔁 Re-aplica após VLibras e chatbot carregarem
         setTimeout(() => {
+            if (usuarioInteragiu) return;   // 🆕 o usuário já clicou: não esconder de novo
             console.log('🔁 Re-aplicando estado ESCONDIDO (pós-carregamento)');
             toggleIcones(false);
         }, 1500);
 
         setTimeout(() => {
+            if (usuarioInteragiu) return;   // 🆕 o usuário já clicou: não esconder de novo
             console.log('🔁 Re-aplicando estado ESCONDIDO (pós-VLibras)');
             toggleIcones(false);
         }, 3000);

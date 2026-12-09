@@ -1,5 +1,5 @@
 // ============================================================================
-// MÓDULO FACE
+// MÓDULO DASHBOARD
 // Arquivo: frontend/js/admin/dashboard-admin.js
 // ============================================================================  
 
@@ -580,878 +580,518 @@
     },
 
     // ============================================================================
-    // 🔥 HISTÓRICO DE CONEXÕES DOS USUÁRIOS
+    // 🔥 HISTÓRICO DE CONEXÕES DOS USUÁRIOS (OTIMIZADO)
+    // Paginação/filtros no servidor, skeleton de carregamento, debounce,
+    // cancelamento de requisições antigas e visual renovado.
     // ============================================================================
 
+    _hcEstilos() {
+        if (document.getElementById('hc-estilos')) return;
+        const st = document.createElement('style');
+        st.id = 'hc-estilos';
+        st.textContent = `
+        .hc-wrap{display:flex;flex-direction:column;gap:16px;font-size:14px;color:#1f2937}
+        .hc-head{display:flex;align-items:center;gap:14px}
+        .hc-head-ico{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0}
+        .hc-head h2{margin:0;font-size:20px;font-weight:700}
+        .hc-head p{margin:2px 0 0;color:#6b7280;font-size:13px}
+        .hc-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+        .hc-stat{background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px}
+        .hc-stat i{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:16px}
+        .hc-stat b{display:block;font-size:22px;line-height:1.1;font-variant-numeric:tabular-nums}
+        .hc-stat span{font-size:12px;color:#6b7280}
+        .hc-filtros{background:#f9fafb;border:1px solid #e5e7eb;border-radius:14px;padding:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+        .hc-filtros label{display:block;font-size:11px;font-weight:600;color:#6b7280;margin-bottom:4px;text-transform:uppercase;letter-spacing:.03em}
+        .hc-filtros input,.hc-filtros select{width:100%;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;font-size:13px;background:#fff;box-sizing:border-box}
+        .hc-filtros input:focus,.hc-filtros select:focus{outline:2px solid #c7d2fe;border-color:#6366f1}
+        .hc-busca{grid-column:span 2}
+        .hc-btn{padding:8px 14px;border-radius:8px;border:1px solid #d1d5db;background:#fff;cursor:pointer;font-size:13px;font-weight:600;color:#374151}
+        .hc-btn:hover{background:#f3f4f6}
+        .hc-btn.pri{background:#6366f1;border-color:#6366f1;color:#fff}
+        .hc-btn.pri:hover{background:#4f46e5}
+        .hc-tabela-box{position:relative;border:1px solid #e5e7eb;border-radius:14px;overflow:auto;max-height:52vh;background:#fff}
+        .hc-tabela{width:100%;border-collapse:collapse;min-width:820px}
+        .hc-tabela th{position:sticky;top:0;background:#f9fafb;text-align:left;padding:10px 12px;font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#6b7280;border-bottom:1px solid #e5e7eb;z-index:1}
+        .hc-tabela td{padding:10px 12px;border-bottom:1px solid #f3f4f6;vertical-align:middle}
+        .hc-tabela tbody tr:hover{background:#f9fafb}
+        .hc-user{display:flex;align-items:center;gap:10px;min-width:0}
+        .hc-av{width:34px;height:34px;border-radius:50%;background:#e0e7ff;color:#4338ca;font-weight:700;font-size:12px;display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0}
+        .hc-av img{width:100%;height:100%;object-fit:cover}
+        .hc-nome{font-weight:600;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .hc-email{font-size:12px;color:#6b7280;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        .hc-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+        .hc-dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+        .hc-data b{display:block;font-variant-numeric:tabular-nums}
+        .hc-data span{font-size:12px;color:#6b7280}
+        .hc-vazio{text-align:center;padding:56px 16px;color:#6b7280}
+        .hc-vazio i{font-size:42px;color:#d1d5db;display:block;margin-bottom:12px}
+        .hc-erro{text-align:center;padding:40px 16px;color:#b91c1c}
+        .hc-sk td div{height:14px;border-radius:6px;background:linear-gradient(90deg,#f3f4f6 25%,#e5e7eb 37%,#f3f4f6 63%);background-size:400% 100%;animation:hc-sk 1.2s ease infinite}
+        @keyframes hc-sk{0%{background-position:100% 50%}100%{background-position:0 50%}}
+        .hc-loading-bar{position:absolute;left:0;top:0;height:3px;width:100%;background:linear-gradient(90deg,transparent,#6366f1,transparent);background-size:50% 100%;background-repeat:no-repeat;animation:hc-bar 1s linear infinite;z-index:2}
+        @keyframes hc-bar{0%{background-position:-50% 0}100%{background-position:150% 0}}
+        .hc-tabela-box.hc-busy tbody{opacity:.55;transition:opacity .15s}
+        .hc-pag{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+        .hc-pag-info{color:#6b7280;font-size:13px}
+        .hc-pag-ctl{display:flex;align-items:center;gap:6px}
+        .hc-pg{min-width:34px;height:34px;padding:0 8px;border:1px solid #e5e7eb;background:#fff;border-radius:8px;cursor:pointer;font-weight:600;font-size:13px}
+        .hc-pg:hover:not(:disabled){background:#eef2ff}
+        .hc-pg.on{background:#6366f1;border-color:#6366f1;color:#fff}
+        .hc-pg:disabled{opacity:.4;cursor:default}
+        .hc-det{display:grid;grid-template-columns:1fr 1fr;gap:10px 18px}
+        .hc-det div span{display:block;font-size:11px;color:#6b7280;text-transform:uppercase;letter-spacing:.04em}
+        .hc-det div b{font-weight:600;word-break:break-word}
+        @media(max-width:640px){.hc-busca{grid-column:span 1}.hc-det{grid-template-columns:1fr}}
+        `;
+        document.head.appendChild(st);
+    },
+
+    _hcEsc(v) {
+        return String(v == null ? '' : v)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    },
+
+    _hcFmtDuracao(min) {
+        if (min == null) return '—';
+        if (min < 1) return '< 1 min';
+        if (min < 60) return `${min} min`;
+        const h = Math.floor(min / 60), m = min % 60;
+        return m ? `${h}h ${m}min` : `${h}h`;
+    },
+
+    _hcTipoInfo(c) {
+        if (c.tipo === 'sessao_ativa') return { icone: 'fa-circle', label: 'Sessão ativa', bg: '#d1fae5', cor: '#065f46' };
+        if (c.tipo === 'logout') return { icone: 'fa-sign-out-alt', label: c.logoutExplicito ? 'Logout' : 'Sessão encerrada', bg: '#fee2e2', cor: '#991b1b' };
+        return { icone: 'fa-sign-in-alt', label: 'Login', bg: '#dbeafe', cor: '#1e40af' };
+    },
+
     async abrirModalHistoricoConexoes() {
-        console.log('📊 Abrindo modal de histórico de conexões...');
-        
-        try {
-            this.showToast('🔄 Carregando histórico...', 'info');
-            
-            this.historicoFiltros = {
-                usuario: '',
-                role: 'todos',
-                turma: 'todas',
-                dataInicio: '',
-                dataFim: '',
-                periodo: 'todos',
-                tipo: 'todos',
-                dispositivo: 'todos',
-                page: 1,
-                limit: 50
-            };
-            
-            const [historicoData, turmasDisponiveis] = await Promise.all([
-                this.buscarHistoricoConexoes({ page: 1, limit: 50 }),
-                this.buscarTurmasParaHistorico()
-            ]);
-            
-            this.historicoCompleto = historicoData.conexoes || [];
-            this.historicoFiltrado = [...this.historicoCompleto];
-            this.historicoEstatisticas = historicoData.estatisticas || {};
-            this.historicoTurmas = turmasDisponiveis || [];
-            this.historicoPaginaAtual = 1;
-            this.historicoItensPorPagina = 50;
-            this.historicoTotal = historicoData.total || 0;
-            
-            this.renderizarModalHistoricoConexoes();
-            
-        } catch (error) {
-            console.error('❌ Erro ao abrir histórico:', error);
-            this.showToast('❌ ' + error.message, 'error');
-        }
-    },
+        this._hcEstilos();
 
-    async buscarHistoricoConexoes(params = {}) {
-        try {
-            const token = localStorage.getItem('auth_token');
-            const queryParams = new URLSearchParams();
-            
-            if (params.usuario) queryParams.append('usuario', params.usuario);
-            if (params.role && params.role !== 'todos') queryParams.append('role', params.role);
-            if (params.turma && params.turma !== 'todas') queryParams.append('turma', params.turma);
-            if (params.dataInicio) queryParams.append('dataInicio', params.dataInicio);
-            if (params.dataFim) queryParams.append('dataFim', params.dataFim);
-            if (params.periodo && params.periodo !== 'todos') queryParams.append('periodo', params.periodo);
-            if (params.tipo && params.tipo !== 'todos') queryParams.append('tipo', params.tipo);
-            if (params.dispositivo && params.dispositivo !== 'todos') queryParams.append('dispositivo', params.dispositivo);
-            queryParams.append('page', params.page || 1);
-            queryParams.append('limit', params.limit || 50);
-            
-            const response = await fetch(`/api/admin/historico-conexoes?${queryParams.toString()}`, {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-            
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            
-            const data = await response.json();
-            if (!data.success) throw new Error(data.error || 'Erro ao buscar histórico');
-            
-            return data;
-            
-        } catch (error) {
-            console.warn('⚠️ API de histórico não disponível, usando fallback:', error.message);
-            return this.buscarHistoricoLocal(params);
-        }
-    },
+        this.historicoFiltros = {
+            usuario: '', role: 'todos', turma: 'todas',
+            dataInicio: '', dataFim: '', periodo: 'todos',
+            tipo: 'todos', dispositivo: 'todos'
+        };
+        this.historicoPaginaAtual = 1;
+        this.historicoItensPorPagina = 50;
+        this.historicoTotal = 0;
+        this.historicoPaginas = 1;
+        this.historicoFiltrado = [];
+        this.historicoEstatisticas = {};
+        this.historicoTurmas = [];
 
-    async buscarHistoricoLocal(params = {}) {
-        const token = localStorage.getItem('auth_token');
-        const response = await fetch('/api/admin/usuarios?limit=5000', {
-            headers: { 'Authorization': `Bearer ${token}` }
+        // O modal abre NA HORA (com skeleton); os dados chegam em seguida.
+        this.renderizarModalHistoricoConexoes();
+
+        // Turmas e primeira página carregam em paralelo e sem bloquear a tela
+        this.buscarTurmasParaHistorico().then(turmas => {
+            this.historicoTurmas = turmas || [];
+            const sel = document.getElementById('hcTurma');
+            if (!sel) return;
+            sel.innerHTML = '<option value="todas">Todas as turmas</option>' +
+                this.historicoTurmas.map(t => `<option value="${this._hcEsc(t)}">${this._hcEsc(t)}</option>`).join('');
+            sel.value = this.historicoFiltros.turma;
         });
-        const data = await response.json();
-        const usuarios = data.usuarios || [];
-        const conexoes = [];
-        
-        usuarios.forEach(usuario => {
-            if (usuario.lastLogin || usuario.updatedAt) {
-                const dataLogin = usuario.lastLogin 
-                    ? new Date(usuario.lastLogin) 
-                    : new Date(usuario.updatedAt);
-                
-                conexoes.push({
-                    id: `login-${usuario._id}-${dataLogin.getTime()}`,
-                    usuarioId: usuario._id,
-                    usuarioNome: usuario.nome || 'Sem nome',
-                    usuarioEmail: usuario.email || '',
-                    usuarioRole: usuario.role || 'desconhecido',
-                    usuarioTurma: usuario.turma || null,
-                    usuarioMatricula: usuario.matricula || null,
-                    usuarioCurso: usuario.curso || null,
-                    usuarioFoto: usuario.fotoPerfil || null,
-                    tipo: 'login',
-                    dispositivo: usuario.onesignalPlayerId ? 'app' : 'web',
-                    ip: 'Não registrado',
-                    userAgent: 'Não registrado',
-                    dataHora: dataLogin.toISOString(),
-                    duracao: null,
-                    status: 'sucesso'
-                });
-            }
-            
-            if (usuario.lastActive && usuario.lastLogin &&
-                new Date(usuario.lastActive).getTime() !== new Date(usuario.lastLogin).getTime() &&
-                new Date(usuario.lastActive) > new Date(usuario.lastLogin)) {
-                
-                const duracaoMin = Math.floor(
-                    (new Date(usuario.lastActive) - new Date(usuario.lastLogin)) / 60000
-                );
-                
-                conexoes.push({
-                    id: `logout-${usuario._id}-${new Date(usuario.lastActive).getTime()}`,
-                    usuarioId: usuario._id,
-                    usuarioNome: usuario.nome || 'Sem nome',
-                    usuarioEmail: usuario.email || '',
-                    usuarioRole: usuario.role || 'desconhecido',
-                    usuarioTurma: usuario.turma || null,
-                    usuarioMatricula: usuario.matricula || null,
-                    usuarioCurso: usuario.curso || null,
-                    usuarioFoto: usuario.fotoPerfil || null,
-                    tipo: 'logout',
-                    dispositivo: usuario.onesignalPlayerId ? 'app' : 'web',
-                    ip: 'Não registrado',
-                    userAgent: 'Não registrado',
-                    dataHora: new Date(usuario.lastActive).toISOString(),
-                    duracao: duracaoMin,
-                    status: 'sucesso'
-                });
-            }
-            
-            if (usuario.lastActive) {
-                const ultima = new Date(usuario.lastActive).getTime();
-                const diffMin = Math.floor((Date.now() - ultima) / 60000);
-                
-                if (diffMin <= 30 && diffMin > 0) {
-                    conexoes.push({
-                        id: `sessao-${usuario._id}-${ultima}`,
-                        usuarioId: usuario._id,
-                        usuarioNome: usuario.nome || 'Sem nome',
-                        usuarioEmail: usuario.email || '',
-                        usuarioRole: usuario.role || 'desconhecido',
-                        usuarioTurma: usuario.turma || null,
-                        usuarioMatricula: usuario.matricula || null,
-                        usuarioCurso: usuario.curso || null,
-                        usuarioFoto: usuario.fotoPerfil || null,
-                        tipo: 'sessao_ativa',
-                        dispositivo: usuario.onesignalPlayerId ? 'app' : 'web',
-                        ip: 'Não registrado',
-                        userAgent: 'Não registrado',
-                        dataHora: new Date(usuario.lastActive).toISOString(),
-                        duracao: diffMin,
-                        status: 'ativo'
-                    });
-                }
-            }
-        });
-        
-        conexoes.sort((a, b) => new Date(b.dataHora) - new Date(a.dataHora));
-        
-        let filtradas = [...conexoes];
-        
-        if (params.usuario) {
-            const termo = params.usuario.toLowerCase();
-            filtradas = filtradas.filter(c => 
-                c.usuarioNome.toLowerCase().includes(termo) ||
-                c.usuarioEmail.toLowerCase().includes(termo) ||
-                (c.usuarioMatricula && c.usuarioMatricula.includes(termo))
-            );
-        }
-        if (params.role && params.role !== 'todos') filtradas = filtradas.filter(c => c.usuarioRole === params.role);
-        if (params.turma && params.turma !== 'todas') filtradas = filtradas.filter(c => c.usuarioTurma === params.turma);
-        if (params.tipo && params.tipo !== 'todos') filtradas = filtradas.filter(c => c.tipo === params.tipo);
-        if (params.dispositivo && params.dispositivo !== 'todos') filtradas = filtradas.filter(c => c.dispositivo === params.dispositivo);
-        
-        if (params.dataInicio) {
-            const inicio = new Date(params.dataInicio);
-            inicio.setHours(0, 0, 0, 0);
-            filtradas = filtradas.filter(c => new Date(c.dataHora) >= inicio);
-        }
-        if (params.dataFim) {
-            const fim = new Date(params.dataFim);
-            fim.setHours(23, 59, 59, 999);
-            filtradas = filtradas.filter(c => new Date(c.dataHora) <= fim);
-        }
-        if (params.periodo && params.periodo !== 'todos') {
-            const hoje = new Date();
-            hoje.setHours(0, 0, 0, 0);
-            if (params.periodo === 'hoje') filtradas = filtradas.filter(c => new Date(c.dataHora) >= hoje);
-            else if (params.periodo === 'semana') {
-                const d = new Date(hoje); d.setDate(d.getDate() - 7);
-                filtradas = filtradas.filter(c => new Date(c.dataHora) >= d);
-            } else if (params.periodo === 'mes') {
-                const d = new Date(hoje); d.setMonth(d.getMonth() - 1);
-                filtradas = filtradas.filter(c => new Date(c.dataHora) >= d);
-            } else if (params.periodo === 'ano') {
-                const d = new Date(hoje); d.setFullYear(d.getFullYear() - 1);
-                filtradas = filtradas.filter(c => new Date(c.dataHora) >= d);
-            }
-        }
-        
-        const hoje = new Date();
-        hoje.setHours(0, 0, 0, 0);
-        
-        const estatisticas = {
-            totalConexoes: conexoes.length,
-            conexoesHoje: conexoes.filter(c => new Date(c.dataHora) >= hoje).length,
-            totalLogins: conexoes.filter(c => c.tipo === 'login').length,
-            totalLogouts: conexoes.filter(c => c.tipo === 'logout').length,
-            sessoesAtivas: conexoes.filter(c => c.tipo === 'sessao_ativa').length,
-            porDispositivo: {
-                web: conexoes.filter(c => c.dispositivo === 'web').length,
-                app: conexoes.filter(c => c.dispositivo === 'app').length
-            },
-            porRole: conexoes.reduce((acc, c) => {
-                acc[c.usuarioRole] = (acc[c.usuarioRole] || 0) + 1;
-                return acc;
-            }, {})
-        };
-        
-        const total = filtradas.length;
-        const page = params.page || 1;
-        const limit = params.limit || 50;
-        const inicio = (page - 1) * limit;
-        
-        return {
-            success: true,
-            conexoes: filtradas.slice(inicio, inicio + limit),
-            total,
-            page,
-            limit,
-            pages: Math.ceil(total / limit),
-            estatisticas
-        };
+
+        this.carregarHistorico();
     },
 
     async buscarTurmasParaHistorico() {
         try {
             const token = localStorage.getItem('auth_token');
-            const response = await fetch('/api/admin/usuarios?role=aluno&limit=5000', {
+            const r = await fetch('/api/admin/historico-conexoes/filtros', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
-            const data = await response.json();
-            
-            if (data.success && data.usuarios) {
-                const turmas = new Set();
-                data.usuarios.forEach(u => {
-                    if (u.turma && u.turma.trim() !== '') turmas.add(u.turma);
-                });
-                return Array.from(turmas).sort();
-            }
-            return [];
-        } catch (error) {
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const d = await r.json();
+            return d.turmas || [];
+        } catch (e) {
+            console.warn('⚠️ Não foi possível carregar turmas:', e.message);
             return [];
         }
+    },
+
+    async buscarHistoricoConexoes(params = {}) {
+        const token = localStorage.getItem('auth_token');
+        const q = new URLSearchParams();
+        ['usuario', 'dataInicio', 'dataFim'].forEach(k => { if (params[k]) q.append(k, params[k]); });
+        if (params.role && params.role !== 'todos') q.append('role', params.role);
+        if (params.turma && params.turma !== 'todas') q.append('turma', params.turma);
+        if (params.periodo && params.periodo !== 'todos') q.append('periodo', params.periodo);
+        if (params.tipo && params.tipo !== 'todos') q.append('tipo', params.tipo);
+        if (params.dispositivo && params.dispositivo !== 'todos') q.append('dispositivo', params.dispositivo);
+        q.append('page', params.page || 1);
+        q.append('limit', params.limit || 50);
+        if (params.export) q.append('export', '1');
+
+        const r = await fetch(`/api/admin/historico-conexoes?${q.toString()}`, {
+            headers: { 'Authorization': `Bearer ${token}` },
+            signal: params.signal
+        });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const d = await r.json();
+        if (!d.success) throw new Error(d.error || 'Erro ao buscar histórico');
+        return d;
+    },
+
+    // Carrega a página atual do servidor (cancela qualquer requisição anterior em andamento)
+    async carregarHistorico() {
+        if (this._hcAbort) this._hcAbort.abort();
+        const ctrl = new AbortController();
+        this._hcAbort = ctrl;
+
+        const box = document.getElementById('hcTabelaBox');
+        const body = document.getElementById('hcTbody');
+        if (!body) return;
+
+        const primeira = !this.historicoFiltrado.length;
+        if (primeira) body.innerHTML = this._hcSkeleton(8);
+        if (box) {
+            box.classList.add('hc-busy');
+            if (!box.querySelector('.hc-loading-bar')) {
+                const b = document.createElement('div');
+                b.className = 'hc-loading-bar';
+                box.prepend(b);
+            }
+        }
+
+        try {
+            const data = await this.buscarHistoricoConexoes({
+                ...this.historicoFiltros,
+                page: this.historicoPaginaAtual,
+                limit: this.historicoItensPorPagina,
+                signal: ctrl.signal
+            });
+            if (ctrl.signal.aborted) return;
+
+            this.historicoFiltrado = data.conexoes || [];
+            this.historicoTotal = data.total || 0;
+            this.historicoPaginas = data.pages || 1;
+            this.historicoEstatisticas = data.estatisticas || {};
+
+            const body2 = document.getElementById('hcTbody');
+            if (!body2) return;
+            body2.innerHTML = this.gerarLinhasHistorico(this.historicoFiltrado);
+            this._hcAtualizarStats();
+            this.atualizarPaginacaoHistorico();
+            if (box) box.scrollTop = 0;
+        } catch (e) {
+            if (e.name === 'AbortError') return;
+            console.error('❌ Erro ao carregar histórico:', e);
+            const b = document.getElementById('hcTbody');
+            if (b) b.innerHTML = `<tr><td colspan="8"><div class="hc-erro"><i class="fas fa-exclamation-triangle" style="font-size:32px;display:block;margin-bottom:10px"></i>Não foi possível carregar o histórico.<br><small>${this._hcEsc(e.message)}</small><br><br><button class="hc-btn pri" onclick="admin.carregarHistorico()">Tentar novamente</button></div></td></tr>`;
+        } finally {
+            if (this._hcAbort === ctrl) {
+                const bx = document.getElementById('hcTabelaBox');
+                if (bx) {
+                    bx.classList.remove('hc-busy');
+                    bx.querySelector('.hc-loading-bar')?.remove();
+                }
+            }
+        }
+    },
+
+    _hcSkeleton(n = 8) {
+        const linha = `<tr class="hc-sk"><td><div style="width:70%"></div></td><td><div style="width:50%"></div></td><td><div style="width:60%"></div></td><td><div style="width:40%"></div></td><td><div style="width:60%"></div></td><td><div style="width:45%"></div></td><td><div style="width:50%"></div></td><td><div style="width:30px"></div></td></tr>`;
+        return linha.repeat(n);
     },
 
     renderizarModalHistoricoConexoes() {
         const modalBody = document.getElementById('modalBody');
         const modalTitle = document.getElementById('modalTitle');
         const modalSaveBtn = document.getElementById('modalSaveBtn');
-        
         if (!modalBody) return;
-        
-        const stats = this.historicoEstatisticas || {};
-        
+
+        const f = this.historicoFiltros;
+        const opt = (v, l, sel) => `<option value="${v}" ${sel === v ? 'selected' : ''}>${l}</option>`;
+
         modalBody.innerHTML = `
-            <div class="historico-modal-wrapper">
-                
-                <div class="historico-modal-header">
-                    <div class="historico-header-icon">
-                        <i class="fas fa-history"></i>
-                    </div>
-                    <div class="historico-header-text">
-                        <h2>Histórico de Conexões</h2>
-                        <p>Acompanhe logins, logouts e sessões de todos os usuários</p>
-                    </div>
-                </div>
-                
-                <div class="historico-stats-grid">
-                    <div class="historico-stat-card primary">
-                        <div class="stat-icon"><i class="fas fa-signal"></i></div>
-                        <div class="stat-content">
-                            <span class="stat-label">Total</span>
-                            <span class="stat-value">${stats.totalConexoes || 0}</span>
-                            <span class="stat-detail">${stats.conexoesHoje || 0} hoje</span>
-                        </div>
-                    </div>
-                    <div class="historico-stat-card success">
-                        <div class="stat-icon"><i class="fas fa-sign-in-alt"></i></div>
-                        <div class="stat-content">
-                            <span class="stat-label">Logins</span>
-                            <span class="stat-value">${stats.totalLogins || 0}</span>
-                            <span class="stat-detail">Acessos</span>
-                        </div>
-                    </div>
-                    <div class="historico-stat-card warning">
-                        <div class="stat-icon"><i class="fas fa-sign-out-alt"></i></div>
-                        <div class="stat-content">
-                            <span class="stat-label">Logouts</span>
-                            <span class="stat-value">${stats.totalLogouts || 0}</span>
-                            <span class="stat-detail">Saídas</span>
-                        </div>
-                    </div>
-                    <div class="historico-stat-card info">
-                        <div class="stat-icon"><i class="fas fa-user-clock"></i></div>
-                        <div class="stat-content">
-                            <span class="stat-label">Ativas</span>
-                            <span class="stat-value">${stats.sessoesAtivas || 0}</span>
-                            <span class="stat-detail">Online agora</span>
-                        </div>
-                    </div>
-                    <div class="historico-stat-card purple">
-                        <div class="stat-icon"><i class="fas fa-mobile-alt"></i></div>
-                        <div class="stat-content">
-                            <span class="stat-label">Via App</span>
-                            <span class="stat-value">${stats.porDispositivo?.app || 0}</span>
-                            <span class="stat-detail">${stats.porDispositivo?.web || 0} web</span>
-                        </div>
-                    </div>
-                </div>
-                
-                <div class="historico-filters">
-                    <div class="historico-filters-header">
-                        <div class="historico-filters-title">
-                            <i class="fas fa-sliders-h"></i>
-                            <span>Filtros</span>
-                        </div>
-                        <button class="btn-clear-historico" onclick="admin.limparFiltrosHistorico()">
-                            <i class="fas fa-eraser"></i> Limpar
-                        </button>
-                    </div>
-                    
-                    <div class="historico-filters-grid">
-                        <div class="historico-filter-group">
-                            <label><i class="fas fa-search"></i> Usuário</label>
-                            <div class="input-wrapper">
-                                <input type="text" id="historicoFiltroUsuario" 
-                                    placeholder="Nome, email ou matrícula..."
-                                    oninput="admin.filtrarHistoricoDebounce(this.value)">
-                                <i class="fas fa-search input-icon"></i>
-                            </div>
-                        </div>
-                        
-                        <div class="historico-filter-group">
-                            <label><i class="fas fa-user-tag"></i> Perfil</label>
-                            <select id="historicoFiltroRole" onchange="admin.aplicarFiltrosHistorico()">
-                                <option value="todos">Todos</option>
-                                <option value="aluno">👨‍🎓 Alunos</option>
-                                <option value="professor">👨‍🏫 Professores</option>
-                                <option value="admin">👑 Admins</option>
-                                <option value="super_admin">⭐ Super Admins</option>
-                                <option value="setor_pedagogico">👩‍🏫 Pedagógico</option>
-                                <option value="coordenacao_patio">🏃 Pátio</option>
-                                <option value="cozinha">🍽️ Cozinha</option>
-                                <option value="gestao_geral">📊 Gestão</option>
-                                <option value="enfermaria">🏥 Enfermaria</option>
-                                <option value="supervisao">🛡️ Supervisão</option>
-                                <option value="psicologia">🧠 Psicologia</option>
-                                <option value="assistente-social">🤝 Assist. Social</option>
-                                <option value="protagonismo">⭐ Protagonismo</option>
-                                <option value="biblioteca">📚 Biblioteca</option>
-                                <option value="secretaria">🎓 Secretaria</option>
-                                <option value="gestao-adm">🧑‍💼 Gestão ADM</option>
-                                <option value="recepcao">🛎️ Recepção</option>
-                            </select>
-                        </div>
-                        
-                        <div class="historico-filter-group">
-                            <label><i class="fas fa-school"></i> Turma</label>
-                            <select id="historicoFiltroTurma" onchange="admin.aplicarFiltrosHistorico()">
-                                <option value="todas">Todas</option>
-                                ${(this.historicoTurmas || []).map(t => 
-                                    `<option value="${t}">${t}</option>`
-                                ).join('')}
-                            </select>
-                        </div>
-                        
-                        <div class="historico-filter-group">
-                            <label><i class="fas fa-exchange-alt"></i> Tipo</label>
-                            <select id="historicoFiltroTipo" onchange="admin.aplicarFiltrosHistorico()">
-                                <option value="todos">Todos</option>
-                                <option value="login">🟢 Login</option>
-                                <option value="logout">🔴 Logout</option>
-                                <option value="sessao_ativa">🔵 Ativo</option>
-                            </select>
-                        </div>
-                        
-                        <div class="historico-filter-group">
-                            <label><i class="fas fa-mobile-alt"></i> Dispositivo</label>
-                            <select id="historicoFiltroDispositivo" onchange="admin.aplicarFiltrosHistorico()">
-                                <option value="todos">Todos</option>
-                                <option value="web">💻 Web</option>
-                                <option value="app">📱 App</option>
-                            </select>
-                        </div>
-                        
-                        <div class="historico-filter-group">
-                            <label><i class="fas fa-calendar-week"></i> Período</label>
-                            <select id="historicoFiltroPeriodo" onchange="admin.aplicarFiltrosHistorico()">
-                                <option value="todos">Todos</option>
-                                <option value="hoje">📅 Hoje</option>
-                                <option value="semana">📆 7 dias</option>
-                                <option value="mes">🗓️ 30 dias</option>
-                                <option value="ano">📅 1 ano</option>
-                            </select>
-                        </div>
-                        
-                        <div class="historico-filter-group">
-                            <label><i class="fas fa-calendar-alt"></i> De</label>
-                            <input type="date" id="historicoFiltroDataInicio" 
-                                onchange="admin.aplicarFiltrosHistorico()">
-                        </div>
-                        
-                        <div class="historico-filter-group">
-                            <label><i class="fas fa-calendar-check"></i> Até</label>
-                            <input type="date" id="historicoFiltroDataFim" 
-                                onchange="admin.aplicarFiltrosHistorico()">
-                        </div>
-                    </div>
-                </div>
-                
-                <div class="historico-table-container">
-                    <div class="historico-table-header">
-                        <div class="historico-table-title">
-                            <i class="fas fa-list"></i>
-                            <span>Registros</span>
-                        </div>
-                        <div class="historico-table-actions">
-                            <span class="items-count" id="historicoItensCount">
-                                ${this.historicoTotal} registros
-                            </span>
-                            <button class="btn-export-historico" onclick="admin.exportarHistoricoCSV()">
-                                <i class="fas fa-file-csv"></i> CSV
-                            </button>
-                        </div>
-                    </div>
-                    
-                    <div class="historico-table-responsive">
-                        <table class="historico-table">
-                            <thead>
-                                <tr>
-                                    <th>Usuário</th>
-                                    <th>Perfil</th>
-                                    <th>Turma</th>
-                                    <th>Tipo</th>
-                                    <th>Dispositivo</th>
-                                    <th>Data/Hora</th>
-                                    <th>Duração</th>
-                                    <th>Status</th>
-                                    <th>Ações</th>
-                                </tr>
-                            </thead>
-                            <tbody id="historicoTableBody">
-                                ${this.gerarLinhasHistorico(this.historicoFiltrado)}
-                            </tbody>
-                        </table>
-                    </div>
-                    
-                    <div class="historico-pagination">
-                        <div class="pagination-info">
-                            Mostrando <strong id="historicoInicio">1</strong> a 
-                            <strong id="historicoFim">${Math.min(50, this.historicoFiltrado.length)}</strong> de 
-                            <strong id="historicoTotal">${this.historicoFiltrado.length}</strong>
-                        </div>
-                        <div class="pagination-controls">
-                            <button class="btn-page" onclick="admin.historicoPaginaAnterior()" 
-                                    id="btnHistoricoAnterior" disabled>
-                                <i class="fas fa-chevron-left"></i>
-                            </button>
-                            <div class="pagination-pages" id="historicoPaginationPages"></div>
-                            <button class="btn-page" onclick="admin.historicoProximaPagina()" 
-                                    id="btnHistoricoProxima">
-                                <i class="fas fa-chevron-right"></i>
-                            </button>
-                        </div>
-                    </div>
+        <div class="hc-wrap">
+            <div class="hc-head">
+                <div class="hc-head-ico"><i class="fas fa-history"></i></div>
+                <div>
+                    <h2>Histórico de Conexões</h2>
+                    <p>Logins, logouts e sessões dos usuários</p>
                 </div>
             </div>
-        `;
-        
-        modalTitle.innerHTML = '<i class="fas fa-history" style="color: #6366f1;"></i> Histórico de Conexões';
+
+            <div class="hc-stats" id="hcStats"></div>
+
+            <div class="hc-filtros">
+                <div class="hc-busca">
+                    <label>Buscar usuário</label>
+                    <input type="text" id="hcUsuario" placeholder="Nome, e-mail ou matrícula" autocomplete="off"
+                           oninput="admin.filtrarHistoricoDebounce(this.value)">
+                </div>
+                <div>
+                    <label>Perfil</label>
+                    <select id="hcRole" onchange="admin.aplicarFiltrosHistorico()">
+                        ${opt('todos', 'Todos', f.role)}${opt('aluno', 'Alunos', f.role)}${opt('professor', 'Professores', f.role)}${opt('admin', 'Admins', f.role)}
+                    </select>
+                </div>
+                <div>
+                    <label>Turma</label>
+                    <select id="hcTurma" onchange="admin.aplicarFiltrosHistorico()"><option value="todas">Todas as turmas</option></select>
+                </div>
+                <div>
+                    <label>Período</label>
+                    <select id="hcPeriodo" onchange="admin.aplicarFiltrosHistorico()">
+                        ${opt('todos', 'Todo o período', f.periodo)}${opt('hoje', 'Hoje', f.periodo)}${opt('semana', 'Últimos 7 dias', f.periodo)}${opt('mes', 'Últimos 30 dias', f.periodo)}${opt('ano', 'Último ano', f.periodo)}
+                    </select>
+                </div>
+                <div>
+                    <label>Tipo</label>
+                    <select id="hcTipo" onchange="admin.aplicarFiltrosHistorico()">
+                        ${opt('todos', 'Todos', f.tipo)}${opt('login', 'Login', f.tipo)}${opt('logout', 'Logout', f.tipo)}${opt('sessao_ativa', 'Sessão ativa', f.tipo)}
+                    </select>
+                </div>
+                <div>
+                    <label>Dispositivo</label>
+                    <select id="hcDisp" onchange="admin.aplicarFiltrosHistorico()">
+                        ${opt('todos', 'Todos', f.dispositivo)}${opt('web', 'Web', f.dispositivo)}${opt('app', 'App', f.dispositivo)}
+                    </select>
+                </div>
+                <div>
+                    <label>De</label>
+                    <input type="date" id="hcDe" onchange="admin.aplicarFiltrosHistorico()">
+                </div>
+                <div>
+                    <label>Até</label>
+                    <input type="date" id="hcAte" onchange="admin.aplicarFiltrosHistorico()">
+                </div>
+                <div style="display:flex;gap:8px">
+                    <button class="hc-btn" onclick="admin.limparFiltrosHistorico()"><i class="fas fa-eraser"></i> Limpar</button>
+                    <button class="hc-btn pri" onclick="admin.exportarHistoricoCSV()"><i class="fas fa-file-csv"></i> CSV</button>
+                </div>
+            </div>
+
+            <div class="hc-tabela-box" id="hcTabelaBox">
+                <table class="hc-tabela">
+                    <thead>
+                        <tr>
+                            <th>Usuário</th><th>Perfil</th><th>Turma</th><th>Evento</th>
+                            <th>Data / Hora</th><th>Duração</th><th>Dispositivo</th><th></th>
+                        </tr>
+                    </thead>
+                    <tbody id="hcTbody">${this._hcSkeleton(8)}</tbody>
+                </table>
+            </div>
+
+            <div class="hc-pag">
+                <div class="hc-pag-info" id="hcPagInfo">Carregando…</div>
+                <div class="hc-pag-ctl" id="hcPagCtl"></div>
+            </div>
+        </div>`;
+
+        this._hcAtualizarStats();
+
+        modalTitle.innerHTML = '<i class="fas fa-history" style="color:#6366f1;"></i> Histórico de Conexões';
         modalSaveBtn.style.display = 'none';
-        
         const modalContent = document.querySelector('#modal .modal-content');
         if (modalContent) modalContent.classList.add('modal-content-wide');
-        
-        this.configurarFechamentoModal();
+
+        if (typeof this.configurarFechamentoModal === "function") this.configurarFechamentoModal();
         this.openModal();
-        
-        setTimeout(() => this.atualizarPaginacaoHistorico(), 100);
+    },
+
+    _hcAtualizarStats() {
+        const el = document.getElementById('hcStats');
+        if (!el) return;
+        const s = this.historicoEstatisticas || {};
+        const nf = n => (n == null ? '—' : Number(n).toLocaleString('pt-BR'));
+        const card = (ico, bg, cor, val, lbl) =>
+            `<div class="hc-stat"><i class="fas ${ico}" style="background:${bg};color:${cor}"></i><div><b>${nf(val)}</b><span>${lbl}</span></div></div>`;
+        el.innerHTML =
+            card('fa-list', '#e0e7ff', '#4338ca', s.totalConexoes, 'Registros') +
+            card('fa-calendar-day', '#dbeafe', '#1e40af', s.conexoesHoje, 'Hoje') +
+            card('fa-sign-in-alt', '#d1fae5', '#065f46', s.totalLogins, 'Logins') +
+            card('fa-sign-out-alt', '#fee2e2', '#991b1b', s.totalLogouts, 'Logouts') +
+            card('fa-signal', '#fef3c7', '#92400e', s.sessoesAtivas, 'Online agora');
     },
 
     gerarLinhasHistorico(conexoes) {
         if (!conexoes || conexoes.length === 0) {
-            return `
-                <tr>
-                    <td colspan="9" style="text-align: center; padding: 60px;">
-                        <i class="fas fa-history" style="font-size: 48px; color: #d1d5db; margin-bottom: 15px; display: block;"></i>
-                        <h3 style="color: #6b7280; margin-bottom: 5px;">Nenhum registro encontrado</h3>
-                        <p style="color: #9ca3af;">Ajuste os filtros para ver mais resultados</p>
-                    </td>
-                </tr>
-            `;
+            return `<tr><td colspan="8"><div class="hc-vazio"><i class="fas fa-history"></i><b>Nenhum registro encontrado</b><br><small>Ajuste os filtros para ver mais resultados</small></div></td></tr>`;
         }
-        
-        const inicio = (this.historicoPaginaAtual - 1) * this.historicoItensPorPagina;
-        const paginadas = conexoes.slice(inicio, inicio + this.historicoItensPorPagina);
-        
-        return paginadas.map(c => {
-            const data = new Date(c.dataHora);
-            const dataFormatada = data.toLocaleDateString('pt-BR', {
-                day: '2-digit', month: '2-digit', year: 'numeric'
-            });
-            const horaFormatada = data.toLocaleTimeString('pt-BR', {
-                hour: '2-digit', minute: '2-digit'
-            });
-            
-            let tipoIcon = 'fa-sign-in-alt';
-            let tipoLabel = 'Login';
-            let tipoCor = '#10b981';
-            let tipoBg = '#d1fae5';
-            
-            if (c.tipo === 'logout') {
-                tipoIcon = 'fa-sign-out-alt';
-                tipoLabel = 'Logout';
-                tipoCor = '#ef4444';
-                tipoBg = '#fee2e2';
-            } else if (c.tipo === 'sessao_ativa') {
-                tipoIcon = 'fa-user-clock';
-                tipoLabel = 'Ativo';
-                tipoCor = '#3b82f6';
-                tipoBg = '#dbeafe';
-            }
-            
-            const dispIcon = c.dispositivo === 'app' ? 'fa-mobile-alt' : 'fa-desktop';
-            const dispLabel = c.dispositivo === 'app' ? 'App' : 'Web';
-            
-            let duracao = '—';
-            if (c.duracao && c.duracao > 0) {
-                if (c.duracao < 60) duracao = `${c.duracao}min`;
-                else {
-                    const h = Math.floor(c.duracao / 60);
-                    const m = c.duracao % 60;
-                    duracao = m > 0 ? `${h}h ${m}min` : `${h}h`;
-                }
-            }
-            
-            const roleInfo = this.getRoleInfo(c.usuarioRole);
-            const iniciais = (c.usuarioNome || 'U').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase();
-            const avatarHtml = c.usuarioFoto
-                ? `<img src="${c.usuarioFoto}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 50%;">`
-                : `<span>${iniciais}</span>`;
-            
+        const e = v => this._hcEsc(v);
+        return conexoes.map(c => {
+            const d = new Date(c.dataHora);
+            const dia = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+            const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+            const role = this.getRoleInfo(c.usuarioRole);
+            const t = this._hcTipoInfo(c);
+            const ini = (c.usuarioNome || 'U').split(' ').filter(Boolean).map(n => n[0]).join('').substring(0, 2).toUpperCase();
+            const av = c.usuarioFoto ? `<img src="${e(c.usuarioFoto)}" loading="lazy" alt="">` : e(ini);
+            const disp = c.dispositivo === 'app'
+                ? '<i class="fas fa-mobile-alt"></i> App' : '<i class="fas fa-desktop"></i> Web';
             return `
-                <tr>
-                    <td>
-                        <div style="display: flex; align-items: center; gap: 10px;">
-                            <div class="hist-avatar" style="background: ${roleInfo.corGradiente};">
-                                ${avatarHtml}
-                            </div>
-                            <div>
-                                <div style="font-weight: 600; color: #1f2937; font-size: 13px;">
-                                    ${c.usuarioNome || 'Sem nome'}
-                                </div>
-                                <div style="font-size: 11px; color: #6b7280;">
-                                    ${c.usuarioEmail || ''}
-                                </div>
-                            </div>
-                        </div>
-                    </td>
-                    <td>
-                        <span class="role-badge-historico" style="background: ${roleInfo.corBg}; color: ${roleInfo.corTexto};">
-                            ${roleInfo.icone} ${roleInfo.label}
-                        </span>
-                    </td>
-                    <td>
-                        ${c.usuarioTurma 
-                            ? `<span class="turma-badge">${c.usuarioTurma}</span>` 
-                            : '<span style="color: #9ca3af;">—</span>'}
-                    </td>
-                    <td>
-                        <span class="tipo-badge-historico" style="background: ${tipoBg}; color: ${tipoCor};">
-                            <i class="fas ${tipoIcon}"></i> ${tipoLabel}
-                        </span>
-                    </td>
-                    <td>
-                        <span class="dispositivo-badge">
-                            <i class="fas ${dispIcon}"></i> ${dispLabel}
-                        </span>
-                    </td>
-                    <td>
-                        <div style="font-size: 12px; font-weight: 500;">${dataFormatada}</div>
-                        <div style="font-size: 11px; color: #6b7280;">${horaFormatada}</div>
-                    </td>
-                    <td>
-                        <span style="font-size: 12px; color: #4b5563;">${duracao}</span>
-                    </td>
-                    <td>
-                        <span class="status-badge-historico ${c.status === 'ativo' ? 'ativo' : 'sucesso'}">
-                            <i class="fas fa-circle" style="font-size: 6px;"></i>
-                            ${c.status === 'ativo' ? 'Ativo' : 'Sucesso'}
-                        </span>
-                    </td>
-                    <td>
-                        <button class="btn-icon-historico" 
-                                onclick="admin.verDetalhesConexao('${c.id}')"
-                                title="Ver detalhes">
-                            <i class="fas fa-eye"></i>
-                        </button>
-                    </td>
-                </tr>
-            `;
+            <tr>
+                <td><div class="hc-user"><div class="hc-av">${av}</div>
+                    <div style="min-width:0"><div class="hc-nome">${e(c.usuarioNome)}</div><div class="hc-email">${e(c.usuarioEmail)}</div></div></div></td>
+                <td><span class="hc-pill" style="background:${role.corBg};color:${role.corTexto}">${role.icone} ${e(role.label)}</span></td>
+                <td>${c.usuarioTurma ? e(c.usuarioTurma) : '<span style="color:#9ca3af">—</span>'}</td>
+                <td><span class="hc-pill" style="background:${t.bg};color:${t.cor}">${c.tipo === 'sessao_ativa' ? '<span class="hc-dot"></span>' : `<i class="fas ${t.icone}"></i>`} ${t.label}</span></td>
+                <td class="hc-data"><b>${dia}</b><span>${hora}</span></td>
+                <td>${this._hcFmtDuracao(c.duracao)}</td>
+                <td>${disp}</td>
+                <td><button class="hc-btn" style="padding:5px 9px" title="Detalhes" onclick="admin.verDetalhesConexao('${e(c.id)}')"><i class="fas fa-eye"></i></button></td>
+            </tr>`;
         }).join('');
     },
 
-    async aplicarFiltrosHistorico() {
-        const usuario = document.getElementById('historicoFiltroUsuario')?.value || '';
-        const role = document.getElementById('historicoFiltroRole')?.value || 'todos';
-        const turma = document.getElementById('historicoFiltroTurma')?.value || 'todas';
-        const tipo = document.getElementById('historicoFiltroTipo')?.value || 'todos';
-        const dispositivo = document.getElementById('historicoFiltroDispositivo')?.value || 'todos';
-        const periodo = document.getElementById('historicoFiltroPeriodo')?.value || 'todos';
-        const dataInicio = document.getElementById('historicoFiltroDataInicio')?.value || '';
-        const dataFim = document.getElementById('historicoFiltroDataFim')?.value || '';
-        
+    // ---- filtros ----
+    aplicarFiltrosHistorico() {
+        const v = id => document.getElementById(id)?.value;
         this.historicoFiltros = {
-            usuario, role, turma, tipo, dispositivo, periodo,
-            dataInicio, dataFim, page: 1, limit: this.historicoItensPorPagina
+            usuario: (v('hcUsuario') || '').trim(),
+            role: v('hcRole') || 'todos',
+            turma: v('hcTurma') || 'todas',
+            periodo: v('hcPeriodo') || 'todos',
+            tipo: v('hcTipo') || 'todos',
+            dispositivo: v('hcDisp') || 'todos',
+            dataInicio: v('hcDe') || '',
+            dataFim: v('hcAte') || ''
         };
-        
-        try {
-            const resultado = await this.buscarHistoricoConexoes(this.historicoFiltros);
-            
-            this.historicoFiltrado = resultado.conexoes || [];
-            this.historicoTotal = resultado.total || 0;
-            this.historicoPaginaAtual = 1;
-            
-            const tbody = document.getElementById('historicoTableBody');
-            if (tbody) tbody.innerHTML = this.gerarLinhasHistorico(this.historicoFiltrado);
-            
-            const count = document.getElementById('historicoItensCount');
-            if (count) count.textContent = `${this.historicoTotal} registros`;
-            
-            this.atualizarPaginacaoHistorico();
-            
-        } catch (error) {
-            console.error('❌ Erro:', error);
-            this.showToast('❌ ' + error.message, 'error');
+        // datas manuais têm prioridade sobre o período rápido
+        if (this.historicoFiltros.dataInicio || this.historicoFiltros.dataFim) {
+            this.historicoFiltros.periodo = 'todos';
+            const p = document.getElementById('hcPeriodo');
+            if (p) p.value = 'todos';
         }
+        this.historicoPaginaAtual = 1;
+        this.carregarHistorico();
     },
 
     filtrarHistoricoDebounce(valor) {
-        clearTimeout(this._debounceHistorico);
-        this._debounceHistorico = setTimeout(() => {
-            this.aplicarFiltrosHistorico();
-        }, 500);
+        clearTimeout(this._hcTimer);
+        this._hcTimer = setTimeout(() => this.aplicarFiltrosHistorico(), 350);
     },
 
     limparFiltrosHistorico() {
-        ['historicoFiltroRole', 'historicoFiltroTurma', 'historicoFiltroTipo',
-        'historicoFiltroDispositivo', 'historicoFiltroPeriodo'].forEach(id => {
-            const el = document.getElementById(id);
-            if (el) el.selectedIndex = 0;
-        });
-        
-        ['historicoFiltroUsuario', 'historicoFiltroDataInicio', 'historicoFiltroDataFim'].forEach(id => {
-            const el = document.getElementById(id);
-            if (el) el.value = '';
-        });
-        
-        this.historicoFiltros = {
-            usuario: '', role: 'todos', turma: 'todas',
-            tipo: 'todos', dispositivo: 'todos', periodo: 'todos',
-            dataInicio: '', dataFim: '', page: 1, limit: this.historicoItensPorPagina
-        };
-        
+        ['hcUsuario', 'hcDe', 'hcAte'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+        const set = (id, val) => { const el = document.getElementById(id); if (el) el.value = val; };
+        set('hcRole', 'todos'); set('hcTurma', 'todas'); set('hcPeriodo', 'todos');
+        set('hcTipo', 'todos'); set('hcDisp', 'todos');
         this.aplicarFiltrosHistorico();
-        this.showToast('✅ Filtros limpos!', 'success', 1500);
     },
 
+    // ---- paginação ----
     atualizarPaginacaoHistorico() {
-        const total = this.historicoFiltrado.length;
-        const totalPaginas = Math.ceil(total / this.historicoItensPorPagina);
-        const paginaAtual = this.historicoPaginaAtual;
-        
-        const inicio = (paginaAtual - 1) * this.historicoItensPorPagina + 1;
-        const fim = Math.min(paginaAtual * this.historicoItensPorPagina, total);
-        
-        const inicioEl = document.getElementById('historicoInicio');
-        const fimEl = document.getElementById('historicoFim');
-        const totalEl = document.getElementById('historicoTotal');
-        const btnAnt = document.getElementById('btnHistoricoAnterior');
-        const btnProx = document.getElementById('btnHistoricoProxima');
-        const pagesContainer = document.getElementById('historicoPaginationPages');
-        
-        if (inicioEl) inicioEl.textContent = total > 0 ? inicio : 0;
-        if (fimEl) fimEl.textContent = fim;
-        if (totalEl) totalEl.textContent = total;
-        if (btnAnt) btnAnt.disabled = paginaAtual === 1;
-        if (btnProx) btnProx.disabled = paginaAtual >= totalPaginas || totalPaginas === 0;
-        
-        if (pagesContainer) {
-            let html = '';
-            const maxBotoes = 5;
-            let inicioP = Math.max(1, paginaAtual - 2);
-            let fimP = Math.min(totalPaginas, inicioP + maxBotoes - 1);
-            
-            if (fimP - inicioP < maxBotoes - 1) {
-                inicioP = Math.max(1, fimP - maxBotoes + 1);
-            }
-            
-            for (let i = inicioP; i <= fimP; i++) {
-                html += `<button class="btn-page ${i === paginaAtual ? 'active' : ''}" 
-                                onclick="admin.irParaPaginaHistorico(${i})">${i}</button>`;
-            }
-            pagesContainer.innerHTML = html;
-        }
+        const info = document.getElementById('hcPagInfo');
+        const ctl = document.getElementById('hcPagCtl');
+        if (!info || !ctl) return;
+
+        const total = this.historicoTotal || 0;
+        const pag = this.historicoPaginaAtual;
+        const pags = this.historicoPaginas || 1;
+        const ini = total === 0 ? 0 : (pag - 1) * this.historicoItensPorPagina + 1;
+        const fim = Math.min(pag * this.historicoItensPorPagina, total);
+        info.innerHTML = `Mostrando <b>${ini.toLocaleString('pt-BR')}</b>–<b>${fim.toLocaleString('pt-BR')}</b> de <b>${total.toLocaleString('pt-BR')}</b>`;
+
+        const nums = new Set([1, pags, pag - 1, pag, pag + 1]);
+        const lista = [...nums].filter(n => n >= 1 && n <= pags).sort((a, b) => a - b);
+        let html = `<button class="hc-pg" ${pag <= 1 ? 'disabled' : ''} onclick="admin.historicoPaginaAnterior()"><i class="fas fa-chevron-left"></i></button>`;
+        let ant = 0;
+        lista.forEach(n => {
+            if (n - ant > 1) html += '<span style="color:#9ca3af">…</span>';
+            html += `<button class="hc-pg ${n === pag ? 'on' : ''}" onclick="admin.irParaPaginaHistorico(${n})">${n}</button>`;
+            ant = n;
+        });
+        html += `<button class="hc-pg" ${pag >= pags ? 'disabled' : ''} onclick="admin.historicoProximaPagina()"><i class="fas fa-chevron-right"></i></button>`;
+        ctl.innerHTML = html;
     },
 
-    irParaPaginaHistorico(pagina) {
-        this.historicoPaginaAtual = pagina;
-        const tbody = document.getElementById('historicoTableBody');
-        if (tbody) tbody.innerHTML = this.gerarLinhasHistorico(this.historicoFiltrado);
-        this.atualizarPaginacaoHistorico();
+    irParaPaginaHistorico(p) {
+        const pags = this.historicoPaginas || 1;
+        if (p < 1 || p > pags || p === this.historicoPaginaAtual) return;
+        this.historicoPaginaAtual = p;
+        this.carregarHistorico();
     },
+    historicoPaginaAnterior() { this.irParaPaginaHistorico(this.historicoPaginaAtual - 1); },
+    historicoProximaPagina() { this.irParaPaginaHistorico(this.historicoPaginaAtual + 1); },
 
-    historicoPaginaAnterior() {
-        if (this.historicoPaginaAtual > 1) {
-            this.historicoPaginaAtual--;
-            this.irParaPaginaHistorico(this.historicoPaginaAtual);
-        }
-    },
-
-    historicoProximaPagina() {
-        const totalPaginas = Math.ceil(this.historicoFiltrado.length / this.historicoItensPorPagina);
-        if (this.historicoPaginaAtual < totalPaginas) {
-            this.historicoPaginaAtual++;
-            this.irParaPaginaHistorico(this.historicoPaginaAtual);
-        }
-    },
-
+    // ---- detalhes ----
     verDetalhesConexao(conexaoId) {
-        const conexao = this.historicoFiltrado.find(c => c.id === conexaoId);
-        if (!conexao) {
-            this.showToast('❌ Registro não encontrado', 'error');
-            return;
-        }
-        
-        const data = new Date(conexao.dataHora);
-        const dataCompleta = data.toLocaleString('pt-BR');
-        const roleInfo = this.getRoleInfo(conexao.usuarioRole);
-        
-        const detalheHtml = `
-            <div style="padding: 20px;">
-                <div style="text-align: center; margin-bottom: 20px;">
-                    <div style="width: 80px; height: 80px; border-radius: 50%; background: ${roleInfo.corGradiente}; display: flex; align-items: center; justify-content: center; color: white; font-size: 28px; font-weight: 700; margin: 0 auto 15px;">
-                        ${(conexao.usuarioNome || 'U').split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase()}
-                    </div>
-                    <h3 style="margin: 0 0 5px;">${conexao.usuarioNome}</h3>
-                    <p style="color: #6b7280; margin: 0;">${conexao.usuarioEmail}</p>
-                </div>
-                
-                <div style="background: #f8fafc; border-radius: 12px; padding: 20px;">
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px;">
-                        <div>
-                            <div style="font-size: 11px; color: #64748b; margin-bottom: 3px;">PERFIL</div>
-                            <div style="font-weight: 600;">${roleInfo.icone} ${roleInfo.label}</div>
-                        </div>
-                        <div>
-                            <div style="font-size: 11px; color: #64748b; margin-bottom: 3px;">TURMA</div>
-                            <div style="font-weight: 600;">${conexao.usuarioTurma || '—'}</div>
-                        </div>
-                        <div>
-                            <div style="font-size: 11px; color: #64748b; margin-bottom: 3px;">MATRÍCULA</div>
-                            <div style="font-weight: 600;">${conexao.usuarioMatricula || '—'}</div>
-                        </div>
-                        <div>
-                            <div style="font-size: 11px; color: #64748b; margin-bottom: 3px;">TIPO</div>
-                            <div style="font-weight: 600;">${conexao.tipo === 'login' ? '🟢 Login' : conexao.tipo === 'logout' ? '🔴 Logout' : '🔵 Sessão Ativa'}</div>
-                        </div>
-                        <div>
-                            <div style="font-size: 11px; color: #64748b; margin-bottom: 3px;">DATA/HORA</div>
-                            <div style="font-weight: 600;">${dataCompleta}</div>
-                        </div>
-                        <div>
-                            <div style="font-size: 11px; color: #64748b; margin-bottom: 3px;">DISPOSITIVO</div>
-                            <div style="font-weight: 600;">${conexao.dispositivo === 'app' ? '📱 App' : '💻 Web'}</div>
-                        </div>
-                        <div>
-                            <div style="font-size: 11px; color: #64748b; margin-bottom: 3px;">IP</div>
-                            <div style="font-weight: 600; font-family: monospace; font-size: 12px;">${conexao.ip || 'Não registrado'}</div>
-                        </div>
-                        <div>
-                            <div style="font-size: 11px; color: #64748b; margin-bottom: 3px;">DURAÇÃO</div>
-                            <div style="font-weight: 600;">${conexao.duracao ? conexao.duracao + 'min' : '—'}</div>
-                        </div>
-                    </div>
-                </div>
-                
-                <div style="margin-top: 20px; text-align: right;">
-                    <button onclick="admin.abrirModalHistoricoConexoes()" style="padding: 10px 20px; background: #6b7280; color: white; border: none; border-radius: 8px; cursor: pointer;">
-                        <i class="fas fa-arrow-left"></i> Voltar
-                    </button>
-                </div>
+        const c = (this.historicoFiltrado || []).find(x => x.id === conexaoId);
+        if (!c) { this.showToast('❌ Registro não encontrado', 'error'); return; }
+
+        const e = v => this._hcEsc(v);
+        const role = this.getRoleInfo(c.usuarioRole);
+        const t = this._hcTipoInfo(c);
+        const item = (l, v) => `<div><span>${l}</span><b>${v}</b></div>`;
+
+        const ov = document.createElement('div');
+        ov.style.cssText = 'position:fixed;inset:0;background:rgba(17,24,39,.55);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px';
+        const fechar = () => { ov.remove(); document.removeEventListener('keydown', esc); };
+        const esc = ev => { if (ev.key === 'Escape') fechar(); };
+        document.addEventListener('keydown', esc);
+        ov.addEventListener('click', ev => { if (ev.target === ov) fechar(); });
+
+        ov.innerHTML = `
+        <div style="background:#fff;border-radius:16px;max-width:520px;width:100%;max-height:90vh;overflow:auto;padding:22px;box-shadow:0 20px 50px rgba(0,0,0,.25)">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+                <h3 style="margin:0;font-size:18px">Detalhes da conexão</h3>
+                <button class="hc-btn" id="hcFecharDet" style="padding:4px 10px">✕</button>
             </div>
-        `;
-        
-        const modalBody = document.getElementById('modalBody');
-        if (modalBody) modalBody.innerHTML = detalheHtml;
+            <div class="hc-det">
+                ${item('Usuário', e(c.usuarioNome))}
+                ${item('E-mail', e(c.usuarioEmail) || '—')}
+                ${item('Perfil', `${role.icone} ${e(role.label)}`)}
+                ${item('Turma', e(c.usuarioTurma) || '—')}
+                ${item('Matrícula', e(c.usuarioMatricula) || '—')}
+                ${item('Evento', t.label)}
+                ${item('Data e hora', new Date(c.dataHora).toLocaleString('pt-BR'))}
+                ${item('Duração', this._hcFmtDuracao(c.duracao))}
+                ${item('Dispositivo', c.dispositivo === 'app' ? 'App' : 'Web')}
+                ${item('Status', c.online ? '🟢 Online' : '⚪ Offline')}
+            </div>
+        </div>`;
+        document.body.appendChild(ov);
+        ov.querySelector('#hcFecharDet').onclick = fechar;
     },
 
-    exportarHistoricoCSV() {
-        if (!this.historicoFiltrado || this.historicoFiltrado.length === 0) {
-            this.showToast('❌ Nenhum registro para exportar', 'error');
-            return;
-        }
-        
+    // ---- exportação (busca no servidor, até 5000 linhas, respeitando os filtros) ----
+    async exportarHistoricoCSV() {
         try {
-            const headers = [
-                'Usuário', 'Email', 'Perfil', 'Turma', 'Matrícula',
-                'Tipo', 'Dispositivo', 'Data', 'Hora', 'Duração (min)', 'Status'
-            ];
-            
-            let csv = headers.join(',') + '\n';
-            
-            this.historicoFiltrado.forEach(c => {
-                const data = new Date(c.dataHora);
-                const dataFmt = data.toLocaleDateString('pt-BR');
-                const horaFmt = data.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-                
-                const linha = [
-                    `"${(c.usuarioNome || '').replace(/"/g, '""')}"`,
-                    `"${(c.usuarioEmail || '').replace(/"/g, '""')}"`,
-                    `"${c.usuarioRole || ''}"`,
-                    `"${c.usuarioTurma || ''}"`,
-                    `"${c.usuarioMatricula || ''}"`,
-                    `"${c.tipo || ''}"`,
-                    `"${c.dispositivo || ''}"`,
-                    `"${dataFmt}"`,
-                    `"${horaFmt}"`,
-                    c.duracao || 0,
-                    `"${c.status || ''}"`
-                ].join(',');
-                
-                csv += linha + '\n';
+            this.showToast('🔄 Gerando CSV...', 'info');
+            const data = await this.buscarHistoricoConexoes({
+                ...this.historicoFiltros, page: 1, limit: 5000, export: true
             });
-            
-            const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-            const url = URL.createObjectURL(blob);
+            const linhas = data.conexoes || [];
+            if (!linhas.length) { this.showToast('❌ Nenhum registro para exportar', 'error'); return; }
+
+            const headers = ['Usuário', 'Email', 'Perfil', 'Turma', 'Matrícula', 'Evento', 'Dispositivo', 'Data', 'Hora', 'Duração (min)', 'Status'];
+            const cel = v => {
+                let s = String(v == null ? '' : v);
+                if (/^[=+\-@]/.test(s)) s = "'" + s; // evita injeção de fórmula no Excel
+                return `"${s.replace(/"/g, '""')}"`;
+            };
+            const rows = linhas.map(c => {
+                const d = new Date(c.dataHora);
+                return [
+                    c.usuarioNome, c.usuarioEmail, c.usuarioRole, c.usuarioTurma || '', c.usuarioMatricula || '',
+                    this._hcTipoInfo(c).label, c.dispositivo,
+                    d.toLocaleDateString('pt-BR'), d.toLocaleTimeString('pt-BR'),
+                    c.duracao == null ? '' : c.duracao, c.online ? 'Online' : 'Offline'
+                ].map(cel).join(';');
+            });
+            const csv = '﻿' + [headers.map(cel).join(';'), ...rows].join('\n');
+            const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
             const a = document.createElement('a');
             a.href = url;
             a.download = `historico-conexoes-${new Date().toISOString().slice(0, 10)}.csv`;
-            a.click();
+            document.body.appendChild(a); a.click(); a.remove();
             URL.revokeObjectURL(url);
-            
-            this.showToast(`✅ ${this.historicoFiltrado.length} registros exportados!`, 'success');
-            
-        } catch (error) {
-            console.error('❌ Erro:', error);
+
+            const extra = data.total > linhas.length ? ` (limite de ${linhas.length} de ${data.total})` : '';
+            this.showToast(`✅ ${linhas.length} registros exportados${extra}`, 'success');
+        } catch (err) {
+            console.error('❌ Erro ao exportar:', err);
             this.showToast('❌ Erro ao exportar', 'error');
         }
     },
-
 
     // ============ ABRIR MODAL DE USUÁRIOS ONLINE (COM FILTROS) ============
     async abrirModalUsuariosOnline() {

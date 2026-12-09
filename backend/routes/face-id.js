@@ -44,8 +44,55 @@ const logger = require('../utils/logger');
 // O pacote antigo "face-api.js" trazia TensorFlow 1.7, incompatível com o tfjs-node no
 // Node 20, e por isso rodava em JavaScript puro (dezenas de segundos por imagem num
 // servidor pequeno). Aqui a imagem é decodificada direto em tensor (sem "canvas").
-const tf = require('@tensorflow/tfjs-node');
-const faceapi = require('@vladmandic/face-api');
+//
+// O motor é carregado SOB DEMANDA e dentro de try/catch: se o módulo nativo falhar ou
+// faltar memória, o Face ID fica indisponível (503) mas o SERVIDOR INTEIRO continua de pé.
+// Para desligar o Face ID sem mexer no código: variável de ambiente FACE_ENGINE=off.
+let tf = null;
+let faceapi = null;
+let motorErro = null;
+
+function carregarMotor() {
+    if (faceapi) return true;
+    if (process.env.FACE_ENGINE === 'off') {
+        motorErro = 'desativado por FACE_ENGINE=off';
+        return false;
+    }
+    try {
+        tf = require('@tensorflow/tfjs-node');
+        faceapi = require('@vladmandic/face-api');
+        return true;
+    } catch (e) {
+        motorErro = e.message;
+        logger.error('❌ Motor de reconhecimento facial indisponível (o servidor continua funcionando): ' + e.message);
+        return false;
+    }
+}
+
+/** Mostra memória do processo no log: no Render free (512 MB) é o primeiro suspeito de travamentos. */
+function logMemoria(rotulo) {
+    try {
+        const m = process.memoryUsage();
+        const tensores = faceapi ? faceapi.tf.memory().numTensors : 0;
+        logger.info(`🧠 [${rotulo}] RSS ${(m.rss / 1048576).toFixed(0)}MB | heap ${(m.heapUsed / 1048576).toFixed(0)}MB | tensores ${tensores}`);
+    } catch (_) { /* só diagnóstico */ }
+}
+
+// O TensorFlow nativo executa as contas na thread principal. Duas coisas evitam que o servidor "congele":
+//  1) uma FILA: só um reconhecimento por vez (vários alunos juntos estouravam CPU/memória);
+//  2) ceder() entre as etapas pesadas, para o Node atender outras requisições (ex.: health check do Render).
+const FILA_MAX = 6;
+let filaFace = Promise.resolve();
+let pendentesFila = 0;
+const filaCheia = () => pendentesFila >= FILA_MAX;
+function emFila(tarefa) {
+    pendentesFila++;
+    const exec = filaFace.then(tarefa, tarefa);
+    filaFace = exec.then(() => {}, () => {}).finally(() => { pendentesFila--; });
+    return exec;
+}
+const ceder = () => new Promise((resolve) => setImmediate(resolve));
+const RESPOSTA_OCUPADO = { success: false, error: 'Muitos alunos validando ao mesmo tempo. Tente novamente em alguns segundos.' };
 
 const FaceID = require('../models/FaceID');
 const User = require('../models/User');
@@ -110,8 +157,15 @@ const MENSAGENS = {
 // ============================================================================
 // Os modelos vêm dentro do pacote @vladmandic/face-api (pasta "model").
 // Para usar outra pasta: variável de ambiente FACE_MODELS_PATH.
-const MODELS_PATH = process.env.FACE_MODELS_PATH ||
-    path.join(path.dirname(require.resolve('@vladmandic/face-api/package.json')), 'model');
+function resolverPastaModelos() {
+    if (process.env.FACE_MODELS_PATH) return process.env.FACE_MODELS_PATH;
+    try {
+        return path.join(path.dirname(require.resolve('@vladmandic/face-api/package.json')), 'model');
+    } catch (_) {
+        return null; // pacote não instalado: o Face ID fica indisponível, o servidor não cai
+    }
+}
+const MODELS_PATH = resolverPastaModelos();
 let modelsLoaded = false;
 let modelsLoading = null;
 
@@ -125,11 +179,13 @@ const MODELOS_NECESSARIOS = [
 ];
 
 function manifestoDoModelo(nome) {
+    if (!MODELS_PATH) return null;
     const candidatos = [`${nome}-weights_manifest.json`, `${nome}.json`];
     return candidatos.find(c => fs.existsSync(path.join(MODELS_PATH, c))) || null;
 }
 
 function verificarArquivosModelos() {
+    if (!MODELS_PATH) return ['pasta de modelos (@vladmandic/face-api não instalado)'];
     const faltando = [];
     for (const nome of MODELOS_NECESSARIOS) {
         if (!manifestoDoModelo(nome)) faltando.push(`${nome}(.json|-weights_manifest.json)`);
@@ -139,6 +195,7 @@ function verificarArquivosModelos() {
 }
 
 async function carregarModelosInterno() {
+    if (!carregarMotor()) return false;
     const faltando = verificarArquivosModelos();
     if (faltando.length > 0) {
         let conteudo = '(pasta inexistente)';
@@ -168,6 +225,7 @@ async function carregarModelosInterno() {
 
         modelsLoaded = true;
         logger.info(`✅ Modelos faciais carregados (backend: ${faceapi.tf.getBackend()}, aquecimento ${Date.now() - t0}ms)`);
+        logMemoria('após carregar modelos');
         return true;
     } catch (error) {
         logger.error('❌ Erro ao carregar modelos faciais:', error.message);
@@ -188,13 +246,18 @@ function getModelStatus() {
     return {
         modelsLoaded,
         modelsPath: MODELS_PATH,
-        backend: modelsLoaded ? faceapi.tf.getBackend() : null,
+        backend: modelsLoaded && faceapi ? faceapi.tf.getBackend() : null,
+        motorErro,
         arquivosPresentes: verificarArquivosModelos().length === 0,
         timestamp: new Date().toISOString()
     };
 }
 
-loadFaceModels();
+// Pré-carrega os modelos DEPOIS que o servidor já está de pé (carregar o TensorFlow nativo
+// competia com a inicialização do resto do sistema). Se algum aluno chegar antes, o
+// carregamento é feito na hora, na primeira requisição.
+setTimeout(() => { loadFaceModels().catch(() => {}); },
+    parseInt(process.env.FACE_PRELOAD_DELAY_MS, 10) || 45000).unref();
 
 // ============================================================================
 // AUTENTICAÇÃO / AUTORIZAÇÃO / LIMITADOR
@@ -323,6 +386,7 @@ async function detectarRostosComFallback(img) {
             if (i > 0) logger.info(`ℹ️ Rosto achado só na tentativa ${i + 1} (inputSize ${t.inputSize}, limiar ${t.scoreThreshold})`);
             return r;
         }
+        await ceder();
     }
     return [];
 }
@@ -588,6 +652,8 @@ router.post('/cadastrar-face', authenticateTokenLocal, limitePesado, async (req,
             return res.status(404).json({ success: false, error: 'Usuário não encontrado' });
         }
 
+        if (filaCheia()) return res.status(503).json(RESPOSTA_OCUPADO);
+
         if (!(await loadFaceModels())) {
             return res.status(503).json({
                 success: false,
@@ -599,21 +665,25 @@ router.post('/cadastrar-face', authenticateTokenLocal, limitePesado, async (req,
         const t0 = Date.now();
         const validos = [];
         const erros = [];
-        for (const base64 of imagens) {
-            try {
-                const r = await analisarFrameCadastro(base64);
-                if (r.ok) validos.push(r);
-                else erros.push(r.codigo);
-            } catch (e) {
-                logger.info('⚠️ Frame ignorado:', e.message);
-                erros.push('QUALIDADE');
+        await emFila(async () => {
+            for (const base64 of imagens) {
+                try {
+                    const r = await analisarFrameCadastro(base64);
+                    if (r.ok) validos.push(r);
+                    else erros.push(r.codigo);
+                } catch (e) {
+                    logger.info('⚠️ Frame ignorado:', e.message);
+                    erros.push('QUALIDADE');
+                }
+                if (validos.length >= CADASTRO.ALVO_FRAMES_VALIDOS &&
+                    filtrarConsistentes(validos).consistentes.length >= CADASTRO.ALVO_FRAMES_VALIDOS) {
+                    break;
+                }
+                await ceder();
             }
-            if (validos.length >= CADASTRO.ALVO_FRAMES_VALIDOS &&
-                filtrarConsistentes(validos).consistentes.length >= CADASTRO.ALVO_FRAMES_VALIDOS) {
-                break;
-            }
-        }
+        });
         logger.info(`🔍 Cadastro: ${validos.length}/${imagens.length} frame(s) válidos em ${Date.now() - t0}ms (backend ${faceapi.tf.getBackend()})`);
+        logMemoria('após cadastro');
 
         const codigoMaisComum = (lista) => {
             const cont = {};
@@ -893,6 +963,9 @@ router.post('/validar-camera', authenticateTokenLocal, limitePesado, async (req,
             });
         }
 
+        // Servidor sobrecarregado? Responde ANTES de gastar o desafio e as tentativas do aluno
+        if (filaCheia()) return res.status(503).json(RESPOSTA_OCUPADO);
+
         // 1) Desafio de prova de vida (uso único)
         let desafio;
         try {
@@ -920,27 +993,31 @@ router.post('/validar-camera', authenticateTokenLocal, limitePesado, async (req,
         const templates = obterTemplates(faceCadastrada);
         const t0 = Date.now();
 
-        // Dois por vez: equilibra velocidade e memória no modo JS puro
-        const resultados = [];
-        for (let i = 0; i < frames.length; i += 2) {
-            const lote = frames.slice(i, i + 2).map(async (f) => {
+        // Um frame por vez, dentro da fila: menos pico de memória e o servidor continua respondendo
+        const resultados = await emFila(async () => {
+            const saida = [];
+            for (const f of frames) {
                 let img = null;
                 try {
                     img = carregarImagemBase64(f);
                     const calc = await calcularDescriptorFrame(img, versao);
-                    if (!calc) return null;
-                    if (calc.detection.box.width < VALIDACAO.FACE_LARGURA_MIN_PX) return null;
-                    return { descriptor: calc.descriptor, distancia: menorDistancia(calc.descriptor, templates) };
+                    if (calc && calc.detection.box.width >= VALIDACAO.FACE_LARGURA_MIN_PX) {
+                        saida.push({ descriptor: calc.descriptor, distancia: menorDistancia(calc.descriptor, templates) });
+                    } else {
+                        saida.push(null);
+                    }
                 } catch (err) {
-                    return null;
+                    saida.push(null);
                 } finally {
                     if (img) img.dispose();
                 }
-            });
-            resultados.push(...(await Promise.all(lote)));
-        }
+                await ceder();
+            }
+            return saida;
+        });
         const validos = resultados.filter(Boolean);
         logger.info(`🔍 Validação u=${usuarioId}: ${validos.length}/${frames.length} frames em ${Date.now() - t0}ms (cadastro v${versao})`);
+        logMemoria('após validação');
 
         if (validos.length < VALIDACAO.MIN_FRAMES_VALIDOS) {
             return recusar(400, 'Rosto não detectado em frames suficientes. Melhore a iluminação e olhe para a câmera.', { codigo: 'SEM_ROSTO' });

@@ -459,7 +459,7 @@
                             _id: t._id ? String(t._id) : `${curso._id}_${t.codigo}`,
                             codigo: t.codigo,
                             nome: t.nome || `Turma ${t.codigo}`,
-                            periodo: t.periodo,
+                            ano: t.ano,
                             cursoId: String(curso._id),
                             cursoNome: curso.nome,
                             origem: t.origem || 'curso_embutido'
@@ -592,33 +592,54 @@
             console.log('🎯 Render campos específicos para:', userRole);
 
             if (userRole === 'aluno') {
+                // Alunos cadastrados só com NOMES (curso/turma em texto): descobre o item
+                // correspondente nas listas do banco para o formulário já vir preenchido.
+                const rotuloTurma = t => (t.codigo && !String(t.nome || '').includes(String(t.codigo))) ? `${t.nome} (${t.codigo})` : (t.nome || `Turma ${t.codigo}`);
+                const norm = v => String(v ?? '').trim().toLowerCase();
+                let cursoIdSel = data.cursoId || null;
+                if (!cursoIdSel && data.curso) {
+                    const c = listasBanco.cursos.find(c => norm(c.nome) === norm(data.curso));
+                    if (c) cursoIdSel = c._id;
+                }
+                let turmaSel = null;
+                if (data.turmaId) {
+                    turmaSel = listasBanco.turmas.find(t => String(t._id) === String(data.turmaId)) || null;
+                }
+                if (!turmaSel && data.turma) {
+                    const cands = listasBanco.turmas.filter(t =>
+                        norm(t.codigo) === norm(data.turma) || norm(t.nome) === norm(data.turma));
+                    turmaSel = cands.find(t => cursoIdSel && String(t.cursoId) === String(cursoIdSel)) || cands[0] || null;
+                }
+                const turmaIdSel = data.turmaId || (turmaSel ? turmaSel._id : null);
+                if (!cursoIdSel && turmaSel && turmaSel.cursoId) cursoIdSel = turmaSel.cursoId;
+                const anoSel = data.ano || (turmaSel && turmaSel.ano ? turmaSel.ano : null);
+
                 let opcoesCurso = '<option value="">Selecione o curso...</option>';
                 listasBanco.cursos.forEach(c => {
-                    const sel = data.cursoId && String(c._id) === String(data.cursoId) ? 'selected' : '';
+                    const sel = cursoIdSel && String(c._id) === String(cursoIdSel) ? 'selected' : '';
                     opcoesCurso += `<option value="${c._id}" ${sel}>${c.nome}</option>`;
                 });
 
                 let turmasParaSelect = listasBanco.turmas;
-                if (data.cursoId) {
-                    const filtradas = listasBanco.turmas.filter(t => String(t.cursoId) === String(data.cursoId));
+                if (cursoIdSel) {
+                    const filtradas = listasBanco.turmas.filter(t => String(t.cursoId) === String(cursoIdSel));
                     if (filtradas.length > 0) turmasParaSelect = filtradas;
                 }
 
                 let opcoesTurma = '<option value="">Selecione a turma...</option>';
                 turmasParaSelect.forEach(t => {
-                    const sel = data.turmaId && String(t._id) === String(data.turmaId) ? 'selected' : '';
-                    const label = `${t.nome}${t.codigo ? ` (${t.codigo})` : ''}`;
-                    opcoesTurma += `<option value="${t._id}" data-periodo="${t.periodo || ''}" ${sel}>${label}</option>`;
+                    const sel = turmaIdSel && String(t._id) === String(turmaIdSel) ? 'selected' : '';
+                    const label = rotuloTurma(t);
+                    opcoesTurma += `<option value="${t._id}" data-ano="${t.ano || ''}" ${sel}>${label}</option>`;
                 });
 
-                const periodos = [
-                    { v: '1', l: '1º Período' }, { v: '2', l: '2º Período' },
-                    { v: '3', l: '3º Período' }, { v: '4', l: '4º Período' }
+                const anos = [
+                    { v: '1', l: '1º Ano' }, { v: '2', l: '2º Ano' }, { v: '3', l: '3º Ano' }
                 ];
-                let opcoesPeriodo = '<option value="">Selecione...</option>';
-                periodos.forEach(p => {
-                    const sel = String(data.periodo) === p.v ? 'selected' : '';
-                    opcoesPeriodo += `<option value="${p.v}" ${sel}>${p.l}</option>`;
+                let opcoesAno = '<option value="">Selecione...</option>';
+                anos.forEach(p => {
+                    const sel = String(anoSel) === p.v ? 'selected' : '';
+                    opcoesAno += `<option value="${p.v}" ${sel}>${p.l}</option>`;
                 });
 
                 container.innerHTML = `
@@ -639,8 +660,8 @@
                                 ${turmasParaSelect.length === 0 ? '<small style="color:#ef4444;">⚠️ Nenhuma turma cadastrada</small>' : ''}
                             </div>
                             <div class="form-group">
-                                <label class="form-label"><i class="fas fa-calendar-week"></i> Período</label>
-                                <select id="periodo" name="periodo" class="form-control">${opcoesPeriodo}</select>
+                                <label class="form-label"><i class="fas fa-calendar-week"></i> Ano</label>
+                                <select id="ano" name="ano" class="form-control">${opcoesAno}</select>
                             </div>
                             <div class="form-group">
                                 <label class="form-label"><i class="fas fa-id-card"></i> Matrícula</label>
@@ -668,13 +689,13 @@
                         turmasFiltradas.forEach(t => {
                             const opt = document.createElement('option');
                             opt.value = t._id;
-                            opt.dataset.periodo = t.periodo || '';
-                            opt.textContent = `${t.nome}${t.codigo ? ` (${t.codigo})` : ''}`;
+                            opt.dataset.ano = t.ano || '';
+                            opt.textContent = rotuloTurma(t);
                             selTurma.appendChild(opt);
                         });
 
-                        const selPeriodo = document.getElementById('periodo');
-                        if (selPeriodo) selPeriodo.value = '';
+                        const selAno = document.getElementById('ano');
+                        if (selAno) selAno.value = '';
                     });
                 }
 
@@ -682,9 +703,9 @@
                 if (selTurma) {
                     selTurma.addEventListener('change', function () {
                         const opt = this.options[this.selectedIndex];
-                        const periodo = opt?.dataset?.periodo;
-                        const selPeriodo = document.getElementById('periodo');
-                        if (periodo && selPeriodo) selPeriodo.value = periodo;
+                        const ano = opt?.dataset?.ano;
+                        const selAno = document.getElementById('ano');
+                        if (ano && selAno) selAno.value = ano;
                     });
                 }
 
@@ -985,13 +1006,13 @@
 
                     const cursoId = document.getElementById('cursoId')?.value || null;
                     const turmaId = document.getElementById('turmaId')?.value || null;
-                    const periodo = document.getElementById('periodo')?.value || null;
+                    const ano = document.getElementById('ano')?.value || null;
 
                     if (cursoId) dados.cursoId = cursoId;
                     if (turmaId) dados.turmaId = turmaId;
-                    if (periodo) dados.periodo = periodo;
+                    if (ano) dados.ano = ano;
 
-                    console.log('📚 Salvando aluno:', { cursoId, turmaId, periodo });
+                    console.log('📚 Salvando aluno:', { cursoId, turmaId, ano });
                 }
                 else if (userRole === 'professor') {
                     const eixoId = document.getElementById('eixoId')?.value || null;
@@ -1041,7 +1062,17 @@
                         }, 1500);
                     } else {
                         setTimeout(() => {
-                            window.location.href = 'javascript:history.back()';
+                            // Recarrega a página de origem do zero (evita voltar para uma cópia
+                            // em cache que ficou presa em "Carregando...")
+                            let voltou = false;
+                            try {
+                                const ref = document.referrer;
+                                if (ref && new URL(ref).origin === window.location.origin && !/editar-perfil/i.test(ref)) {
+                                    window.location.replace(ref);
+                                    voltou = true;
+                                }
+                            } catch (_) {}
+                            if (!voltou) history.back();
                         }, 2000);
                     }
                 } else {
@@ -1153,8 +1184,8 @@
                 if (userRole === 'aluno') {
                     const curso = perfil.curso || 'Não informado';
                     const turma = perfil.turma || 'Não informada';
-                    const periodo = perfil.periodo || '';
-                    const periodoTexto = periodo === '1' ? '1º Período' : periodo === '2' ? '2º Período' : periodo === '3' ? '3º Período' : periodo === '4' ? '4º Período' : periodo;
+                    const ano = perfil.ano || '';
+                    const anoTexto = ano === '1' ? '1º Ano' : ano === '2' ? '2º Ano' : ano === '3' ? '3º Ano' : ano;
 
                     cartaoInfo.innerHTML = `
                         <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f0f0f0;font-size:13px;">
@@ -1174,8 +1205,8 @@
                             <span style="color:#1f2937;">${turma}</span>
                         </div>
                         <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f0f0f0;font-size:13px;">
-                            <span style="font-weight:600;color:#4b5563;">📅 Período:</span>
-                            <span style="color:#1f2937;">${periodoTexto}</span>
+                            <span style="font-weight:600;color:#4b5563;">📅 Ano:</span>
+                            <span style="color:#1f2937;">${anoTexto}</span>
                         </div>
                         <div style="display:flex;justify-content:space-between;padding:8px 0;font-size:13px;">
                             <span style="font-weight:600;color:#4b5563;">🏷️ Tipo:</span>

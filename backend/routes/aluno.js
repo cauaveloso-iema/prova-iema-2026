@@ -195,6 +195,37 @@ const authenticateTokenLocal = (req, res, next) => {
   });
 };
 
+// ============================================================================
+// 🔧 AUTO-CORREÇÃO: garante que o aluno esteja no array Turma.alunos
+// Se o aluno tem o campo string `turma` preenchido mas não consta em nenhuma
+// turma da coleção (ex.: turma trocada pelo "Editar Perfil"), vincula na hora.
+// Nunca lança erro: no pior caso só registra aviso.
+// ============================================================================
+async function garantirVinculoTurmaDoAluno(alunoId) {
+  try {
+    if (!Turma) return;
+    const jaVinculado = await Turma.countDocuments({ alunos: alunoId });
+    if (jaVinculado > 0) return;
+
+    const aluno = await User.findById(alunoId).select('turma').lean();
+    const nomeTurma = (aluno?.turma || '').toString().trim();
+    if (!nomeTurma) return;
+
+    const r = await Turma.updateOne(
+      { $or: [{ nome: nomeTurma }, { codigo: nomeTurma.toUpperCase() }] },
+      { $addToSet: { alunos: alunoId } }
+    );
+    if (r.matchedCount > 0) {
+      logger.info(`🔧 [Aluno] Vínculo corrigido: ${alunoId} → turma "${nomeTurma}"`);
+    } else {
+      logger.warn(`⚠️ [Aluno] Turma "${nomeTurma}" do aluno ${alunoId} não existe na coleção Turma`);
+    }
+  } catch (err) {
+    logger.warn('⚠️ [Aluno] Falha ao corrigir vínculo de turma: ' + err.message);
+  }
+}
+
+
 const verificarAluno = (req, res, next) => {
   if (req.userRole !== 'aluno') {
     return res.status(403).json({
@@ -243,6 +274,7 @@ router.get('/provas/pendentes', authenticateTokenLocal, verificarAluno, async (r
 
     const precisaAcessibilidade = aluno.precisaAcessibilidade === true;
 
+    await garantirVinculoTurmaDoAluno(alunoId);
     const turmas = await Turma.find({ alunos: alunoId });
     const turmaIds = turmas.map(t => t._id);
 
@@ -385,6 +417,7 @@ router.get('/provas', authenticateTokenLocal, verificarAluno, async (req, res) =
   try {
     const alunoId = req.userId;
 
+    await garantirVinculoTurmaDoAluno(alunoId);
     const turmas = await Turma.find({ alunos: alunoId });
     const turmaIds = turmas.map(t => t._id);
 
@@ -1293,6 +1326,7 @@ router.get('/meu-eixo-turmas', authenticateTokenLocal, verificarAluno, async (re
 
     if (Turma) {
       try {
+        await garantirVinculoTurmaDoAluno(alunoId);
         turmasDoAluno = await Turma.find({ alunos: alunoId })
           .select('nome disciplina ativa eixo')
           .lean();

@@ -346,10 +346,16 @@ const UserSchema = new mongoose.Schema({
     set: v => (v === '' || v === undefined) ? null : v
   },
 
-  periodo: {
+  // Ano do aluno no ensino médio (1º, 2º ou 3º ano)
+  ano: {
     type: String,
+    enum: ['1', '2', '3', null],
     default: null,
-    set: v => (v === '' || v === undefined) ? null : v
+    set: v => {
+      if (v === '' || v === undefined || v === null) return null;
+      const m = String(v).match(/[1-9]/);
+      return m ? m[0] : v;
+    }
   },
 
   departamento: {
@@ -534,7 +540,7 @@ UserSchema.pre('save', async function(next) {
     'eixo',
     'turma',
     'curso',
-    'periodo',
+    'ano',
     'departamento',
     'titulacao',
     'atribuicoes',

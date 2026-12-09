@@ -1,11 +1,18 @@
 // frontend/js/vlibras-oficial.js
 /**
  * VLibras Oficial do Governo
- * Código EXATO fornecido pelo governo
+ * Código oficial do plugin + posicionamento gerenciado pelo draggable.js
+ *
+ * ✅ O botão do VLibras agora é ARRASTÁVEL (quem move é o draggable.js).
+ * ✅ Avisa o gerenciador quando o plugin terminou de carregar (evento "vlibras:pronto").
+ * ℹ️  A posição inicial é a do próprio plugin; depois de arrastado, o botão fica onde você soltar.
  */
+(function () {
+    'use strict';
+    if (window.__vlibrasOficial) return;
+    window.__vlibrasOficial = true;
 
-// Adicionar o container VLibras
-const vlibrasHTML = `
+    const vlibrasHTML = `
 <div vw class="enabled">
   <div vw-access-button class="active"></div>
   <div vw-plugin-wrapper>
@@ -14,49 +21,48 @@ const vlibrasHTML = `
 </div>
 `;
 
-// Inserir no final do body
-document.addEventListener('DOMContentLoaded', function() {
-    // Adicionar o HTML do VLibras
-    document.body.insertAdjacentHTML('beforeend', vlibrasHTML);
-    
-    // Adicionar estilos para posicionamento
-    const style = document.createElement('style');
-    style.textContent = `
-        /* Posicionar o VLibras acima do chatbot */
-        [vw-access-button] {
-            position: fixed !important;
-            bottom: 90px !important;
-            right: 20px !important;
-            z-index: 9999 !important;
+    function iniciar() {
+        // 1) Container oficial do VLibras (sem duplicar)
+        if (!document.querySelector('div[vw]')) {
+            document.body.insertAdjacentHTML('beforeend', vlibrasHTML);
         }
-        
-        /* Responsivo */
-        @media (max-width: 768px) {
+
+        // 2) Estilos: o botão fica acima dos demais e com cursor de "arrastar"
+        //    (a posição NÃO é fixada aqui: ela é controlada pelo draggable.js)
+        const style = document.createElement('style');
+        style.textContent = `
             [vw-access-button] {
-                bottom: 70px !important;
-                right: 16px !important;
+                z-index: 9999 !important;
+                touch-action: none;
+                cursor: grab;
             }
-        }
-        
-        @media (max-width: 480px) {
-            [vw-access-button] {
-                bottom: 60px !important;
-                right: 12px !important;
+            [vw-access-button]:active { cursor: grabbing; }
+        `;
+        document.head.appendChild(style);
+
+        // 3) Plugin oficial
+        const script = document.createElement('script');
+        script.src = 'https://vlibras.gov.br/app/vlibras-plugin.js';
+        script.onload = function () {
+            try {
+                new window.VLibras.Widget('https://vlibras.gov.br/app');
+                console.log('✅ VLibras carregado (botão arrastável)');
+                // Avisa o draggable.js que já pode configurar o arrasto do botão
+                window.__vlibrasPronto = true;
+                window.dispatchEvent(new CustomEvent('vlibras:pronto'));
+            } catch (erro) {
+                console.error('❌ Erro ao iniciar o VLibras:', erro);
             }
-        }
-    `;
-    document.head.appendChild(style);
-    
-    // Carregar o script do VLibras
-    const script = document.createElement('script');
-    script.src = 'https://vlibras.gov.br/app/vlibras-plugin.js';
-    script.onload = function() {
-        // Inicializar o widget
-        new window.VLibras.Widget('https://vlibras.gov.br/app');
-        console.log('✅ VLibras carregado e posicionado em bottom: 90px');
-    };
-    script.onerror = function() {
-        console.error('❌ Erro ao carregar VLibras');
-    };
-    document.head.appendChild(script);
-});
+        };
+        script.onerror = function () {
+            console.error('❌ Erro ao carregar VLibras');
+        };
+        document.head.appendChild(script);
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', iniciar);
+    } else {
+        iniciar();
+    }
+})();

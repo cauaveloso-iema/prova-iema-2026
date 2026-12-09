@@ -2,6 +2,88 @@
 // chatbot-frontend.js - Frontend do Chatbot (VERSÃO COMPLETA CORRIGIDA)
 // ============================================
 
+// ============================================
+// 🆕 PERFIS / PÁGINAS (usado para o chatbot ajudar no painel certo)
+// ============================================
+// ============================================
+// 🆕 Garante o gerenciador de botões (draggable.js) em TODAS as páginas
+// (aluno, professor, setores...): se a página não carregou o draggable.js,
+// ele é carregado automaticamente da mesma pasta deste arquivo.
+// ============================================
+(function garantirGerenciadorDeBotoes() {
+    if (window.__garantirWidgets) return;
+    window.__garantirWidgets = true;
+    const atual = document.currentScript && document.currentScript.src;
+    const base = atual ? atual.replace(/[^\/?#]*([?#].*)?$/, '') : 'js/';
+    const carregar = () => {
+        if (window.__widgetsManager || document.querySelector('script[src*="draggable.js"]')) return;
+        const s = document.createElement('script');
+        s.src = base + 'draggable.js';
+        document.head.appendChild(s);
+    };
+    if (document.readyState === 'complete') setTimeout(carregar, 1500);
+    else window.addEventListener('load', () => setTimeout(carregar, 1500));
+})();
+
+// Nome do assistente (mantenha igual ao ASSISTENTE.nome do backend)
+const CHATBOT_NOME = 'Plena';
+
+const CHATBOT_PERFIS = {
+    NOMES: {
+        professor: 'Professor', aluno: 'Aluno', adminSimples: 'Administrador', superAdmin: 'Super Administrador',
+        setorPedagogico: 'Setor Pedagógico', coordenacaoPatio: 'Coordenação de Pátio', cozinha: 'Cozinha',
+        gestaoGeral: 'Gestão Geral', enfermaria: 'Enfermaria', supervisao: 'Supervisão', psicologia: 'Psicologia',
+        assistenteSocial: 'Assistente Social', protagonismo: 'Protagonismo', biblioteca: 'Biblioteca',
+        secretaria: 'Secretaria', recepcao: 'Recepção', gestaoAdm: 'Gestão Administrativa', login: 'Login',
+        padrao: 'EducaPleno'
+    },
+    // Papel do usuário (user.role) -> perfil
+    ROLE_PARA_PERFIL: {
+        aluno: 'aluno', professor: 'professor', admin: 'adminSimples', super_admin: 'superAdmin',
+        gestao_geral: 'gestaoGeral', 'gestao-geral': 'gestaoGeral', enfermaria: 'enfermaria', cozinha: 'cozinha',
+        coordenacao_patio: 'coordenacaoPatio', 'coordenacao-patio': 'coordenacaoPatio',
+        setor_pedagogico: 'setorPedagogico', 'setor-pedagogico': 'setorPedagogico',
+        supervisao: 'supervisao', psicologia: 'psicologia',
+        'assistente-social': 'assistenteSocial', assistente_social: 'assistenteSocial',
+        protagonismo: 'protagonismo', biblioteca: 'biblioteca', secretaria: 'secretaria', recepcao: 'recepcao',
+        'gestao-adm': 'gestaoAdm', gestao_adm: 'gestaoAdm'
+    },
+    // Caminho da página -> perfil (da regra mais específica para a mais geral).
+    // Só o CAMINHO é analisado (nunca ?parametros), para "?aluno=1" não enganar.
+    ROTAS: [
+        [/supervis/, 'supervisao'],
+        [/psicolog/, 'psicologia'],
+        [/assistente[-_ ]?social/, 'assistenteSocial'],
+        [/protagonismo/, 'protagonismo'],
+        [/biblioteca/, 'biblioteca'],
+        [/secretaria/, 'secretaria'],
+        [/recep[cç][aã]o/, 'recepcao'],
+        [/gestao[-_ ]?adm/, 'gestaoAdm'],
+        [/gestao[-_ ]?geral/, 'gestaoGeral'],
+        [/enfermaria/, 'enfermaria'],
+        [/cozinha/, 'cozinha'],
+        [/coordenacao[-_ ]?patio/, 'coordenacaoPatio'],
+        [/setor[-_ ]?pedagogico/, 'setorPedagogico'],
+        [/admin[-_ ]?simples/, 'adminSimples'],
+        [/(^|\/)admin(\.html)?$|super[-_ ]?admin/, 'superAdmin'],
+        [/\/professor|(^|\/)(index|dashboard)(\.html)?$/, 'professor'],
+        [/\/aluno|aluno\.html|capturar-face|validar-face|resultado-aluno|editar-perfil|minhas-provas|meus-resultados/, 'aluno'],
+        [/\/login|login\.html|\/register|\/cadastro|recuperar-senha|trocar-senha/, 'login']
+    ],
+    // Seção do painel admin (admin.currentSection / data-module) -> perfil
+    SECOES_ADMIN: {
+        'supervisao': 'supervisao', 'psicologia': 'psicologia', 'assistente-social': 'assistenteSocial',
+        'protagonismo': 'protagonismo', 'biblioteca': 'biblioteca', 'secretaria': 'secretaria',
+        'recepcao': 'recepcao', 'gestao-adm': 'gestaoAdm', 'gestao-geral': 'gestaoGeral',
+        'setor-pedagogico': 'setorPedagogico', 'enfermaria': 'enfermaria', 'enfermaria-monitoramento': 'enfermaria',
+        'cozinha': 'cozinha', 'cozinha-monitoramento': 'cozinha', 'coordenacao-patio': 'coordenacaoPatio',
+        'admin-simples': 'adminSimples'
+    },
+    normalizar(t) {
+        return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+    }
+};
+
 class SistemaProvasChatbot {
     constructor() {
         this.isOpen = false;
@@ -14,7 +96,7 @@ class SistemaProvasChatbot {
         this.config = {
             maxMessageLength: 500,
             maxConversationHistory: 50,
-            responseTimeout: 30000,
+            responseTimeout: 45000,
             autoCloseInactive: 600000
         };
         
@@ -46,120 +128,186 @@ class SistemaProvasChatbot {
     }
 
     // ============================================
-    // DETECTAR PERFIL - VERSÃO COMPLETA
+    // 🆕 CONTEXTO DA PÁGINA (perfil + seção + aba)
+    // Ordem: painel aberto no admin > caminho da página > papel do usuário
+    // ============================================
+    resolverContexto() {
+        const P = CHATBOT_PERFIS;
+        const caminho = P.normalizar(window.location.pathname);
+        let perfil = null;
+        let secao = null;
+        let tituloPagina = null;
+
+        // 1) Dentro do painel admin: o módulo aberto (iframe) ou a seção atual define o perfil
+        const ehAdmin = /(^|\/)admin(\.html)?$/.test(caminho) || document.getElementById('contentArea') !== null && document.getElementById('pageTitle') !== null;
+        if (ehAdmin) {
+            const modulo = document.querySelector('.iframe-module-wrapper[data-module]');
+            secao = (modulo && modulo.dataset.module) || (window.admin && window.admin.currentSection) || null;
+            const titulo = document.getElementById('pageTitle');
+            tituloPagina = titulo ? titulo.textContent.trim() : null;
+            perfil = (secao && P.SECOES_ADMIN[secao]) || 'superAdmin';
+        }
+
+        // 2) Caminho da página
+        if (!perfil) {
+            for (const [regex, nomePerfil] of P.ROTAS) {
+                if (regex.test(caminho)) { perfil = nomePerfil; break; }
+            }
+        }
+
+        // 3) Papel do usuário logado
+        if (!perfil) {
+            try {
+                const user = JSON.parse(localStorage.getItem('user_data') || '{}');
+                perfil = P.ROLE_PARA_PERFIL[P.normalizar(user.role)] || null;
+            } catch (e) {}
+        }
+
+        // Aba ativa (ex.: "Em Andamento", "Dashboard", "Relatórios")
+        let aba = null;
+        try {
+            const ativa = document.querySelector(
+                '.nav-tabs .nav-link.active, .nav-pills .nav-link.active, .tab-btn.active, [role="tab"][aria-selected="true"], .tabs .tab.active'
+            );
+            if (ativa) aba = ativa.textContent.replace(/\s+/g, ' ').trim().slice(0, 60) || null;
+        } catch (e) {}
+
+        if (!tituloPagina) {
+            const h = document.title ? document.title.replace(/\s+/g, ' ').trim().slice(0, 80) : null;
+            tituloPagina = h || null;
+        }
+
+        return {
+            perfil: perfil || 'padrao',
+            secao,
+            aba,
+            tituloPagina,
+            anoLetivo: (window.AnoLetivo && window.AnoLetivo.ano) || null
+        };
+    }
+
+    // ============================================
+    // 🆕 NOME DO USUÁRIO + SAUDAÇÃO
+    // ============================================
+    getNomeUsuario() {
+        const u = this.userData || {};
+        const nome = u.nome || u.name || u.nome_completo || u.fullName || '';
+        return String(nome).trim() || null;
+    }
+
+    escaparHTML(t) {
+        return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    obterSaudacao() {
+        const nome = this.getNomeUsuario();
+        if (!nome) return 'Olá! Como posso ajudar?';
+        const p = nome.split(/\s+/)[0];
+        const primeiro = p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
+        return `Olá, ${this.escaparHTML(primeiro)}! Como posso ajudar?`;
+    }
+
+    // ============================================
+    // 🆕 LEITURA DA TELA (abas, botões e campos visíveis)
+    // Só envia NOMES de abas/botões/campos — nunca o que foi digitado,
+    // nem tabelas/listas (que podem ter nomes de alunos).
+    // ============================================
+    coletarElementosVisiveis() {
+        try {
+            const ignorar = '#chatbotContainer, #accessibilityPanel, .accessibility-toggle, .voice-command-toggle, #toggle-buttons-btn, [vw], [vw-access-button]';
+            const emLista = 'table, tbody, li, [role="row"], [role="listitem"], [class*="lista"], [class*="list-"], [class*="aluno-"]';
+            const limpar = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+            const visivel = (el) => {
+                if (!el || el.closest(ignorar)) return false;
+                const r = el.getBoundingClientRect();
+                if (r.width < 2 || r.height < 2) return false;
+                const cs = el.ownerDocument.defaultView.getComputedStyle(el);
+                return cs.visibility !== 'hidden' && cs.display !== 'none' && cs.opacity !== '0';
+            };
+
+            const docs = [document];
+            document.querySelectorAll('iframe').forEach(f => {
+                try { if (f.contentDocument && f.getBoundingClientRect().width > 2) docs.push(f.contentDocument); } catch (e) { /* outro domínio */ }
+            });
+
+            const pegar = (seletor, { max, tamanho = 40, semLista = false }) => {
+                const vistos = new Set();
+                for (const d of docs) {
+                    for (const el of d.querySelectorAll(seletor)) {
+                        if (vistos.size >= max) break;
+                        if (!visivel(el) || (semLista && el.closest(emLista))) continue;
+                        const t = limpar(el.getAttribute('aria-label') || el.textContent || el.title).slice(0, tamanho);
+                        if (t && t.length > 1) vistos.add(t);
+                    }
+                }
+                return [...vistos];
+            };
+
+            const abas = pegar('.nav-tabs .nav-link, .nav-pills .nav-link, .tab-btn, [role="tab"], .tabs .tab', { max: 10 });
+            const botoes = pegar('button, .btn, [role="button"]', { max: 16, tamanho: 32, semLista: true })
+                .filter(t => !abas.includes(t));
+            const campos = pegar('label', { max: 16, tamanho: 36, semLista: true });
+
+            const partes = [];
+            if (abas.length) partes.push('Abas: ' + abas.join(' | '));
+            if (botoes.length) partes.push('Botões: ' + botoes.join(' | '));
+            if (campos.length) partes.push('Campos: ' + campos.join(' | '));
+            return partes.join('. ').slice(0, 850) || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    getPageContext() {
+        const ctx = this.resolverContexto();
+        this.contextoAtual = ctx;
+        return ctx;
+    }
+
+    obterNomePerfil(perfil) {
+        return CHATBOT_PERFIS.NOMES[perfil] || CHATBOT_PERFIS.NOMES.padrao;
+    }
+
+    // Mostra no cabeçalho do chat em qual painel o assistente está ajudando
+    atualizarSubtitulo() {
+        const el = document.querySelector('#chatbotContainer .chatbot-subtitle');
+        if (!el) return;
+        const perfil = this.currentPage || 'padrao';
+        el.textContent = perfil === 'padrao' ? 'EducaPleno' : `Ajudando em: ${this.obterNomePerfil(perfil)}`;
+        el.title = el.textContent;
+    }
+
+    // Recalcula o contexto (o admin troca de seção sem recarregar a página)
+    atualizarContexto(abrindo = false) {
+        const ctx = this.getPageContext();
+        if (ctx.perfil !== 'padrao' && ctx.perfil !== this.currentPage) {
+            const anterior = this.currentPage;
+            this.currentPage = ctx.perfil;
+            this.atualizarSubtitulo();
+            this.updateQuickActions();
+            if (anterior && anterior !== 'padrao' && (this.isOpen || abrindo)) {
+                this.addMessage('system', `📍 Agora estou ajudando no painel de ${this.obterNomePerfil(ctx.perfil)}.`, 'info');
+            }
+        } else {
+            this.atualizarSubtitulo();
+        }
+    }
+
+    // ============================================
+    // DETECTAR PERFIL (mantido por compatibilidade)
     // ============================================
     detectCurrentPage() {
-        const url = window.location.href.toLowerCase();
-        const path = window.location.pathname.toLowerCase();
-        
-        // Função auxiliar para verificar múltiplos termos
-        const urlMatch = (termos) => termos.some(t => url.includes(t) || path.includes(t));
-        
-        // ========== PERFIS ESPECÍFICOS ==========
-        
-        // GESTÃO GERAL
-        if (urlMatch(['gestao-geral', 'gestao_geral', 'gestao geral', 'gestao-geral.html'])) {
-            console.log('📍 Página GESTÃO GERAL detectada');
-            return 'gestaoGeral';
-        }
-        
-        // ENFERMARIA
-        if (urlMatch(['enfermaria', 'enfermaria.html'])) {
-            console.log('📍 Página ENFERMARIA detectada');
-            return 'enfermaria';
-        }
-        
-        // COZINHA
-        if (urlMatch(['cozinha', 'cozinha.html', 'cozinha-dashboard', 'cozinha-dashboard.html'])) {
-            console.log('📍 Página COZINHA detectada');
-            return 'cozinha';
-        }
-        
-        // COORDENAÇÃO DE PÁTIO
-        if (urlMatch(['coordenacao-patio', 'coordenacao_patio', 'coordenacao patio', 'coordenacao-patio.html'])) {
-            console.log('📍 Página COORDENAÇÃO DE PÁTIO detectada');
-            return 'coordenacaoPatio';
-        }
-        
-        // SETOR PEDAGÓGICO
-        if (urlMatch(['setor-pedagogico', 'setor_pedagogico', 'setor pedagogico', 'setorpedagogico', 'setor-pedagogico.html'])) {
-            console.log('📍 Página SETOR PEDAGÓGICO detectada');
-            return 'setorPedagogico';
-        }
-        
-        // ADMIN SIMPLES
-        if (urlMatch(['admin-simples', 'admin_simples', 'adminsimples', 'admin-simples.html'])) {
-            console.log('📍 Página ADMIN SIMPLES detectada');
-            return 'adminSimples';
-        }
-        
-        // SUPER ADMIN
-        if (urlMatch(['admin.html', 'super-admin', 'super_admin', 'painel admin', 'superadmin'])) {
-            console.log('📍 Página SUPER ADMIN detectada');
-            return 'superAdmin';
-        }
-        
-        // PROFESSOR
-        if (urlMatch(['index.html', 'professor', 'dashboard', '/admin']) && 
-            !urlMatch(['admin-simples', 'admin_simples', 'admin.html', 'super-admin', 'super_admin'])) {
-            console.log('📍 Página PROFESSOR detectada');
-            return 'professor';
-        }
-        
-        // ALUNO
-        if (urlMatch(['/aluno', 'aluno.html', 'capturar-face', 'validar-face', 'resultado-aluno', 
-                      'editar-perfil', 'calendario', 'minhas-provas', 'meus-resultados'])) {
-            console.log('📍 Página ALUNO detectada');
-            return 'aluno';
-        }
-        
-        // LOGIN
-        if (urlMatch(['/login', 'login.html', '/register', '/cadastro', 'recuperar-senha', 'trocar-senha'])) {
-            console.log('📍 Página LOGIN detectada');
-            return 'login';
-        }
-        
-        // ========== VERIFICAR PELOS DADOS DO USUÁRIO (FALLBACK) ==========
-        try {
-            const userData = localStorage.getItem('user_data');
-            if (userData) {
-                const user = JSON.parse(userData);
-                const role = user.role;
-                
-                // Mapear role para página
-                const roleMap = {
-                    'gestao_geral': 'gestaoGeral',
-                    'enfermaria': 'enfermaria',
-                    'cozinha': 'cozinha',
-                    'coordenacao_patio': 'coordenacaoPatio',
-                    'setor_pedagogico': 'setorPedagogico',
-                    'admin': 'adminSimples',
-                    'super_admin': 'superAdmin',
-                    'professor': 'professor',
-                    'aluno': 'aluno'
-                };
-                
-                if (roleMap[role]) {
-                    console.log(`📍 Perfil detectado pelo user_data: ${role} → ${roleMap[role]}`);
-                    return roleMap[role];
-                }
-            }
-        } catch (e) {
-            console.warn('⚠️ Erro ao ler user_data:', e);
-        }
-        
-        // ========== FALLBACK: VERIFICAR PELA URL RAIZ ==========
-        if (path === '/' || path === '') {
-            const token = localStorage.getItem('auth_token');
-            if (token) {
-                console.log('📍 Página raiz com token - tentando buscar perfil...');
+        const ctx = this.getPageContext();
+        if (ctx.perfil === 'padrao') {
+            const path = window.location.pathname;
+            if ((path === '/' || path === '') && localStorage.getItem('auth_token')) {
                 this.buscarPerfilDoUsuario();
-                return 'padrao';
             }
+            console.log('📍 Nenhum perfil específico detectado - usando PADRÃO');
+        } else {
+            console.log(`📍 Perfil detectado: ${ctx.perfil}${ctx.secao ? ' (seção ' + ctx.secao + ')' : ''}`);
         }
-        
-        console.log('📍 Nenhum perfil específico detectado - usando PADRÃO');
-        return 'padrao';
+        return ctx.perfil;
     }
 
     // ============================================
@@ -181,17 +329,7 @@ class SistemaProvasChatbot {
                     localStorage.setItem('user_data', JSON.stringify(user));
                     
                     // Atualizar perfil
-                    const roleMap = {
-                        'gestao_geral': 'gestaoGeral',
-                        'enfermaria': 'enfermaria',
-                        'cozinha': 'cozinha',
-                        'coordenacao_patio': 'coordenacaoPatio',
-                        'setor_pedagogico': 'setorPedagogico',
-                        'admin': 'adminSimples',
-                        'super_admin': 'superAdmin',
-                        'professor': 'professor',
-                        'aluno': 'aluno'
-                    };
+                    const roleMap = CHATBOT_PERFIS.ROLE_PARA_PERFIL;
                     
                     if (roleMap[user.role]) {
                         this.currentPage = roleMap[user.role];
@@ -274,16 +412,58 @@ class SistemaProvasChatbot {
             ],
             'gestaoGeral': [
                 '📊 Dashboard',
+                '🗂️ Atendimentos',
+                '⏰ Atrasos',
                 '🔄 Rodízio de Refeições',
                 '🏫 Turmas',
                 '📊 Relatórios'
             ],
             'enfermaria': [
+                '📋 Como iniciar um atendimento?',
+                '⏳ Em Atendimento',
+                '📷 A câmera não abre',
                 '📊 Dashboard',
-                '📋 Atendimentos',
-                '👥 Alunos',
-                '📊 Relatórios'
+                '📄 Relatórios'
             ],
+            'supervisao': [
+                '📝 Registrar atendimento',
+                '📄 Advertência',
+                '⛔ Suspensão',
+                '⏳ Em andamento',
+                '✍️ Assinatura',
+                '📊 Relatórios',
+                '🤝 Acompanhamento',
+                '📅 Ano letivo'
+            ],
+            'psicologia': [
+                '📝 Registrar atendimento',
+                '📌 Tipos de atendimento',
+                '⏳ Em andamento',
+                '📅 Remarcar atendimento',
+                '🔒 Sigilo',
+                '📊 Relatórios',
+                '🤝 Acompanhamento'
+            ],
+            'assistenteSocial': [
+                '📝 Registrar atendimento',
+                '📌 Tipos de atendimento',
+                '⏳ Em andamento',
+                '✅ Finalizar atendimento',
+                '✍️ Assinatura',
+                '📊 Relatórios',
+                '🤝 Acompanhamento'
+            ],
+            'protagonismo': [
+                '📝 Registrar atendimento',
+                '📋 Histórico',
+                '📊 Dashboard',
+                '📊 Relatórios',
+                '📅 Ano letivo'
+            ],
+            'biblioteca': ['❓ O que posso fazer aqui?', '📞 Suporte'],
+            'secretaria': ['❓ O que posso fazer aqui?', '📞 Suporte'],
+            'recepcao': ['❓ O que posso fazer aqui?', '📞 Suporte'],
+            'gestaoAdm': ['❓ O que posso fazer aqui?', '📞 Suporte'],
             'login': [
                 '🔐 Login',
                 '📝 Criar Conta',
@@ -304,27 +484,43 @@ class SistemaProvasChatbot {
     // ============================================
     obterMensagemBoasVindas(perfil) {
         const mensagens = {
-            'aluno': 'Olá! 👋 Sou seu assistente virtual do EducaPleno.\n\n📌 No painel do aluno você pode:\n• 📝 Ver provas pendentes e concluídas\n• 📊 Acompanhar seus resultados\n• 📅 Visualizar o calendário de provas\n• 🔔 Receber notificações\n• 👤 Editar seu perfil\n\nComo posso ajudá-lo hoje? 😊',
+            'aluno': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual do EducaPleno.\n\n📌 No painel do aluno você pode:\n• 📝 Ver provas pendentes e concluídas\n• 📊 Acompanhar seus resultados\n• 📅 Visualizar o calendário de provas\n• 🔔 Receber notificações\n• 👤 Editar seu perfil\n\nComo posso ajudá-lo hoje? 😊',
             
-            'professor': 'Olá Professor(a)! 👋 Sou seu assistente virtual do EducaPleno.\n\n📌 No painel do professor você pode:\n• 📝 Criar novas provas com IA\n• 🏫 Gerenciar turmas e alunos\n• 📚 Acompanhar minhas provas\n• 📊 Visualizar resultados\n• ♿ Adaptar documentos para acessibilidade\n• 📅 Ver meu calendário\n\nComo posso ajudá-lo hoje? 😊',
+            'professor': 'Olá Professor(a)! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual do EducaPleno.\n\n📌 No painel do professor você pode:\n• 📝 Criar novas provas com IA\n• 🏫 Gerenciar turmas e alunos\n• 📚 Acompanhar minhas provas\n• 📊 Visualizar resultados\n• ♿ Adaptar documentos para acessibilidade\n• 📅 Ver meu calendário\n\nComo posso ajudá-lo hoje? 😊',
             
-            'adminSimples': 'Olá Administrador(a)! 👋 Sou seu assistente virtual do EducaPleno.\n\n📌 No painel administrativo você pode:\n• 📊 Acompanhar o dashboard\n• 👥 Gerenciar usuários\n• 🏫 Gerenciar turmas\n• 📝 Gerenciar provas\n• 📚 Gerenciar eixos\n• 🎓 Gerenciar cursos\n• 📊 Visualizar resultados\n• ♿ Adaptar documentos\n\nComo posso ajudá-lo hoje? 😊',
+            'adminSimples': 'Olá Administrador(a)! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual do EducaPleno.\n\n📌 No painel administrativo você pode:\n• 📊 Acompanhar o dashboard\n• 👥 Gerenciar usuários\n• 🏫 Gerenciar turmas\n• 📝 Gerenciar provas\n• 📚 Gerenciar eixos\n• 🎓 Gerenciar cursos\n• 📊 Visualizar resultados\n• ♿ Adaptar documentos\n\nComo posso ajudá-lo hoje? 😊',
             
-            'superAdmin': 'Olá Super Administrador(a)! 👑 Sou seu assistente virtual do EducaPleno.\n\n📌 No painel completo você pode:\n• 📊 Dashboard completo\n• 👥 Gerenciar todos os usuários\n• 🏫 Gerenciar turmas\n• 📝 Gerenciar provas\n• 🖥️ Monitorar violações\n• 📊 Resultados gerais\n• 📚 Gerenciar eixos\n• 🎓 Gerenciar cursos\n• 💾 Gerenciar backups\n• ⚙️ Configurações do sistema\n\nComo posso ajudá-lo hoje? 😊',
+            'superAdmin': 'Olá Super Administrador(a)! 👑 Sou a ' + CHATBOT_NOME + ', sua assistente virtual do EducaPleno.\n\n📌 No painel completo você pode:\n• 📊 Dashboard completo\n• 👥 Gerenciar todos os usuários\n• 🏫 Gerenciar turmas\n• 📝 Gerenciar provas\n• 🖥️ Monitorar violações\n• 📊 Resultados gerais\n• 📚 Gerenciar eixos\n• 🎓 Gerenciar cursos\n• 💾 Gerenciar backups\n• ⚙️ Configurações do sistema\n\nComo posso ajudá-lo hoje? 😊',
             
-            'setorPedagogico': 'Olá! 👋 Sou seu assistente virtual do Setor Pedagógico.\n\n📌 No painel do Setor Pedagógico você pode:\n• 📊 Dashboard com visão geral\n• 👥 Gerenciar alunos com acessibilidade\n• 📝 Gerenciar provas adaptadas\n• 📊 Gerar relatórios\n• ♿ Adaptar documentos\n\nComo posso ajudá-lo hoje? 😊',
+            'setorPedagogico': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual do Setor Pedagógico.\n\n📌 No painel do Setor Pedagógico você pode:\n• 📊 Dashboard com visão geral\n• 👥 Gerenciar alunos com acessibilidade\n• 📝 Gerenciar provas adaptadas\n• 📊 Gerar relatórios\n• ♿ Adaptar documentos\n\nComo posso ajudá-lo hoje? 😊',
             
-            'coordenacaoPatio': 'Olá! 👋 Sou seu assistente virtual da Coordenação de Pátio.\n\n📌 No painel você pode:\n• 📊 Dashboard do dia\n• 🍽️ Registrar refeições\n• 👥 Visualizar alunos\n• 🏫 Visualizar turmas\n• 📊 Gerar relatórios\n\nComo posso ajudá-lo hoje? 😊',
+            'coordenacaoPatio': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual da Coordenação de Pátio.\n\n📌 No painel você pode:\n• 📊 Dashboard do dia\n• 🍽️ Registrar refeições\n• 👥 Visualizar alunos\n• 🏫 Visualizar turmas\n• 📊 Gerar relatórios\n\nComo posso ajudá-lo hoje? 😊',
             
-            'cozinha': 'Olá! 👋 Sou seu assistente virtual da Cozinha.\n\n📌 No painel da Cozinha você pode:\n• 📊 Dashboard com estatísticas\n• 📋 Planejar refeições\n• 📊 Monitorar produção\n• 📦 Gerenciar estoque\n• 📊 Gerar relatórios\n• ⭐ Ver feedback dos alunos\n\nComo posso ajudá-lo hoje? 😊',
+            'cozinha': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual da Cozinha.\n\n📌 No painel da Cozinha você pode:\n• 📊 Dashboard com estatísticas\n• 📋 Planejar refeições\n• 📊 Monitorar produção\n• 📦 Gerenciar estoque\n• 📊 Gerar relatórios\n• ⭐ Ver feedback dos alunos\n\nComo posso ajudá-lo hoje? 😊',
             
-            'gestaoGeral': 'Olá! 👋 Sou seu assistente virtual da Gestão Geral.\n\n📌 No painel da Gestão Geral você pode:\n• 📊 Dashboard do rodízio\n• 🔄 Gerenciar rodízio de refeições\n• 🏫 Visualizar turmas\n• 📊 Gerar relatórios\n\nComo posso ajudá-lo hoje? 😊',
+            'gestaoGeral': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual da Gestão Geral.\n\n📌 No painel da Gestão Geral você pode:\n• 📊 Dashboard do rodízio\n• 🗂️ Registrar atendimentos a alunos e responsáveis\n• ⏰ Registrar atrasos\n• 🔄 Gerenciar rodízio de refeições\n• 🏫 Visualizar turmas\n• 📊 Gerar relatórios\n\nComo posso ajudá-lo hoje? 😊',
             
-            'enfermaria': 'Olá! 👋 Sou seu assistente virtual da Enfermaria.\n\n📌 No painel da Enfermaria você pode:\n• 📊 Dashboard com estatísticas\n• 📋 Registrar atendimentos\n• 👥 Visualizar alunos e histórico\n• 📊 Gerar relatórios\n\nComo posso ajudá-lo hoje? 😊',
+            'enfermaria': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual da Enfermaria.\n\n📌 No painel da Enfermaria você pode:\n• 📋 Iniciar atendimentos (QR Code ou modo manual)\n• ⏳ Acompanhar e finalizar os alunos em atendimento\n• 📊 Ver o dashboard\n• 📄 Gerar relatórios\n\nPergunte o que quiser — posso ajudar com o painel e com outras dúvidas. 😊',
             
-            'login': 'Olá! 👋 Sou seu assistente virtual do EducaPleno.\n\n📌 Na página de login você pode:\n• 🔐 Fazer login com email e senha\n• 📝 Criar uma nova conta\n• 🔑 Recuperar sua senha\n\nComo posso ajudá-lo hoje? 😊',
+            'supervisao': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual da Supervisão.\n\n📌 No painel da Supervisão você pode:\n• 📝 Registrar advertências, atendimentos e suspensões\n• ✍️ Coletar assinatura por QR Code\n• ⏳ Acompanhar e finalizar atendimentos em andamento\n• 📊 Ver o dashboard e gerar relatórios\n• 🤝 Consultar o acompanhamento compartilhado\n\nComo posso ajudá-lo hoje? 😊',
+
+            'psicologia': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual da Psicologia.\n\n📌 No painel da Psicologia você pode:\n• 📝 Registrar escutas, manejo de crises e ações em grupo\n• ⏳ Acompanhar, remarcar e finalizar atendimentos\n• 📊 Ver o dashboard e gerar relatórios\n• 🔒 Os registros são confidenciais e criptografados\n\nComo posso ajudá-lo hoje? 😊',
+
+            'assistenteSocial': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual do Serviço Social.\n\n📌 No painel do Assistente Social você pode:\n• 📝 Registrar atendimentos (evasão, disciplina, encaminhamentos...)\n• ✍️ Coletar assinatura por QR Code\n• ⏳ Acompanhar e finalizar atendimentos\n• 📊 Ver o dashboard e gerar relatórios\n\nComo posso ajudá-lo hoje? 😊',
+
+            'protagonismo': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual do Protagonismo.\n\n📌 Na aba de atendimento você pode:\n• 📝 Registrar atendimentos por categoria\n• 📋 Consultar e filtrar o histórico\n• 📊 Ver estatísticas e gerar relatórios\n\nComo posso ajudá-lo hoje? 😊',
+
+            'biblioteca': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual da Biblioteca.\n\nMe diga o que você quer fazer neste painel e eu explico o passo a passo. 😊',
+
+            'secretaria': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual da Secretaria.\n\nMe diga o que você quer fazer neste painel e eu explico o passo a passo. 😊',
+
+            'recepcao': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual da Recepção.\n\nMe diga o que você quer fazer neste painel e eu explico o passo a passo. 😊',
+
+            'gestaoAdm': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual da Gestão Administrativa.\n\nMe diga o que você quer fazer neste painel e eu explico o passo a passo. 😊',
+
+            'login': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual do EducaPleno.\n\n📌 Na página de login você pode:\n• 🔐 Fazer login com email e senha\n• 📝 Criar uma nova conta\n• 🔑 Recuperar sua senha\n\nComo posso ajudá-lo hoje? 😊',
             
-            'padrao': 'Olá! 👋 Sou seu assistente virtual do EducaPleno.\n\nComo posso ajudá-lo hoje? 😊'
+            'padrao': 'Olá! 👋 Sou a ' + CHATBOT_NOME + ', sua assistente virtual do EducaPleno.\n\nComo posso ajudá-lo hoje? 😊'
         };
 
         return mensagens[perfil] || mensagens['padrao'];
@@ -349,17 +545,7 @@ class SistemaProvasChatbot {
                 const userData = localStorage.getItem('user_data');
                 if (userData) {
                     const user = JSON.parse(userData);
-                    const roleMap = {
-                        'gestao_geral': 'gestaoGeral',
-                        'enfermaria': 'enfermaria',
-                        'cozinha': 'cozinha',
-                        'coordenacao_patio': 'coordenacaoPatio',
-                        'setor_pedagogico': 'setorPedagogico',
-                        'admin': 'adminSimples',
-                        'super_admin': 'superAdmin',
-                        'professor': 'professor',
-                        'aluno': 'aluno'
-                    };
+                    const roleMap = CHATBOT_PERFIS.ROLE_PARA_PERFIL;
                     if (roleMap[user.role]) {
                         perfilFinal = roleMap[user.role];
                         this.currentPage = perfilFinal;
@@ -400,17 +586,7 @@ class SistemaProvasChatbot {
                 const userData = localStorage.getItem('user_data');
                 if (userData) {
                     const user = JSON.parse(userData);
-                    const roleMap = {
-                        'gestao_geral': 'gestaoGeral',
-                        'enfermaria': 'enfermaria',
-                        'cozinha': 'cozinha',
-                        'coordenacao_patio': 'coordenacaoPatio',
-                        'setor_pedagogico': 'setorPedagogico',
-                        'admin': 'adminSimples',
-                        'super_admin': 'superAdmin',
-                        'professor': 'professor',
-                        'aluno': 'aluno'
-                    };
+                    const roleMap = CHATBOT_PERFIS.ROLE_PARA_PERFIL;
                     if (roleMap[user.role]) {
                         perfilFinal = roleMap[user.role];
                         this.currentPage = perfilFinal;
@@ -437,7 +613,7 @@ class SistemaProvasChatbot {
             <div class="message bot" style="background: white; border: 1px solid #e5e7eb; border-radius: 14px; padding: 14px;">
                 <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
                     <span style="font-size: 22px;">👋</span>
-                    <strong style="font-size: 15px;">Olá! Como posso ajudar?</strong>
+                    <strong style="font-size: 15px;">${this.obterSaudacao()}</strong>
                 </div>
                 <p style="color: #6b7280; font-size: 13px; margin: 0 0 10px 0; white-space: pre-wrap;">${mensagem}</p>
                 <div style="display: flex; flex-wrap: wrap; gap: 4px;">
@@ -470,6 +646,7 @@ class SistemaProvasChatbot {
         this.addDynamicStyles();
         this.setupInactivityTimer();
         this.updateConnectionStatus();
+        this.atualizarSubtitulo();
     }
 
     createChatbotHTML() {
@@ -483,7 +660,7 @@ class SistemaProvasChatbot {
                                     <i class="fas fa-graduation-cap"></i>
                                 </div>
                                 <div class="header-info">
-                                    <h3>Assistente</h3>
+                                    <h3>${CHATBOT_NOME}</h3>
                                     <p class="chatbot-subtitle">EducaPleno</p>
                                 </div>
                             </div>
@@ -507,7 +684,7 @@ class SistemaProvasChatbot {
                     <div class="chatbot-actions" id="chatbotActions" role="toolbar" aria-label="Ações rápidas"></div>
                     <div class="chatbot-input-area">
                         <div class="input-wrapper">
-                            <textarea id="chatbotInput" rows="1" placeholder="${this.connectionStatus === 'offline' ? 'Conecte-se...' : 'Digite sua mensagem...'}" maxlength="${this.config.maxMessageLength}" ${this.connectionStatus === 'offline' ? 'disabled' : ''}></textarea>
+                            <textarea id="chatbotInput" rows="1" placeholder="${this.connectionStatus === 'offline' ? 'Conecte-se...' : 'Pergunte qualquer coisa...'}" maxlength="${this.config.maxMessageLength}" ${this.connectionStatus === 'offline' ? 'disabled' : ''}></textarea>
                             <button id="sendMessage" class="send-button" aria-label="Enviar" ${this.connectionStatus === 'offline' ? 'disabled' : ''}>
                                 <i class="fas fa-paper-plane"></i>
                             </button>
@@ -839,6 +1016,29 @@ class SistemaProvasChatbot {
             .chatbot-messages::-webkit-scrollbar-track { background: transparent; }
             .chatbot-messages::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 2px; }
             .chatbot-messages::-webkit-scrollbar-thumb:hover { background: #9ca3af; }
+
+            /* 🆕 Posição da janela controlada pelo gerenciador de widgets (draggable.js):
+               ela abre PARA O LADO do botão (nunca por cima dos outros botões). */
+            .chatbot-container[data-fw-h="r"] .chatbot-window { right: calc(100% + 14px); left: auto; }
+            .chatbot-container[data-fw-h="l"] .chatbot-window { left: calc(100% + 14px); right: auto; }
+            .chatbot-container[data-fw-v="b"] .chatbot-window { bottom: 0; top: auto; }
+            .chatbot-container[data-fw-v="t"] .chatbot-window { top: 0; bottom: auto; }
+            .chatbot-container[data-fw-h] .chatbot-window { height: min(540px, calc(100vh - 40px)); max-height: calc(100vh - 40px); }
+            .chatbot-subtitle { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .chatbot-toggle { touch-action: none; }
+            /* o botão fica sempre no canto do container (ignora bottom/right antigos de outros CSS) */
+            .chatbot-container .chatbot-toggle { top: auto !important; left: auto !important; right: auto !important; bottom: auto !important; margin: 0 !important; }
+            /* Celular: a janela vira uma folha na parte de baixo da tela */
+            @media (max-width: 600px) {
+                .chatbot-container .chatbot-window,
+                .chatbot-container[data-fw-h] .chatbot-window {
+                    position: fixed !important;
+                    left: 12px !important; right: 12px !important; top: auto !important;
+                    bottom: calc(12px + env(safe-area-inset-bottom, 0px)) !important;
+                    width: auto !important; max-width: none !important;
+                    height: min(78vh, 620px) !important; max-height: none !important;
+                }
+            }
         `;
         document.head.appendChild(style);
     }
@@ -864,6 +1064,14 @@ class SistemaProvasChatbot {
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.isOpen) this.closeChat();
         });
+
+        // 🆕 Trocou de seção/aba? Recalcula em qual painel o assistente está ajudando
+        document.addEventListener('click', (e) => {
+            if (e.target && e.target.closest && e.target.closest('[data-section], .nav-tabs .nav-link, .nav-pills .nav-link, .tab-btn, [role="tab"]')) {
+                setTimeout(() => this.atualizarContexto(), 400);
+            }
+        });
+        window.addEventListener('hashchange', () => this.atualizarContexto());
     }
 
     adjustTextareaHeight(textarea) {
@@ -940,6 +1148,8 @@ class SistemaProvasChatbot {
         const windowElement = document.getElementById('chatbotWindow');
         if (this.isOpen) {
             windowElement.classList.add('active');
+            this.atualizarContexto(true);
+            window.dispatchEvent(new CustomEvent('widgets:abriu', { detail: { id: 'chat' } }));
             document.getElementById('chatbotInput').focus();
             this.updateQuickActions();
             this.resetInactivityTimer();
@@ -947,18 +1157,21 @@ class SistemaProvasChatbot {
         } else {
             windowElement.classList.remove('active');
             this.resetInactivityTimer();
+            window.dispatchEvent(new CustomEvent('widgets:fechou', { detail: { id: 'chat' } }));
         }
     }
 
     minimizeChat() {
         this.isOpen = false;
         document.getElementById('chatbotWindow').classList.remove('active');
+        window.dispatchEvent(new CustomEvent('widgets:fechou', { detail: { id: 'chat' } }));
     }
 
     closeChat() {
         this.isOpen = false;
         document.getElementById('chatbotWindow').classList.remove('active');
         if (this.inactivityTimer) clearTimeout(this.inactivityTimer);
+        window.dispatchEvent(new CustomEvent('widgets:fechou', { detail: { id: 'chat' } }));
     }
 
     addMessage(sender, content, type = 'normal') {
@@ -1123,69 +1336,34 @@ Site: educapleno.com
         const token = localStorage.getItem('auth_token');
         const endpoint = token ? '/api/chatbot/message' : '/api/chatbot/public/message';
         
+        this.userData = this.getUserData();
+        // 🆕 Contexto da tela atual (perfil, seção, aba, ano letivo)
+        this.atualizarContexto();
+        const ctx = this.getPageContext();
         const url = window.location.href.toLowerCase();
         const path = window.location.pathname.toLowerCase();
-        
-        // DETECTAR PERFIL CORRETAMENTE
-        let perfilDetectado = this.currentPage || 'padrao';
-        
-        // Se ainda for padrao, tentar detectar pela URL
-        if (perfilDetectado === 'padrao') {
-            const urlMatch = (termos) => termos.some(t => url.includes(t) || path.includes(t));
-            
-            if (urlMatch(['gestao-geral', 'gestao_geral', 'gestao geral', 'gestao-geral.html'])) perfilDetectado = 'gestaoGeral';
-            else if (urlMatch(['enfermaria', 'enfermaria.html'])) perfilDetectado = 'enfermaria';
-            else if (urlMatch(['cozinha', 'cozinha.html', 'cozinha-dashboard', 'cozinha-dashboard.html'])) perfilDetectado = 'cozinha';
-            else if (urlMatch(['coordenacao-patio', 'coordenacao_patio', 'coordenacao patio', 'coordenacao-patio.html'])) perfilDetectado = 'coordenacaoPatio';
-            else if (urlMatch(['setor-pedagogico', 'setor_pedagogico', 'setor pedagogico', 'setorpedagogico', 'setor-pedagogico.html'])) perfilDetectado = 'setorPedagogico';
-            else if (urlMatch(['admin-simples', 'admin_simples', 'adminsimples', 'admin-simples.html'])) perfilDetectado = 'adminSimples';
-            else if (urlMatch(['admin.html', 'super-admin', 'super_admin', 'painel admin', 'superadmin'])) perfilDetectado = 'superAdmin';
-            else if (urlMatch(['index.html', 'professor', 'dashboard', '/admin']) && !urlMatch(['admin-simples', 'admin_simples', 'admin.html', 'super-admin', 'super_admin'])) perfilDetectado = 'professor';
-            else if (urlMatch(['/aluno', 'aluno.html', 'capturar-face', 'validar-face', 'resultado-aluno', 'editar-perfil', 'calendario', 'minhas-provas', 'meus-resultados'])) perfilDetectado = 'aluno';
-            else if (urlMatch(['/login', 'login.html', '/register', '/cadastro', 'recuperar-senha', 'trocar-senha'])) perfilDetectado = 'login';
-        }
-        
-        // Se ainda for padrao, tentar pelo user_data
-        if (perfilDetectado === 'padrao') {
-            try {
-                const userData = localStorage.getItem('user_data');
-                if (userData) {
-                    const user = JSON.parse(userData);
-                    const roleMap = {
-                        'gestao_geral': 'gestaoGeral',
-                        'enfermaria': 'enfermaria',
-                        'cozinha': 'cozinha',
-                        'coordenacao_patio': 'coordenacaoPatio',
-                        'setor_pedagogico': 'setorPedagogico',
-                        'admin': 'adminSimples',
-                        'super_admin': 'superAdmin',
-                        'professor': 'professor',
-                        'aluno': 'aluno'
-                    };
-                    if (roleMap[user.role]) {
-                        perfilDetectado = roleMap[user.role];
-                        this.currentPage = perfilDetectado;
-                        console.log(`✅ Perfil detectado do user_data: ${user.role} → ${perfilDetectado}`);
-                    }
-                }
-            } catch (e) {}
-        }
-        
-        console.log(`📤 Enviando mensagem com perfil: ${perfilDetectado}`);
-        
+
+        console.log(`📤 Enviando mensagem | perfil: ${ctx.perfil} | seção: ${ctx.secao || '-'} | aba: ${ctx.aba || '-'}`);
+
         const requestData = {
             sessionId: this.sessionId,
             message: userMessage,
-            conversationHistory: this.conversation.slice(-5).map(msg => ({
+            conversationHistory: this.conversation.filter(m => m.sender === 'user' || m.sender === 'bot').slice(-10).map(msg => ({
                 sender: msg.sender,
                 content: msg.content,
                 timestamp: msg.timestamp
             })),
             context: {
-                currentPage: this.currentPage || perfilDetectado,
+                currentPage: ctx.perfil,
                 currentPath: path,
                 fullUrl: url,
-                perfil: perfilDetectado,
+                perfil: ctx.perfil,
+                secao: ctx.secao,
+                aba: ctx.aba,
+                tituloPagina: ctx.tituloPagina,
+                anoLetivo: ctx.anoLetivo,
+                elementosVisiveis: this.coletarElementosVisiveis(),
+                userNome: this.getNomeUsuario(),
                 userRole: this.userData.role || 'guest',
                 timestamp: new Date().toISOString()
             }
@@ -1301,6 +1479,9 @@ Site: educapleno.com
 // INICIALIZAÇÃO
 // ============================================
 document.addEventListener('DOMContentLoaded', () => {
+    // 🆕 Painéis abertos dentro do admin (iframe) não criam um segundo chatbot:
+    // o assistente da página de fora já sabe qual painel está aberto.
+    if (window.self !== window.top) return;
     setTimeout(() => {
         try {
             if (!window.chatbot) {

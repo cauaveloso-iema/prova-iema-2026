@@ -7,9 +7,9 @@ const TurmaSchema = new mongoose.Schema({
         uppercase: true,
         trim: true
     },
-    periodo: { 
+    ano: { 
         type: String, 
-        enum: ['1', '2', '3', '4'],
+        enum: ['1', '2', '3'],
         required: true 
     },
     vagas: { 

@@ -44,9 +44,9 @@ const TurmaSchema = new mongoose.Schema({
     required: true,
     enum: ['natureza', 'humanas', 'linguagens', 'desenvolvimento', 'redes', 'turismo', 'gestao', 'producao', 'ambiente']
   },
-  periodo: {
+  ano: {
     type: String,
-    enum: ['1', '2', '3', '4'],
+    enum: ['1', '2', '3'],
     default: '1'
   },
   vagas: {
@@ -150,7 +150,7 @@ TurmaSchema.pre(/^find/, function(next) {
 
 // ===== MÉTODOS ESTÁTICOS =====
 TurmaSchema.statics.findByCurso = function(cursoId) {
-  return this.find({ cursoId }).sort({ periodo: 1, codigo: 1 });
+  return this.find({ cursoId }).sort({ ano: 1, codigo: 1 });
 };
 
 TurmaSchema.statics.findByProfessor = function(professorId) {

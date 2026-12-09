@@ -1655,7 +1655,7 @@ app.get('/api/auth/me', authenticateToken, async (req, res) => {
         matricula: user.matricula,
         curso: user.curso,
         turma: user.turma,
-        periodo: user.periodo,
+        ano: user.ano,
         departamento: user.departamento,
         titulacao: user.titulacao,
         precisaAcessibilidade: user.precisaAcessibilidade === true,
@@ -1927,7 +1927,7 @@ app.get('/api/perfil/me', authenticateToken, async (req, res) => {
       dadosEspecificos.turmaId = user.turmaId || null;
       dadosEspecificos.curso = user.curso || null;
       dadosEspecificos.turma = user.turma || null;
-      dadosEspecificos.periodo = user.periodo || null;
+      dadosEspecificos.ano = user.ano || null;
       dadosEspecificos.matricula = user.matricula || null;
     } else if (user.role === 'professor') {
       dadosEspecificos.eixoId = user.eixoId || null;
@@ -1973,7 +1973,7 @@ app.put('/api/perfil/me', authenticateToken, async (req, res) => {
     ];
 
     if (req.userRole === 'aluno') {
-      camposPermitidos.push('cursoId', 'turmaId', 'periodo');
+      camposPermitidos.push('cursoId', 'turmaId', 'ano');
     } else if (req.userRole === 'professor') {
       camposPermitidos.push('eixoId', 'departamento', 'titulacao');
     } else if (req.userRole === 'admin' || req.userRole === 'super_admin') {
@@ -1990,7 +1990,13 @@ app.put('/api/perfil/me', authenticateToken, async (req, res) => {
     }
 
     // ===== RESOLVER IDs → NOMES (aluno) =====
+    let turmaColecaoId = null;   // _id da turma, se ela estiver na coleção Turma
+    let turmaAntigaNome = null;  // turma que o aluno tinha antes (para tirar do array)
     if (req.userRole === 'aluno') {
+      if (updates.turmaId) {
+        const antes = await User.findById(userId).select('turma').lean();
+        turmaAntigaNome = antes?.turma || null;
+      }
       const CursoModel = require('./models/Cursos');
       const TurmaModel = require('./models/Turma');
 
@@ -2021,6 +2027,7 @@ app.put('/api/perfil/me', authenticateToken, async (req, res) => {
 
           if (turma) {
             turmaNome = turma.nome || turma.codigo;
+            turmaColecaoId = turma._id;
             logger.info(`✅ turmaId ${dadosAtualizar.turmaId} → Turma (coleção): "${turmaNome}"`);
           }
         }
@@ -2052,13 +2059,13 @@ app.put('/api/perfil/me', authenticateToken, async (req, res) => {
         dadosAtualizar.turma = turmaNome;
       }
 
-      // ----- periodo -----
-      if (dadosAtualizar.periodo) {
-        const periodosValidos = ['1', '2', '3', '4'];
-        if (!periodosValidos.includes(String(dadosAtualizar.periodo))) {
-          return res.status(400).json({ success: false, error: 'Período inválido' });
+      // ----- ano -----
+      if (dadosAtualizar.ano) {
+        const anosValidos = ['1', '2', '3'];
+        if (!anosValidos.includes(String(dadosAtualizar.ano))) {
+          return res.status(400).json({ success: false, error: 'Ano inválido (use 1, 2 ou 3)' });
         }
-        dadosAtualizar.periodo = String(dadosAtualizar.periodo);
+        dadosAtualizar.ano = String(dadosAtualizar.ano);
       }
     }
 
@@ -2128,6 +2135,26 @@ app.put('/api/perfil/me', authenticateToken, async (req, res) => {
     }
 
     logger.info(`✅ Perfil do usuário ${user.email} atualizado`);
+
+    // ===== SINCRONIZAR turma.alunos (mesma lógica do admin) =====
+    // O aba "Turmas" do aluno busca por Turma.alunos; sem isso a turma só aparece
+    // depois de vincular pelo admin.
+    if (req.userRole === 'aluno' && dadosAtualizar.turma) {
+      try {
+        const TurmaSync = require('./models/Turma');
+        if (turmaAntigaNome && turmaAntigaNome !== dadosAtualizar.turma) {
+          await TurmaSync.updateOne({ nome: turmaAntigaNome }, { $pull: { alunos: user._id } });
+        }
+        const filtroNova = turmaColecaoId ? { _id: turmaColecaoId } : { nome: dadosAtualizar.turma };
+        const r = await TurmaSync.updateOne(filtroNova, { $addToSet: { alunos: user._id } });
+        logger.info(`🔗 [SyncTurma] ${user.email} → "${dadosAtualizar.turma}" (encontrada: ${r.matchedCount}, alterada: ${r.modifiedCount})`);
+        if (r.matchedCount === 0) {
+          logger.warn(`⚠️ [SyncTurma] Turma "${dadosAtualizar.turma}" não existe na coleção Turma (só embutida no curso?)`);
+        }
+      } catch (syncError) {
+        logger.warn('⚠️ Erro ao sincronizar turma.alunos:', syncError.message);
+      }
+    }
 
     res.json({
       success: true,

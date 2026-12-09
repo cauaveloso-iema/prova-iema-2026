@@ -1,426 +1,445 @@
-// js/draggable.js - VERSÃO COM MÃOZINHA NOS PAINÉIS (VOLTA À POSIÇÃO ORIGINAL)
-(function() {
+// js/draggable.js — Gerenciador de botões flutuantes (v3)
+// ---------------------------------------------------------------------------
+// Controla os botões: 🎮 Controle, ♿ Acessibilidade, 🎤 Voz, 🎓 Chatbot e VLibras.
+//  • Todos podem ser ARRASTADOS (mouse, toque e caneta).
+//  • Os botões nunca ficam colados: há um espaço mínimo entre eles e, se um for
+//    solto em cima/perto de outro, ele é empurrado para um lugar livre.
+//  • A janela do chatbot abre PARA O LADO do botão (atributos data-fw-h / data-fw-v).
+//  • O painel de acessibilidade abre junto do botão e também pode ser arrastado
+//    pelo cabeçalho. Só uma janela (chat ou painel) fica aberta por vez.
+//  • Não clona nem substitui nenhum botão: os cliques originais continuam funcionando.
+// ---------------------------------------------------------------------------
+(function () {
     'use strict';
+    if (window.__widgetsManager) return;
+    window.__widgetsManager = true;
 
-    console.log('🎯 Configurando botões arrastáveis...');
+    const CFG = {
+        limiar: 6,            // px de movimento para começar a arrastar (abaixo disso é clique)
+        folga: 16,            // espaço mínimo entre botões (px)
+        margem: 10,           // distância mínima da borda da tela (px)
+        espacamento: 36,      // espaço entre botões na pilha padrão (px)
+        margemPilha: 20,      // distância da borda direita/inferior na pilha padrão (px)
+        tamanhoPadrao: 56     // tamanho assumido de um botão que ainda não carregou (px)
+    };
 
-    // ============================================
-    // CONFIGURAÇÃO DOS BOTÕES
-    // ============================================
-    const botoes = [
-        {
-            nome: 'Controle',
-            seletor: '#toggle-buttons-btn',
-            elemento: null,
-            configurado: false,
-            toggleFn: function() {
-                if (window.toggleIcones) {
-                    window.toggleIcones();
-                    console.log('🎮 toggleIcones chamado');
-                }
-            }
-        },
-        {
-            nome: 'Acessibilidade',
-            seletor: '#accessibilityToggle, .accessibility-toggle',
-            elemento: null,
-            configurado: false,
-            container: '#accessibilityPanel, .accessibility-panel',
-            toggleFn: function() {
-                if (window.acessibilidade && window.acessibilidade.togglePanel) {
-                    window.acessibilidade.togglePanel();
-                    console.log('♿ togglePanel chamado');
-                    
-                    setTimeout(() => {
-                        const btn = document.querySelector('#accessibilityToggle, .accessibility-toggle');
-                        const painel = document.querySelector('#accessibilityPanel, .accessibility-panel');
-                        if (btn && painel && painel.style.display !== 'none') {
-                            const btnRect = btn.getBoundingClientRect();
-                            painel.style.position = 'fixed';
-                            painel.style.left = btnRect.left + 'px';
-                            painel.style.top = (btnRect.top - painel.offsetHeight - 10) + 'px';
-                            adicionarMaozinhaPainel(painel);
-                        }
-                    }, 50);
-                }
-            }
-        }
+    // Ordem da pilha padrão (de baixo para cima), no canto inferior direito
+    const PILHA = ['chat', 'acessibilidade', 'voz'];
+
+    const WIDGETS = [
+        { id: 'controle',       seletor: '#toggle-buttons-btn' },
+        { id: 'acessibilidade', seletor: '#accessibilityToggle' },
+        { id: 'voz',            seletor: '#voiceCommandToggle' },
+        { id: 'chat',           seletor: '#chatbotContainer', alcaSel: '#chatbotToggle' },
+        // O VLibras só entra depois que o plugin carregou e o botão está visível
+        // lazy: a posição do plugin NÃO é alterada até o primeiro arrasto (evita "pular" de lugar)
+        { id: 'vlibras',        seletor: '[vw-access-button]', lazy: true, exigeVisivel: true, exigePlugin: true }
     ];
 
-    // ============================================
-    // FUNÇÃO PARA ADICIONAR MÃOZINHA NO PAINEL
-    // ============================================
-    function adicionarMaozinhaPainel(painel) {
-        if (!painel || painel._temMaozinha) return;
-        
-        const cabecalho = painel.querySelector('.panel-header, .modal-header, .card-header, header');
-        
-        if (cabecalho) {
-            cabecalho.style.cursor = 'grab';
-            cabecalho.style.userSelect = 'none';
-            cabecalho.setAttribute('title', 'Arraste para mover o painel');
-            
-            const indicador = document.createElement('div');
-            indicador.style.cssText = `
-                position: absolute;
-                top: 5px;
-                right: 40px;
-                font-size: 12px;
-                color: #6b7280;
-                background: rgba(255,255,255,0.9);
-                padding: 2px 8px;
-                border-radius: 12px;
-                border: 1px solid #e5e7eb;
-                pointer-events: none;
-                z-index: 10000;
-            `;
-            indicador.innerHTML = '🖐️ Arraste';
-            indicador.className = 'painel-arrasto-indicador';
-            
-            const antigo = painel.querySelector('.painel-arrasto-indicador');
-            if (antigo) antigo.remove();
-            
-            painel.style.position = 'relative';
-            cabecalho.appendChild(indicador);
-            
-            setTimeout(() => {
-                indicador.style.transition = 'opacity 0.5s';
-                indicador.style.opacity = '0';
-                setTimeout(() => indicador.remove(), 500);
-            }, 3000);
-            
-            painel._temMaozinha = true;
-            console.log('🖐️ Mãozinha adicionada ao painel');
-            
-            tornarPainelArrastavel(painel, cabecalho);
-        } else {
-            painel.style.cursor = 'grab';
-            painel.style.userSelect = 'none';
-            painel.setAttribute('title', 'Arraste para mover o painel');
-            tornarPainelArrastavel(painel, painel);
-        }
-    }
+    const porId = {};
+    WIDGETS.forEach(w => { porId[w.id] = w; w.el = null; w.alca = null; w.movido = false; w.delta = { x: 0, y: 0 }; });
 
-    // ============================================
-    // FUNÇÃO PARA TORNAR O PAINEL ARRASTÁVEL
-    // ============================================
-    function tornarPainelArrastavel(painel, elementoArrasto) {
-        if (painel._arrastavelPainel) return;
-        
-        painel._arrastavelPainel = true;
-        
-        let arrastando = false;
-        let inicioX, inicioY;
-        let offsetX, offsetY;
-        
-        function iniciar(e) {
-            if (e.button !== 0 && e.type !== 'touchstart') return;
-            
-            e.preventDefault();
-            e.stopPropagation();
-            
-            const clientX = e.clientX ?? (e.touches?.[0]?.clientX ?? 0);
-            const clientY = e.clientY ?? (e.touches?.[0]?.clientY ?? 0);
-            
-            const rect = painel.getBoundingClientRect();
-            offsetX = clientX - rect.left;
-            offsetY = clientY - rect.top;
-            
-            inicioX = clientX;
-            inicioY = clientY;
-            arrastando = true;
-            
-            elementoArrasto.style.cursor = 'grabbing';
-            painel.style.transition = 'none';
-            painel.style.zIndex = '1000001';
-        }
-        
-        function mover(e) {
-            if (!arrastando) return;
-            
-            e.preventDefault();
-            e.stopPropagation();
-            
-            const clientX = e.clientX ?? (e.touches?.[0]?.clientX ?? 0);
-            const clientY = e.clientY ?? (e.touches?.[0]?.clientY ?? 0);
-            
-            let novaX = clientX - offsetX;
-            let novaY = clientY - offsetY;
-            
-            novaX = Math.max(0, Math.min(novaX, window.innerWidth - painel.offsetWidth));
-            novaY = Math.max(0, Math.min(novaY, window.innerHeight - painel.offsetHeight));
-            
-            painel.style.left = novaX + 'px';
-            painel.style.top = novaY + 'px';
-        }
-        
-        function finalizar(e) {
-            if (!arrastando) return;
-            
-            e.preventDefault();
-            e.stopPropagation();
-            
-            arrastando = false;
-            elementoArrasto.style.cursor = 'grab';
-            painel.style.transition = '';
-            painel.style.zIndex = '999999';
-        }
-        
-        elementoArrasto.addEventListener('mousedown', iniciar);
-        elementoArrasto.addEventListener('touchstart', iniciar);
-        
-        window.addEventListener('mousemove', mover);
-        window.addEventListener('touchmove', mover);
-        window.addEventListener('mouseup', finalizar);
-        window.addEventListener('touchend', finalizar);
-        
-        console.log('🖐️ Painel configurado para arrasto');
-    }
+    let ultimoArrasto = { w: null, t: 0 };
 
-    // ============================================
-    // FUNÇÃO PARA TORNAR UM BOTÃO ARRASTÁVEL
-    // ============================================
-    function tornarArrastavel(config) {
-        const elemento = config.elemento;
-        if (!elemento || elemento._arrastavel) return;
-
-        console.log(`🔧 Configurando ${config.nome}...`);
-
-        // ============================================
-        // 1. CLONAR E SUBSTITUIR PARA REMOVER EVENTOS ANTIGOS
-        // ============================================
-        const novoBtn = elemento.cloneNode(true);
-        elemento.parentNode.replaceChild(novoBtn, elemento);
-        
-        // Atualizar referência
-        config.elemento = novoBtn;
-        const btn = novoBtn;
-
-        // Marcar como configurado
-        btn._arrastavel = true;
-        config.configurado = true;
-        btn.setAttribute('data-arrastavel', config.nome);
-
-        // ============================================
-        // 2. CONFIGURAR ESTILOS
-        // ============================================
-        btn.style.cursor = 'grab';
-        btn.style.userSelect = 'none';
-        btn.style.webkitUserSelect = 'none';
-        btn.style.touchAction = 'none';
-
-        // Garantir position fixed (necessário para arrasto)
-        btn.style.position = 'fixed';
-
-        // ============================================
-        // 3. USAR A POSIÇÃO ATUAL DO CSS (NÃO CARREGAR POSIÇÃO SALVA)
-        // ============================================
-        const rect = btn.getBoundingClientRect();
-        btn.style.left = rect.left + 'px';
-        btn.style.top = rect.top + 'px';
-        btn.style.right = 'auto';
-        btn.style.bottom = 'auto';
-        
-        console.log(`📌 Posição inicial de ${config.nome}: (${rect.left}px, ${rect.top}px)`);
-
-        // ============================================
-        // 4. REMOVER QUALQUER POSIÇÃO SALVA DO LOCALSTORAGE
-        // ============================================
-        // Comentado para não apagar, mas não usar
-        // localStorage.removeItem(`${config.nome}_posicao`);
-
-        // ============================================
-        // 5. REMOVER QUALQUER EVENTO DE CLIQUE
-        // ============================================
-        btn.onclick = null;
-
-        // ============================================
-        // 6. VARIÁVEIS DE CONTROLE
-        // ============================================
-        let arrastando = false;
-        let moveu = false;
-        let inicioX, inicioY;
-        let offsetX, offsetY;
-        let distanciaMovimento = 0;
-
-        // ============================================
-        // 7. INÍCIO DO ARRASTO
-        // ============================================
-        function iniciar(e) {
-            if (e.button !== 0 && e.type !== 'touchstart') return;
-            
-            e.preventDefault();
-            e.stopPropagation();
-            
-            const clientX = e.clientX ?? (e.touches?.[0]?.clientX ?? 0);
-            const clientY = e.clientY ?? (e.touches?.[0]?.clientY ?? 0);
-            
-            inicioX = clientX;
-            inicioY = clientY;
-            distanciaMovimento = 0;
-            
-            const rect = btn.getBoundingClientRect();
-            offsetX = clientX - rect.left;
-            offsetY = clientY - rect.top;
-            
-            arrastando = true;
-            moveu = false;
-            
-            btn.style.cursor = 'grabbing';
-            btn.style.transform = 'scale(0.95)';
-            btn.style.transition = 'none';
-        }
-
-        // ============================================
-        // 8. DURANTE O ARRASTO (COM LIMITES)
-        // ============================================
-        function mover(e) {
-            if (!arrastando) return;
-            
-            e.preventDefault();
-            e.stopPropagation();
-            
-            const clientX = e.clientX ?? (e.touches?.[0]?.clientX ?? 0);
-            const clientY = e.clientY ?? (e.touches?.[0]?.clientY ?? 0);
-            
-            const diffX = Math.abs(clientX - inicioX);
-            const diffY = Math.abs(clientY - inicioY);
-            distanciaMovimento = Math.max(diffX, diffY);
-            
-            if (distanciaMovimento > 8) {
-                moveu = true;
-            }
-            
-            if (!moveu) return;
-            
-            let novaX = clientX - offsetX;
-            let novaY = clientY - offsetY;
-            
-            novaX = Math.max(0, Math.min(novaX, window.innerWidth - btn.offsetWidth));
-            novaY = Math.max(0, Math.min(novaY, window.innerHeight - btn.offsetHeight));
-            
-            btn.style.left = novaX + 'px';
-            btn.style.top = novaY + 'px';
-            btn.style.right = 'auto';
-            btn.style.bottom = 'auto';
-        }
-
-        // ============================================
-        // 9. FINAL DO ARRASTO
-        // ============================================
-        function finalizar(e) {
-            if (!arrastando) return;
-            
-            e.preventDefault();
-            e.stopPropagation();
-            
-            arrastando = false;
-            
-            btn.style.cursor = 'grab';
-            btn.style.transform = 'scale(1)';
-            btn.style.transition = 'transform 0.2s ease';
-            
-            if (moveu) {
-                console.log(`✅ ${config.nome} movido (${distanciaMovimento.toFixed(0)}px)`);
-                
-                // NÃO SALVAR A POSIÇÃO PARA QUE VOLTE AO ORIGINAL
-                // try {
-                //     localStorage.setItem(`${config.nome}_posicao`, JSON.stringify({
-                //         left: btn.style.left,
-                //         top: btn.style.top
-                //     }));
-                // } catch (erro) {}
-                
-                return;
-            }
-            
-            // SE NÃO MOVEU: executar toggle UMA VEZ
-            console.log(`🖱️ ${config.nome} clicado (sem movimento)`);
-            
-            if (config.toggleFn) {
-                config.toggleFn();
-            }
-        }
-
-        // ============================================
-        // 10. ADICIONAR EVENTOS DE ARRASTO
-        // ============================================
-        btn.addEventListener('mousedown', iniciar);
-        btn.addEventListener('touchstart', iniciar, { passive: false });
-        
-        window.addEventListener('mousemove', mover);
-        window.addEventListener('touchmove', mover, { passive: false });
-        window.addEventListener('mouseup', finalizar);
-        window.addEventListener('touchend', finalizar);
-        window.addEventListener('touchcancel', finalizar);
-
-        console.log(`✅ ${config.nome} configurado!`);
-    }
-
-    // ============================================
-    // PROCURAR E CONFIGURAR TODOS
-    // ============================================
-    function configurarTodos() {        
-        botoes.forEach(botao => {
-            if (botao.configurado) return;
-            
-            const elemento = document.querySelector(botao.seletor);
-            if (elemento) {
-                botao.elemento = elemento;
-                tornarArrastavel(botao);
-            }
-        });
-    }
-
-    // ============================================
-    // INICIAR
-    // ============================================
-    function iniciar() {
-        console.log('🚀 Iniciando sistema de arrasto...');
-        
-        // Primeiro, garantir que todos os botões estejam usando left/top
-        document.querySelectorAll('#toggle-buttons-btn, #accessibilityToggle, .accessibility-toggle').forEach(btn => {
-            const rect = btn.getBoundingClientRect();
-            btn.style.left = rect.left + 'px';
-            btn.style.top = rect.top + 'px';
-            btn.style.right = 'auto';
-            btn.style.bottom = 'auto';
-        });
-        
-        configurarTodos();
-        
-        const observer = new MutationObserver(() => {
-            configurarTodos();
-        });
-        
-        observer.observe(document.body, {
-            childList: true,
-            subtree: true
-        });
-        
-        [1000, 2000, 3000].forEach(tempo => {
-            setTimeout(configurarTodos, tempo);
-        });
-    }
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', iniciar);
-    } else {
-        iniciar();
-    }
-
+    // ------------------------------------------------------------------
     // Utilitários
-    window.arrasto = {
-        status: () => botoes.map(b => ({
-            nome: b.nome,
-            configurado: b.configurado,
-            elemento: b.elemento
-        })),
-        resetar: () => {
-            botoes.forEach(b => {
-                localStorage.removeItem(`${b.nome}_posicao`);
+    // ------------------------------------------------------------------
+    const vw = () => document.documentElement.clientWidth || window.innerWidth;
+    const vh = () => document.documentElement.clientHeight || window.innerHeight;
+    const limitar = (v, min, max) => Math.max(min, Math.min(v, Math.max(min, max)));
+    const px = (v) => (v && /px$/.test(v)) ? parseFloat(v) : null;
+
+    function setImp(el, prop, valor) { el.style.setProperty(prop, valor, 'important'); }
+
+    function visivelNaTela(el) {
+        if (!el || !el.offsetWidth) return false;
+        const cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+    }
+
+    // ------------------------------------------------------------------
+    // Posicionamento (left/top com !important; âncora em um dos cantos)
+    // ------------------------------------------------------------------
+    function colocar(w, left, top) {
+        const el = w.el;
+        const ew = el.offsetWidth, eh = el.offsetHeight;
+        left = limitar(left, CFG.margem, vw() - ew - CFG.margem);
+        top = limitar(top, CFG.margem, vh() - eh - CFG.margem);
+        w.pos = { left, top };
+        setImp(el, 'position', 'fixed');
+        setImp(el, 'left', (left - w.delta.x) + 'px');
+        setImp(el, 'top', (top - w.delta.y) + 'px');
+        setImp(el, 'right', 'auto');
+        setImp(el, 'bottom', 'auto');
+    }
+
+    function ancoraDe(w) {          // guarda a distância ao canto mais próximo (para o redimensionar)
+        const ew = w.el.offsetWidth, eh = w.el.offsetHeight;
+        const { left, top } = w.pos;
+        const h = (left + ew / 2) > vw() / 2 ? 'r' : 'l';
+        const v = (top + eh / 2) > vh() / 2 ? 'b' : 't';
+        w.ancora = {
+            h, v,
+            dx: h === 'r' ? vw() - left - ew : left,
+            dy: v === 'b' ? vh() - top - eh : top
+        };
+    }
+
+    function aplicarAncora(w) {
+        const ew = w.el.offsetWidth, eh = w.el.offsetHeight;
+        if (!ew || !w.ancora) return;
+        const a = w.ancora;
+        colocar(w,
+            a.h === 'r' ? vw() - a.dx - ew : a.dx,
+            a.v === 'b' ? vh() - a.dy - eh : a.dy);
+    }
+
+    // Botões "lazy" (VLibras): só no primeiro arrasto passam a usar left/top,
+    // compensando transform/posição do plugin (ex.: translateY(-50%))
+    function garantirPos(w) {
+        if (w.pos) return;
+        const r = w.el.getBoundingClientRect();
+        w.delta = { x: 0, y: 0 };
+        colocar(w, r.left, r.top);
+        const r2 = w.el.getBoundingClientRect();
+        w.delta = { x: r2.left - r.left, y: r2.top - r.top };
+        colocar(w, r.left, r.top);
+        ancoraDe(w);
+    }
+
+    function alturaBase(w) {        // distância do chão para este botão na pilha padrão
+        let base = CFG.margemPilha;
+        for (const id of PILHA) {
+            if (id === w.id) break;
+            const o = porId[id];
+            base += ((o && o.el && o.el.offsetHeight) || CFG.tamanhoPadrao) + CFG.espacamento;
+        }
+        return base;
+    }
+
+    function layoutPadrao(w) {
+        if (PILHA.includes(w.id)) {
+            w.ancora = { h: 'r', v: 'b', dx: CFG.margemPilha, dy: alturaBase(w) };
+        }
+        aplicarAncora(w);
+    }
+
+    // ------------------------------------------------------------------
+    // Anti-sobreposição: empurra o botão para o espaço livre mais próximo
+    // ------------------------------------------------------------------
+    function retangulo(el) {
+        const r = el.getBoundingClientRect();
+        return { l: r.left, t: r.top, r: r.right, b: r.bottom };
+    }
+
+    function colide(a, b, folga) {
+        return a.l < b.r + folga && a.r > b.l - folga && a.t < b.b + folga && a.b > b.t - folga;
+    }
+
+    function resolverColisoes(w) {
+        for (let i = 0; i < 10; i++) {
+            const a = retangulo(w.el);
+            const outro = WIDGETS.find(o => o !== w && o.el && visivelNaTela(o.el) && colide(a, retangulo(o.el), CFG.folga));
+            if (!outro) return;
+            const b = retangulo(outro.el);
+            const F = CFG.folga;
+            const ew = a.r - a.l, eh = a.b - a.t;
+            const opcoes = [
+                { dx: 0, dy: (b.t - F) - a.b },       // sobe
+                { dx: 0, dy: (b.b + F) - a.t },       // desce
+                { dx: (b.l - F) - a.r, dy: 0 },       // esquerda
+                { dx: (b.r + F) - a.l, dy: 0 }        // direita
+            ].filter(o => {
+                const l = a.l + o.dx, t = a.t + o.dy;
+                return l >= CFG.margem && t >= CFG.margem && l + ew <= vw() - CFG.margem && t + eh <= vh() - CFG.margem;
+            }).sort((x, y) => (Math.abs(x.dy) + 3 * Math.abs(x.dx)) - (Math.abs(y.dy) + 3 * Math.abs(y.dx)));
+            if (!opcoes.length) return;
+            colocar(w, w.pos.left + opcoes[0].dx, w.pos.top + opcoes[0].dy);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Arrasto genérico (Pointer Events)
+    // ------------------------------------------------------------------
+    function arrastar({ alca, mover, obterPos, aoIniciar, aoFinalizar, ignorar }) {
+        let ativo = false, arrastando = false, x0 = 0, y0 = 0, dx = 0, dy = 0, id = null;
+
+        alca.style.touchAction = 'none';
+
+        alca.addEventListener('pointerdown', (e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            if (ignorar && ignorar(e)) return;
+            const p = obterPos();
+            ativo = true; arrastando = false; id = e.pointerId;
+            try { alca.setPointerCapture(id); } catch (err) { /* ok */ }
+            x0 = e.clientX; y0 = e.clientY;
+            dx = e.clientX - p.left; dy = e.clientY - p.top;
+        });
+
+        alca.addEventListener('pointermove', (e) => {
+            if (!ativo || e.pointerId !== id) return;
+            if (!arrastando) {
+                if (Math.max(Math.abs(e.clientX - x0), Math.abs(e.clientY - y0)) < CFG.limiar) return;
+                arrastando = true;
+                document.body.style.userSelect = 'none';
+                alca.style.cursor = 'grabbing';
+                if (aoIniciar) aoIniciar();
+            }
+            e.preventDefault();
+            mover(e.clientX - dx, e.clientY - dy);
+        });
+
+        const fim = (e) => {
+            if (!ativo || e.pointerId !== id) return;
+            const moveu = arrastando;
+            ativo = false; arrastando = false;
+            alca.style.cursor = 'grab';
+            document.body.style.userSelect = '';
+            alca.style.cursor = 'grab';
+            try { alca.releasePointerCapture(id); } catch (err) { /* ok */ }
+            if (moveu && aoFinalizar) aoFinalizar();
+        };
+        alca.addEventListener('pointerup', fim);
+        alca.addEventListener('pointercancel', fim);
+        alca.style.cursor = 'grab';
+    }
+
+    // O clique que "sobra" depois de um arrasto não pode abrir/fechar nada
+    window.addEventListener('click', (e) => {
+        const w = ultimoArrasto.w;
+        if (w && performance.now() - ultimoArrasto.t < 400 && w.el && w.el.contains(e.target)) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+            ultimoArrasto = { w: null, t: 0 };
+        }
+    }, true);
+
+    // ------------------------------------------------------------------
+    // Configuração de cada botão
+    // ------------------------------------------------------------------
+    function lerAncoraInline(el) {
+        const l = px(el.style.left), r = px(el.style.right), t = px(el.style.top), b = px(el.style.bottom);
+        const h = l !== null ? { h: 'l', dx: l } : r !== null ? { h: 'r', dx: r } : null;
+        const v = t !== null ? { v: 't', dy: t } : b !== null ? { v: 'b', dy: b } : null;
+        return h && v ? { ...h, ...v } : null;
+    }
+
+    // O plugin do VLibras pode posicionar o botão em um elemento FILHO (o pai fica com altura 0).
+    // Move-se sempre o elemento que realmente está fixo e visível na tela.
+    function alvoMovel(w, el) {
+        if (!w.lazy) return el;
+        const candidatos = [el, ...el.querySelectorAll('*')];
+        return candidatos.find(c => c.offsetWidth > 8 && c.offsetHeight > 8 && getComputedStyle(c).position === 'fixed') || null;
+    }
+
+    function configurar(w, elOriginal) {
+        const el = alvoMovel(w, elOriginal);
+        if (!el) return false;
+        const alcaFinal = w.alcaSel ? el.querySelector(w.alcaSel) : el;
+        if (!alcaFinal || !el.offsetWidth) return false;
+        // espera o plugin terminar de carregar (evento do vlibras-oficial.js; se a página usa outro
+        // arquivo do VLibras, aceita depois de 5 s com o botão já visível)
+        if (w.exigePlugin && !window.__vlibrasPronto && performance.now() < 5000) return false;
+        if (w.exigeVisivel && !visivelNaTela(el)) return false;         // o 🎮 pode estar escondendo o botão
+
+        w.el = el;
+        w.alca = alcaFinal;
+        el.setAttribute('data-widget', w.id);
+
+        if (w.id === 'chat') {
+            // Alguns CSS antigos aplicam bottom/right ao botão (que é relative) e o empurram para fora do lugar
+            ['top', 'left', 'right', 'bottom', 'margin'].forEach(p => setImp(alcaFinal, p, '0px'));
+            w.delta = { x: alcaFinal.offsetLeft, y: alcaFinal.offsetTop };   // compensa qualquer deslocamento que restar
+        }
+
+        if (w.lazy) {
+            w.pos = null;                       // mantém a posição original do plugin por enquanto
+        } else if (PILHA.includes(w.id)) {
+            layoutPadrao(w);
+        } else {
+            // Mantém a posição atual do botão (ex.: 🎮 em left:110px / bottom:620px)
+            const ancoraCss = lerAncoraInline(el);
+            const r = el.getBoundingClientRect();
+            w.ancora = ancoraCss || null;
+            colocar(w, r.left, r.top);
+            if (ancoraCss) aplicarAncora(w); else ancoraDe(w);
+        }
+        w.ancoraInicial = w.ancora ? { ...w.ancora } : null;
+
+        arrastar({
+            alca: alcaFinal,
+            obterPos: () => { if (w.lazy) garantirPos(w); return w.pos; },
+            mover: (l, t) => colocar(w, l, t),
+            aoIniciar: () => {
+                w.movido = true;
+                w.guardado = ['transition', 'z-index'].map(p => [p, el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]);
+                setImp(el, 'transition', 'none');
+                setImp(el, 'z-index', '100000');
+            },
+            aoFinalizar: () => {
+                (w.guardado || []).forEach(([p, v, prio]) => { if (v) el.style.setProperty(p, v, prio); else el.style.removeProperty(p); });
+                resolverColisoes(w);
+                ancoraDe(w);
+                ultimoArrasto = { w, t: performance.now() };
+                if (w.id === 'chat') orientarChat();
+                if (w.id === 'acessibilidade') reposicionarPainelSeAberto();
+            }
+        });
+
+        if (w.id === 'chat') orientarChat();
+        if (w.id === 'acessibilidade') observarPainel();
+        return true;
+    }
+
+    function configurarPendentes() {
+        WIDGETS.forEach(w => {
+            if (w.configurado) return;
+            const el = document.querySelector(w.seletor);
+            if (el && configurar(w, el)) w.configurado = true;
+        });
+        observarPainel();
+    }
+
+    // ------------------------------------------------------------------
+    // Chatbot: a janela abre para o lado do botão
+    // ------------------------------------------------------------------
+    function orientarChat() {
+        const w = porId.chat;
+        if (!w.el || !w.pos) return;
+        const cx = w.pos.left + w.el.offsetWidth / 2;
+        const cy = w.pos.top + w.el.offsetHeight / 2;
+        w.el.setAttribute('data-fw-h', cx > vw() / 2 ? 'r' : 'l');
+        w.el.setAttribute('data-fw-v', cy > vh() / 2 ? 'b' : 't');
+    }
+
+    window.addEventListener('widgets:abriu', (e) => {
+        if (e.detail && e.detail.id === 'chat') {
+            orientarChat();
+            const a = window.acessibilidade;
+            if (a && a.toolsVisible && a.closePanel) a.closePanel();
+        }
+    });
+
+    // ------------------------------------------------------------------
+    // Painel de acessibilidade: abre junto do botão e é arrastável
+    // ------------------------------------------------------------------
+    function posicionarPainel() {
+        const painel = document.getElementById('accessibilityPanel');
+        const btn = document.getElementById('accessibilityToggle');
+        if (!painel || !btn || !painel.offsetWidth) return;
+        const b = btn.getBoundingClientRect();
+        const pw = painel.offsetWidth, ph = painel.offsetHeight;
+        const F = CFG.folga, M = CFG.margem;
+        const alinhaDireita = (b.left + b.width / 2) > vw() / 2;
+        const esquerdaV = limitar(alinhaDireita ? b.right - pw : b.left, M, vw() - pw - M);
+        const topoLado = limitar(b.bottom - ph, M, vh() - ph - M);
+
+        // Tenta, nesta ordem: acima, abaixo, ao lado (direita/esquerda) — sempre sem cobrir o botão
+        const candidatos = [
+            { left: esquerdaV, top: b.top - F - ph },
+            { left: esquerdaV, top: b.bottom + F },
+            { left: b.right + F, top: topoLado },
+            { left: b.left - F - pw, top: topoLado }
+        ];
+        const cabe = (c) => c.left >= M && c.top >= M && c.left + pw <= vw() - M && c.top + ph <= vh() - M;
+        const escolhido = candidatos.find(cabe) || { left: esquerdaV, top: topoLado };
+        colocarPainel(painel, escolhido.left, escolhido.top);
+    }
+
+    function colocarPainel(painel, left, top) {
+        const pw = painel.offsetWidth, ph = painel.offsetHeight;
+        left = limitar(left, CFG.margem, vw() - pw - CFG.margem);
+        top = limitar(top, CFG.margem, vh() - ph - CFG.margem);
+        painel.__pos = { left, top };
+        setImp(painel, 'left', left + 'px');
+        setImp(painel, 'top', top + 'px');
+        setImp(painel, 'right', 'auto');
+        setImp(painel, 'bottom', 'auto');
+    }
+
+    function reposicionarPainelSeAberto() {
+        const painel = document.getElementById('accessibilityPanel');
+        if (painel && painel.classList.contains('visible') && !painel.__movido) posicionarPainel();
+    }
+
+    function observarPainel() {
+        const painel = document.getElementById('accessibilityPanel');
+        if (!painel || painel.__observado) return;
+        painel.__observado = true;
+
+        // Arrastar pelo cabeçalho
+        const cab = painel.querySelector('.panel-header');
+        if (cab) {
+            cab.title = 'Arraste para mover o painel';
+            arrastar({
+                alca: cab,
+                ignorar: (e) => !!e.target.closest('button, a, input, select, textarea'),
+                obterPos: () => painel.__pos || { left: painel.getBoundingClientRect().left, top: painel.getBoundingClientRect().top },
+                mover: (l, t) => colocarPainel(painel, l, t),
+                aoIniciar: () => { painel.__movido = true; },
+                aoFinalizar: () => {}
             });
-            console.log('✅ Posições resetadas (recarregue a página)');
+        }
+
+        new MutationObserver(() => {
+            const aberto = painel.classList.contains('visible');
+            if (aberto && !painel.__aberto) {
+                painel.__aberto = true;
+                if (window.chatbot && window.chatbot.isOpen && window.chatbot.minimizeChat) window.chatbot.minimizeChat();
+                if (painel.__movido && painel.__pos) colocarPainel(painel, painel.__pos.left, painel.__pos.top);
+                else posicionarPainel();
+            } else if (!aberto) {
+                painel.__aberto = false;
+            }
+        }).observe(painel, { attributes: true, attributeFilter: ['class'] });
+    }
+
+    // ------------------------------------------------------------------
+    // Ciclo de vida
+    // ------------------------------------------------------------------
+    let timerResize = null;
+    window.addEventListener('resize', () => {
+        clearTimeout(timerResize);
+        timerResize = setTimeout(() => {
+            WIDGETS.forEach(w => { if (w.configurado && w.el && w.pos) { if (!w.movido && PILHA.includes(w.id)) layoutPadrao(w); else aplicarAncora(w); } });
+            orientarChat();
+            const painel = document.getElementById('accessibilityPanel');
+            if (painel && painel.classList.contains('visible')) {
+                if (painel.__movido && painel.__pos) colocarPainel(painel, painel.__pos.left, painel.__pos.top); else posicionarPainel();
+            }
+        }, 120);
+    });
+
+    // O VLibras só pode ser configurado quando o plugin terminou de carregar e está visível
+    window.addEventListener('vlibras:pronto', () => { window.__vlibrasPronto = true; setTimeout(configurarPendentes, 600); });
+
+    function iniciar() {
+        configurarPendentes();
+        // Os botões são criados por scripts diferentes, em momentos diferentes (e o 🎮 mostra/esconde o VLibras)
+        setInterval(configurarPendentes, 800);
+        document.addEventListener('click', (e) => {
+            if (e.target.closest && e.target.closest('#toggle-buttons-btn')) setTimeout(configurarPendentes, 400);
+        });
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
+    else iniciar();
+
+    // Utilitários (console)
+    window.arrasto = window.widgets = {
+        status: () => WIDGETS.map(w => ({ nome: w.id, configurado: !!w.configurado, movido: w.movido, pos: w.pos || null })),
+        resetar: () => {
+            WIDGETS.forEach(w => {
+                if (!w.configurado || !w.el) return;
+                w.movido = false;
+                if (w.lazy) { ['position', 'left', 'top', 'right', 'bottom'].forEach(p => w.el.style.removeProperty(p)); w.pos = null; w.delta = { x: 0, y: 0 }; }
+                else if (PILHA.includes(w.id)) layoutPadrao(w);
+                else if (w.ancoraInicial) { w.ancora = { ...w.ancoraInicial }; aplicarAncora(w); }
+            });
+            const painel = document.getElementById('accessibilityPanel');
+            if (painel) painel.__movido = false;
+            orientarChat();
+            console.log('✅ Posições dos botões restauradas');
         }
     };
 })();
