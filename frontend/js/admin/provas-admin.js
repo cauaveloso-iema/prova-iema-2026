@@ -291,7 +291,7 @@ async function abrirEdicaoQuestoesPreview() {
     const provaAtiva = _obterProvaAtiva();
     const questoesBase = provaAtiva?.questoes || provaGerada?.questoes || [];
 
-    if (!provaGerada || questoesBase.length === 0) {
+    if (!provaGerada || (questoesBase.length === 0 && !provaGerada.modoManual)) {
         mostrarAlerta('mostrarAlertaGeralProva', '⚠️ Nenhuma prova gerada para editar', 'info');
         return;
     }
@@ -1646,13 +1646,16 @@ async function salvarQuestoesEditadasAvancado() {
 
         const qtd = provas.length > 0 ? provas.length : 1;
         mostrarAlertaEditor(
-            `✅ Edições aplicadas em memória para ${qtd} turma(s). Clique em "Publicar" para gravar.`,
+            (provaGerada && provaGerada.modoManual)
+                ? '✅ Questões prontas! Criando a prova como rascunho...'
+                : `✅ Edições aplicadas em memória para ${qtd} turma(s). Clique em "Publicar" para gravar.`,
             'success'
         );
 
         setTimeout(() => {
+            const modoManual = !!(provaGerada && provaGerada.modoManual);
             fecharEditorAvancado();
-            mostrarAlerta('mostrarAlertaGeralProva',
+            if (!modoManual) mostrarAlerta('mostrarAlertaGeralProva',
                 `✅ Questões atualizadas. Serão aplicadas a ${qtd} turma(s) ao publicar.`,
                 'success');
         }, 1500);
@@ -2532,6 +2535,7 @@ window.EditorAdmin = EditorAdmin;
 
     // ============ NOVA PROVA (VERSÃO PROFISSIONAL) ============
     async carregarNovaProva() {
+        this._questoesManualAdmin = null;
         const contentArea = document.getElementById('contentArea');
 
         contentArea.innerHTML = `
@@ -2909,6 +2913,13 @@ window.EditorAdmin = EditorAdmin;
                         <button type="submit" class="btn-generate" id="btnGerarProvaAdmin">
                             <i class="fas fa-magic"></i>
                             <span>Gerar Prova com IA</span>
+                            <i class="fas fa-arrow-right"></i>
+                        </button>
+
+                        <!-- Botão Montar manualmente (sem IA) -->
+                        <button type="button" class="btn-generate" id="btnMontarManualAdmin" onclick="admin.montarProvaManualAdmin()" style="margin-top: 12px; background: linear-gradient(135deg, #f59e0b, #d97706);">
+                            <i class="fas fa-pen-fancy"></i>
+                            <span>Montar manualmente (sem IA)</span>
                             <i class="fas fa-arrow-right"></i>
                         </button>
                     </form>
@@ -4285,6 +4296,176 @@ window.EditorAdmin = EditorAdmin;
         if (contador) contador.textContent = total;
     },
 
+    // ============ MONTAR PROVA MANUALMENTE (sem IA) ============
+    // Reaproveita o EditorAdmin (o mesmo da edição do preview) para o admin escrever
+    // as questões e grava como RASCUNHO via POST /api/turmas/:id/prova-manual.
+    // Depois segue o mesmo fluxo do gerarProvaAdmin: preview + Publicar / Rascunho / Editar.
+    _coletarDadosProvaManualAdmin() {
+        const val = (id) => document.getElementById(id)?.value || '';
+
+        const professorSelect = document.getElementById('professorProvaAdmin');
+        const professorId = professorSelect?.value;
+        if (!professorId) throw new Error('Selecione um professor responsável pela prova');
+        const professorNome = professorSelect.options[professorSelect.selectedIndex]?.text || 'Desconhecido';
+
+        const turmasSelecionadas = Array.from(
+            document.querySelectorAll('input[name="turmasProvaAdmin"]:checked')
+        ).map(cb => ({ id: cb.value, nome: cb.dataset.nome }));
+        if (turmasSelecionadas.length === 0) throw new Error('Selecione pelo menos uma turma');
+
+        const titulo = val('tituloProvaAdmin').trim();
+        const periodo = val('periodoProvaAdmin');
+        if (!titulo) throw new Error('Preencha o título da prova');
+        if (!periodo) throw new Error('Selecione o período letivo');
+
+        const horarioInicio = val('horarioInicioAdmin');
+        const horarioTermino = val('horarioTerminoAdmin');
+        if (!horarioInicio || !horarioTermino || horarioTermino <= horarioInicio) {
+            throw new Error('Confira os horários de início e término');
+        }
+
+        let dataLimite = null;
+        if (val('dataLimiteAdmin')) {
+            const [ano, mes, dia] = val('dataLimiteAdmin').split('-').map(Number);
+            dataLimite = new Date(ano, mes - 1, dia, 23, 59, 59).toISOString();
+        }
+
+        const tipoProva = val('tipoProvaAdmin') || 'simples';
+
+        const dados = {
+            professorId,
+            turmasIds: turmasSelecionadas.map(t => t.id),
+            titulo,
+            conteudo: val('temaProvaAdmin').trim() || titulo,   // tema é opcional no modo manual
+            tipoProva,
+            periodo,
+            dificuldade: val('dificuldadeAdmin') || 'media',
+            dataLimite,
+            horarioInicio,
+            horarioTermino
+        };
+
+        if (tipoProva === 'adaptada') {
+            dados.adaptada = true;
+            dados.alternativas = 3;
+        }
+
+        return { dados, turmasSelecionadas, professorId, professorNome };
+    },
+
+    montarProvaManualAdmin() {
+        if (this._gerandoProva || this._enviandoProvaManual) return false;
+
+        let contexto;
+        try {
+            contexto = this._coletarDadosProvaManualAdmin();
+        } catch (error) {
+            this.mostrarAlertaAdmin('⚠️ ' + error.message, 'error');
+            return false;
+        }
+
+        // Se um envio anterior falhou, reabre com as questões que já foram digitadas
+        EditorAdmin.abrir(
+            {
+                titulo: contexto.dados.titulo,
+                questoes: this._questoesManualAdmin || [],
+                provasPorTurma: [],
+                modoManual: true
+            },
+            (editadas) => {
+                this._questoesManualAdmin = editadas;
+                // espera o editor fechar (1,5 s) para o alerta de resultado aparecer na página
+                setTimeout(() => this.enviarProvaManualAdmin(contexto, editadas), 1600);
+            },
+            (mensagem, tipo) => this.mostrarAlertaAdmin(mensagem, tipo)
+        );
+        return true;
+    },
+
+    async enviarProvaManualAdmin({ dados, turmasSelecionadas, professorId, professorNome }, questoes) {
+        if (this._enviandoProvaManual) return false;
+        this._enviandoProvaManual = true;
+
+        const btn = document.getElementById('btnMontarManualAdmin');
+        const htmlOriginal = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Criando prova...';
+            btn.disabled = true;
+        }
+
+        try {
+            const token = localStorage.getItem('auth_token');
+            const response = await fetch(`/api/turmas/${dados.turmasIds[0]}/prova-manual`, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ ...dados, questoes, quantidadeQuestoes: questoes.length })
+            });
+
+            const texto = await response.text();
+            let data;
+            try {
+                data = JSON.parse(texto);
+            } catch (e) {
+                throw new Error(response.status === 404
+                    ? 'O servidor ainda não tem a rota de prova manual. Suas questões continuam guardadas nesta tela.'
+                    : `Erro ${response.status}: ${texto.substring(0, 100)}`);
+            }
+            if (!response.ok || !data.success) {
+                throw new Error(data.error || `Erro HTTP ${response.status}`);
+            }
+
+            const provasPorTurma = this.normalizarRespostaProvaAdmin(data, turmasSelecionadas);
+            if (provasPorTurma.length === 0) throw new Error('Backend não retornou nenhuma prova');
+
+            const questoesSalvas = data.questoes || data.prova?.questoes || [];
+
+            this.provaGeradaAdmin = {
+                ...(data.prova || {}),
+                id: provasPorTurma[0].provaId,
+                titulo: dados.titulo,
+                provasPorTurma,
+                questoes: questoesSalvas,
+                questoesOriginaisJSON: JSON.stringify(questoesSalvas),
+                professor: { id: professorId, nome: professorNome },
+                manual: true
+            };
+
+            this._questoesManualAdmin = null;   // a prova já existe no banco: não reabrir o editor com cópia antiga
+            this.mostrarPreviewQuestoesAdmin(questoesSalvas);
+            this._ajustarBotoesPreviewManualAdmin(true);
+
+            const nomes = provasPorTurma.map(p => p.turmaNome).join(', ');
+            const faltou = dados.turmasIds.length - provasPorTurma.length;
+            this.mostrarAlertaAdmin(
+                faltou > 0
+                    ? `⚠️ Atenção: ${dados.turmasIds.length} turmas marcadas, mas só ${provasPorTurma.length} prova(s) criada(s): ${nomes}`
+                    : `✅ Prova criada como rascunho para ${provasPorTurma.length} turma(s): ${nomes}`,
+                faltou > 0 ? 'error' : 'success'
+            );
+            return true;
+
+        } catch (error) {
+            console.error('❌ Erro na prova manual (admin):', error);
+            this.mostrarAlertaAdmin('❌ ' + error.message, 'error');
+            return false;
+        } finally {
+            this._enviandoProvaManual = false;
+            if (btn) {
+                btn.innerHTML = htmlOriginal;
+                btn.disabled = false;
+            }
+        }
+    },
+
+    // Prova manual não tem tema/IA: esconde "Regenerar" (que chamaria o prova-v2 sem tema)
+    _ajustarBotoesPreviewManualAdmin(manual) {
+        const btnRegenerar = document.querySelector('#previewQuestoesAdmin .btn-regenerate');
+        if (btnRegenerar) btnRegenerar.style.display = manual ? 'none' : '';
+    },
+
     // ============ GERAR PROVA ============
     async gerarProvaAdmin() {
         if (this._gerandoProva) return false;
@@ -4408,6 +4589,7 @@ window.EditorAdmin = EditorAdmin;
             };
 
             this.mostrarPreviewQuestoesAdmin(questoes);
+            this._ajustarBotoesPreviewManualAdmin(false);
 
             const nomes = provasPorTurma.map(p => p.turmaNome).join(', ');
             const faltou = turmasIds.length - provasPorTurma.length;

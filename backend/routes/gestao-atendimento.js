@@ -127,6 +127,17 @@ const verificarGestaoGeral = (req, res, next) => {
   next();
 };
 
+// Somente leitura: Gestão Geral + Supervisão (consultar e imprimir)
+const verificarLeitura = (req, res, next) => {
+  if (req.userRole === 'supervisao') return next();
+  return verificarGestaoGeral(req, res, next);
+};
+
+// 📎 Documentos anexados (precisa ficar antes das rotas /:id)
+const anexos = require('./anexos-atendimentos');
+router.use('/anexos', anexos(authenticateToken, verificarGestaoGeral, verificarLeitura));
+
+
 // ============================================
 // HEALTH CHECK
 // ============================================
@@ -150,7 +161,7 @@ router.get('/health', (req, res) => {
 // ============================================
 // 📚 TURMAS
 // ============================================
-router.get('/turmas', authenticateToken, verificarGestaoGeral, async (req, res) => {
+router.get('/turmas', authenticateToken, verificarLeitura, async (req, res) => {
   try {
     const turmas = await listarTurmasDoAno(req);
     res.json({ success: true, turmas });
@@ -520,7 +531,7 @@ router.post('/registrar', authenticateToken, verificarGestaoGeral, async (req, r
 // ============================================
 // 📋 LISTAR ATENDIMENTOS
 // ============================================
-router.get('/listar', authenticateToken, verificarGestaoGeral, async (req, res) => {
+router.get('/listar', authenticateToken, verificarLeitura, async (req, res) => {
   try {
     const {
       limit = 10,
@@ -1025,7 +1036,7 @@ router.get('/relatorio/aluno/:alunoId', authenticateToken, verificarGestaoGeral,
 // ============================================
 // 🔍 BUSCAR ATENDIMENTO POR ID
 // ============================================
-router.get('/:id', authenticateToken, verificarGestaoGeral, async (req, res) => {
+router.get('/:id', authenticateToken, verificarLeitura, async (req, res) => {
   try {
     const rotasReservadas = [
       'listar', 'dashboard', 'registrar', 'turmas',
@@ -1222,6 +1233,7 @@ router.delete('/:id', authenticateToken, verificarGestaoGeral, async (req, res) 
     if (!atendimento) {
       return res.status(404).json({ success: false, error: 'Atendimento não encontrado' });
     }
+    await anexos.apagarDoAtendimento(req.params.id);
     console.log(`🗑️ Atendimento excluído: ${atendimento.alunoNome} (${atendimento._id}) por ${req.userNome}`);
     res.json({ success: true, message: 'Atendimento excluído com sucesso' });
   } catch (error) {

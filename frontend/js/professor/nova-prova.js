@@ -147,26 +147,9 @@ function normalizarRespostaProva(data) {
     return provasPorTurma;
 }
 
-// ============================================
-// PREVIEW (com seletor de turma quando há várias)
-// ============================================
-function mostrarPreviewQuestoes(questoes, tituloSecao) {
-    const previewContainer = document.getElementById('previewQuestoes');
-    const questoesContainer = document.getElementById('questoesPreview');
-
-    if (!previewContainer || !questoesContainer) return;
-
-    if (!questoes || questoes.length === 0) {
-        questoesContainer.innerHTML = `
-            <div style="text-align: center; padding: 40px; color: #6b7280;">
-                <i class="fas fa-exclamation-triangle" style="font-size: 2rem; margin-bottom: 10px;"></i>
-                <p>Não foi possível carregar as questões geradas</p>
-            </div>
-        `;
-        return;
-    }
-
-    const questoesHTML = questoes.map((questao, index) => {
+// HTML das questões (usado pelo preview da IA e pelo da prova manual)
+function montarHTMLQuestoes(questoes) {
+    return questoes.map((questao, index) => {
         if (questao.tipo === 'discursiva') {
             const palavrasChave = Array.isArray(questao.palavrasChave) && questao.palavrasChave.length
                 ? `<div style="margin-top: 8px; font-size: 0.85rem; color: #3730a3;"><strong>Palavras-chave:</strong> ${questao.palavrasChave.join(', ')}</div>`
@@ -235,6 +218,28 @@ function mostrarPreviewQuestoes(questoes, tituloSecao) {
             </div>
         `;
     }).join('');
+}
+
+// ============================================
+// PREVIEW (com seletor de turma quando há várias)
+// ============================================
+function mostrarPreviewQuestoes(questoes, tituloSecao) {
+    const previewContainer = document.getElementById('previewQuestoes');
+    const questoesContainer = document.getElementById('questoesPreview');
+
+    if (!previewContainer || !questoesContainer) return;
+
+    if (!questoes || questoes.length === 0) {
+        questoesContainer.innerHTML = `
+            <div style="text-align: center; padding: 40px; color: #6b7280;">
+                <i class="fas fa-exclamation-triangle" style="font-size: 2rem; margin-bottom: 10px;"></i>
+                <p>Não foi possível carregar as questões geradas</p>
+            </div>
+        `;
+        return;
+    }
+
+    const questoesHTML = montarHTMLQuestoes(questoes);
 
     // Seletor de turma (quando há múltiplas provas no banco)
     const pg = window.provaGerada;
@@ -849,6 +854,7 @@ document.addEventListener('DOMContentLoaded', function () {
     if (formNovaProva) {
         formNovaProva.addEventListener('submit', async function (e) {
             e.preventDefault();
+            if (window.modoCriacaoProva === 'manual') return; // modo manual não chama a IA
 
             const tema = document.getElementById('temaProva').value.trim();
             const titulo = document.getElementById('tituloProva').value.trim();

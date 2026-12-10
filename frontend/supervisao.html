@@ -839,6 +839,12 @@
 
                     <!-- ABA ACOMPANHAMENTO -->
                     <div class="tab-pane fade" id="acompanhamento" role="tabpanel">
+                        <div class="d-flex justify-content-end mb-3">
+                            <button type="button" class="btn btn-outline-primary" onclick="abrirAtendimentosGestao()">
+                                <i class="fas fa-clipboard-list me-1"></i> Atendimentos da Gestão Geral
+                            </button>
+                        </div>
+
                         <div class="row g-3 mb-4" id="resumoDiaCards">
                             <div class="col-md-4">
                                 <div class="card-acompanhamento card-gestao" onclick="filtrarPorSetor('gestao')" style="cursor:pointer;">
@@ -964,6 +970,8 @@
 
     <!-- Núcleo (estado, utilitários, init) -->
     <script src="js/acompanhamento-compartilhado.js" defer></script>
+    <script src="js/anexos-atendimento.js" defer></script>
+    <script src="js/acompanhamento-atendimentos.js" defer></script>
     <script src="js/supervisao/supervisao.js" defer></script>
 
     <script>

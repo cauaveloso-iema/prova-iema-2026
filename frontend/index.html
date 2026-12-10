@@ -153,6 +153,10 @@
 
             <div id="nova-prova" class="tab-content active">
                 <div class="theme-card"><div class="theme-header"><div class="theme-icon"><i class="fas fa-robot"></i></div><div><h2>Gerar Prova com IA</h2><p>Crie provas personalizadas automaticamente</p></div></div><div class="theme-info"><p><strong>Como funciona:</strong> Descreva o tema da prova e a IA irá gerar questões automaticamente. Personalize quantidade, dificuldade e turma.</p></div></div>
+                <div role="tablist" style="display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 1rem;">
+                    <button type="button" role="tab" class="modo-prova-btn" data-modo="ia" aria-selected="true" style="flex: 1; min-width: 180px; padding: 12px; border: 2px solid #4f46e5; border-radius: 8px; font-weight: 600; cursor: pointer; background: #4f46e5; color: white;"><i class="fas fa-robot"></i> Gerar com IA</button>
+                    <button type="button" role="tab" class="modo-prova-btn" data-modo="manual" aria-selected="false" style="flex: 1; min-width: 180px; padding: 12px; border: 2px solid #4f46e5; border-radius: 8px; font-weight: 600; cursor: pointer; background: white; color: #3730a3;"><i class="fas fa-pen"></i> Montar manualmente</button>
+                </div>
                 <div id="mostrarAlertaGeralProva" class="mostrarAlertaGeral"></div>
                 <div class="form-container">
                     <form id="formNovaProva">
@@ -239,6 +243,22 @@
                         <div class="info-card"><h4><i class="fas fa-robot"></i> Sobre a IA</h4><p>A prova será gerada automaticamente usando inteligência artificial:</p><ul><li>Criação de questões de múltipla escolha com 5 alternativas</li><li>Inclusão de resposta correta e explicação detalhada</li><li>Ajuste automático do nível de dificuldade</li><li>Salvamento automático no banco de dados</li></ul></div>
                         <button type="submit" class="btn btn-success btn-full" id="btnGerarProva"><i class="fas fa-magic"></i> Gerar Prova com IA</button>
                     </form>
+                    <!-- Montagem manual (sem IA) — fora do form para o Enter não disparar a geração -->
+                    <div id="editorManual" style="display: none; margin-top: 1.5rem;">
+                        <div class="preview-header"><i class="fas fa-pen"></i><h3>Suas questões</h3></div>
+                        <p id="resumoQuestoesManuais" style="color: #6b7280;"></p>
+                        <div id="listaQuestoesManuais"></div>
+                        <div style="display: flex; gap: 1rem; margin-top: 1rem; flex-wrap: wrap;">
+                            <button type="button" id="btnAddObjetiva" class="btn" style="flex: 1; min-width: 200px; padding: 14px; background: #10b981; color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;"><i class="fas fa-plus"></i> Múltipla escolha</button>
+                            <button type="button" id="btnAddDiscursiva" class="btn" style="flex: 1; min-width: 200px; padding: 14px; background: #f59e0b; color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;"><i class="fas fa-plus"></i> Discursiva</button>
+                        </div>
+                        <div id="previewManual" style="display: none; margin-top: 2rem;"></div>
+                        <div style="display: flex; gap: 1rem; margin-top: 1rem; flex-wrap: wrap;">
+                            <button type="button" id="btnPublicarManual" class="btn" style="flex: 1; min-width: 200px; padding: 14px; background: #10b981; color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;"><i class="fas fa-paper-plane"></i> Publicar para a Turma</button>
+                            <button type="button" id="btnRascunhoManual" class="btn" style="flex: 1; min-width: 200px; padding: 14px; background: #d97706; color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;"><i class="fas fa-save"></i> Salvar como Rascunho</button>
+                            <button type="button" id="btnPreviewManual" class="btn" style="flex: 1; min-width: 200px; padding: 14px; background: #4f46e5; color: white; border: none; border-radius: 8px; font-weight: 600; cursor: pointer;"><i class="fas fa-eye"></i> Pré-visualizar</button>
+                        </div>
+                    </div>
                     <div id="previewQuestoes" class="preview-container" style="display: none;">
                         <div class="preview-header"><i class="fas fa-eye"></i><h3>Pré-visualização da Prova</h3></div>
                         <div id="questoesPreview"></div>
@@ -537,6 +557,7 @@
     <script src="js/professor/provas-edicao.js"></script>
     <script src="js/professor/provas-lista.js"></script>
     <script src="js/professor/nova-prova.js"></script>
+    <script src="js/professor/nova-prova-manual.js"></script>
     <script src="js/professor/push.js"></script>
     <script src="js/professor/resultados.js"></script>
     <script src="js/professor/turmas.js"></script>

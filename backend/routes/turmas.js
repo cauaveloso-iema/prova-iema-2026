@@ -15,6 +15,7 @@
 //   - GET    /api/turmas/:id/alunos   - Listar alunos da turma
 //   - GET    /api/turmas/:id/provas   - Listar provas da turma
 //   - POST   /api/turmas/:id/prova-v2 - Criar prova com IA (Groq)
+//   - POST   /api/turmas/:id/prova-manual - Criar prova manual (sem IA, rascunho)
 //
 // Rotas públicas (expostas em /api via publicoRouter):
 //   - GET    /api/cursos              - Listar cursos + turmas (para cadastro)
@@ -2036,6 +2037,457 @@ Agora crie a prova sobre "${conteudo}":`;
     res.status(500).json({
       success: false,
       error: 'Erro ao criar prova: ' + error.message
+    });
+  }
+});
+
+// ============================================================================
+// HELPERS DA PROVA MANUAL (sem IA)
+// ============================================================================
+
+// O QuestaoSchema atual não tem o campo "contexto" (texto-base do ENEM).
+// Se você adicionar `contexto: { type: String, default: '' }` ao schema, ele
+// passa a ser salvo separado; enquanto isso, o texto-base é incorporado ao
+// enunciado para não ser descartado em silêncio pelo Mongoose.
+const SCHEMA_TEM_CONTEXTO = (() => {
+  try {
+    return !!(Prova && Prova.schema.path('questoes').schema.path('contexto'));
+  } catch (_) {
+    return false;
+  }
+})();
+
+const RECURSOS_ACESSIBILIDADE_VALIDOS = [
+  'fonte_ampliada', 'alto_contraste', 'leitor_tela', 'tempo_adicional', 'libras', 'ledor'
+];
+
+/**
+ * Mesmo critério de GET /api/professor/turmas (professor.js): a turma é do
+ * professor se ele for o professorId OU o criador (criadoPor), ou se constar
+ * nos campos legados professor.id / professor._id. Assim, toda turma que
+ * aparece na lista do professor também aceita criação de prova.
+ */
+function professorTemAcessoATurma(turma, userId) {
+  const uid = String(userId);
+  const candidatos = [
+    turma.professorId && (turma.professorId._id || turma.professorId),
+    turma.criadoPor && (turma.criadoPor._id || turma.criadoPor),
+    turma.professor && turma.professor.id,
+    turma.professor && turma.professor._id
+  ];
+  return candidatos.some(c => c && String(c) === uid);
+}
+
+/**
+ * Valida e normaliza UMA questão vinda de um editor manual
+ * (professor: nova-prova-manual.js | admin: EditorAdmin, que envia HTML).
+ * Lança Error com mensagem amigável ("Questão 3: ...") se algo estiver errado.
+ */
+const _textoPuro = (v) => String(v || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
+
+function normalizarQuestaoManual(q, idx, { tipoProva, numAlternativas, dificuldade }) {
+  const n = `Questão ${idx + 1}:`;
+
+  if (!q || typeof q !== 'object') throw new Error(`${n} formato inválido`);
+
+  const pergunta = String(q.pergunta || '').trim();
+  if (!_textoPuro(pergunta)) throw new Error(`${n} escreva o enunciado`);
+
+  const explicacao = String(q.explicacao || '').trim();
+  const dificuldadeQuestao = ['facil', 'media', 'dificil'].includes(q.dificuldade) ? q.dificuldade : dificuldade;
+
+  // metadados do editor do admin (imagens coladas, fórmulas, tags) — preservados como no PUT /questoes
+  const extras = {
+    tags: Array.isArray(q.tags) ? q.tags : [],
+    imagens: Array.isArray(q.imagens) ? q.imagens : [],
+    temLatex: !!q.temLatex
+  };
+
+  // ---------------- DISCURSIVA ----------------
+  if (q.tipo === 'discursiva') {
+    if (tipoProva === 'enem') throw new Error(`${n} o formato ENEM não aceita discursiva`);
+
+    const respostaEsperada = String(q.respostaEsperada || '').trim();
+    if (!_textoPuro(respostaEsperada)) throw new Error(`${n} escreva a resposta esperada`);
+
+    let palavrasChave = q.palavrasChave;
+    if (typeof palavrasChave === 'string') palavrasChave = palavrasChave.split(',');
+    if (!Array.isArray(palavrasChave)) palavrasChave = [];
+    palavrasChave = palavrasChave.map(p => String(p).trim()).filter(Boolean);
+
+    // valor (peso) e pontuacaoMaxima andam juntos, como no professor.js / provas.js
+    const pontuacao = Math.max(0.1, Math.min(100, Number(q.valor ?? q.pontuacaoMaxima) || 10));
+    const linhasResposta = Math.max(1, Math.min(30, parseInt(q.linhasResposta, 10) || 8));
+
+    return {
+      tipo: 'discursiva',
+      pergunta,
+      respostaEsperada,
+      palavrasChave,
+      valor: pontuacao,
+      pontuacaoMaxima: pontuacao,
+      linhasResposta,
+      explicacao,
+      dificuldade: dificuldadeQuestao,
+      ...extras
+    };
+  }
+
+  // ---------------- MÚLTIPLA ESCOLHA / ENEM ----------------
+  const brutas = Array.isArray(q.opcoes) ? q.opcoes : [];
+
+  if (numAlternativas === 3) {
+    if (brutas.length !== 3) throw new Error(`${n} a prova adaptada precisa de exatamente 3 alternativas`);
+  } else if (brutas.length < 2 || brutas.length > 5) {
+    throw new Error(`${n} use entre 2 e 5 alternativas`);
+  }
+
+  const opcoes = brutas.map((o, i) => {
+    const letra = String.fromCharCode(65 + i);
+    const bruto = String(o || '').trim();
+    if (!_textoPuro(bruto)) throw new Error(`${n} preencha todas as alternativas`);
+    // Alternativa em HTML (editor do admin) fica como veio, igual ao PUT /questoes.
+    // Texto simples segue o padrão do sistema ("A) texto").
+    if (/<[a-z][\s\S]*>/i.test(bruto)) return bruto;
+    return `${letra}) ${bruto.replace(new RegExp(`^${letra}\\)\\s*`, 'i'), '')}`;
+  });
+
+  if (q.respostaCorreta === null || q.respostaCorreta === undefined || q.respostaCorreta === '') {
+    throw new Error(`${n} marque a alternativa correta`);
+  }
+  const respostaCorreta = Number(q.respostaCorreta);
+  if (!Number.isInteger(respostaCorreta) || respostaCorreta < 0 || respostaCorreta >= opcoes.length) {
+    throw new Error(`${n} marque a alternativa correta`);
+  }
+
+  const valor = Math.max(0.1, Number(q.valor) || 1);
+
+  const questao = {
+    tipo: 'multipla_escolha',
+    pergunta,
+    opcoes,
+    respostaCorreta,
+    valor,
+    explicacao,
+    dificuldade: dificuldadeQuestao,
+    ...extras
+  };
+
+  // Texto-base do ENEM: o editor do professor exige (valida no front); o editor do admin
+  // não tem esse campo e o texto vai direto no enunciado, então aqui é opcional.
+  const contexto = String(q.contexto || '').trim();
+  if (tipoProva === 'enem' && _textoPuro(contexto)) {
+    if (SCHEMA_TEM_CONTEXTO) questao.contexto = contexto;
+    else questao.pergunta = `${contexto}\n\n${pergunta}`;
+  }
+
+  return questao;
+}
+
+// ============================================================================
+// POST /api/turmas/:id/prova-manual - Criar prova MANUAL (sem IA)
+// ============================================================================
+// Recebe as questões já prontas do editor "Montar manualmente" e cria uma
+// Prova em RASCUNHO para cada turma de turmasIds (mesmas questões em todas).
+// A publicação (e a notificação dos alunos) é feita depois, pelo
+// POST /api/professor/provas/:id/publicar — por isso aqui NÃO notificamos.
+//
+// ⚠️ Erros de turma/permissão NÃO usam 404: o front interpreta qualquer 404
+//    como "rota inexistente no servidor".
+// ============================================================================
+router.post('/:id/prova-manual', authenticateTokenLocal, async (req, res) => {
+  try {
+    if (!Prova || !Turma) {
+      return res.status(500).json({ success: false, error: 'Models de Prova/Turma indisponíveis no servidor' });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'Identificador de turma inválido' });
+    }
+
+    const isAdmin = req.userRole === 'admin' || req.userRole === 'super_admin';
+
+    const {
+      titulo,
+      conteudo,
+      tipoProva: tipoProvaBody = 'simples',
+      dificuldade: dificuldadeBody = 'media',
+      periodo,
+      adaptada,
+      dataLimite,
+      horarioInicio,
+      horarioTermino,
+      recursosAcessibilidade,
+      professorId,
+      questoes
+    } = req.body;
+
+    // ---------- campos básicos ----------
+    const tituloLimpo = String(titulo || '').trim();
+    if (!tituloLimpo) {
+      return res.status(400).json({ success: false, error: 'Digite o título da prova' });
+    }
+    const conteudoLimpo = String(conteudo || '').trim() || tituloLimpo;
+
+    const tipoProva = ['simples', 'enem', 'adaptada'].includes(tipoProvaBody) ? tipoProvaBody : 'simples';
+    const ehAdaptada = tipoProva === 'adaptada' || adaptada === true;
+    const numAlternativas = ehAdaptada ? 3 : 5;
+    const dificuldade = ['facil', 'media', 'dificil'].includes(dificuldadeBody) ? dificuldadeBody : 'media';
+
+    if (!['1', '2', '3', '4'].includes(String(periodo))) {
+      return res.status(400).json({ success: false, error: 'Selecione o período letivo' });
+    }
+
+    // ---------- horários ----------
+    if (!horarioInicio || !horarioTermino) {
+      return res.status(400).json({ success: false, error: 'Horário de início e término são obrigatórios' });
+    }
+    const timeRegex = /^([01]?[0-9]|2[0-3]):[0-5][0-9]$/;
+    if (!timeRegex.test(horarioInicio) || !timeRegex.test(horarioTermino)) {
+      return res.status(400).json({ success: false, error: 'Formato de horário inválido. Use HH:mm (ex: 08:30)' });
+    }
+    const [h1, m1] = horarioInicio.split(':').map(Number);
+    const [h2, m2] = horarioTermino.split(':').map(Number);
+    const duracaoMinutos = (h2 * 60 + m2) - (h1 * 60 + m1);
+    if (duracaoMinutos <= 0) {
+      return res.status(400).json({ success: false, error: 'Horário de término deve ser depois do horário de início' });
+    }
+
+    let dataLimiteDate = null;
+    if (dataLimite) {
+      dataLimiteDate = new Date(dataLimite);
+      if (isNaN(dataLimiteDate.getTime())) {
+        return res.status(400).json({ success: false, error: 'Data limite inválida' });
+      }
+    }
+
+    // ---------- limites configurados pelo admin ----------
+    const [configTempoMax, configTempoMin, configQuestoesMin, configQuestoesMax] = await Promise.all([
+      Config ? Config.findOne({ chave: 'provas.tempoMaximo' }) : null,
+      Config ? Config.findOne({ chave: 'provas.tempoMinimo' }) : null,
+      Config ? Config.findOne({ chave: 'provas.questoesMinimas' }) : null,
+      Config ? Config.findOne({ chave: 'provas.questoesMaximas' }) : null
+    ]);
+
+    const tempoMaximo = configTempoMax?.valor || 240;
+    const tempoMinimo = configTempoMin?.valor || 10;
+    // No modo manual o mínimo só vale se o admin configurou (o editor aceita 1+ questão)
+    const questoesMinimas = configQuestoesMin?.valor || 1;
+    const questoesMaximas = Math.min(configQuestoesMax?.valor || 50, 50); // schema: max 50
+
+    if (duracaoMinutos < tempoMinimo) {
+      return res.status(400).json({ success: false, error: `A prova deve ter no mínimo ${tempoMinimo} minutos de duração` });
+    }
+    if (duracaoMinutos > tempoMaximo) {
+      return res.status(400).json({ success: false, error: `A prova não pode ter mais que ${tempoMaximo} minutos` });
+    }
+
+    // ---------- questões ----------
+    if (!Array.isArray(questoes) || questoes.length === 0) {
+      return res.status(400).json({ success: false, error: 'Adicione pelo menos uma questão' });
+    }
+    if (questoes.length < questoesMinimas) {
+      return res.status(400).json({ success: false, error: `A prova deve ter no mínimo ${questoesMinimas} questões` });
+    }
+    if (questoes.length > questoesMaximas) {
+      return res.status(400).json({ success: false, error: `A prova não pode ter mais que ${questoesMaximas} questões` });
+    }
+
+    let questoesValidadas;
+    try {
+      questoesValidadas = questoes.map((q, i) =>
+        normalizarQuestaoManual(q, i, { tipoProva, numAlternativas, dificuldade })
+      );
+    } catch (validacaoError) {
+      return res.status(400).json({ success: false, error: validacaoError.message });
+    }
+
+    const totalDiscursivas = questoesValidadas.filter(q => q.tipo === 'discursiva').length;
+    const temDiscursivas = totalDiscursivas > 0;
+
+    // ---------- turmas destino ----------
+    let turmasIds = req.body.turmasIds;
+    if (typeof turmasIds === 'string') {
+      try { turmasIds = JSON.parse(turmasIds); } catch (_) { turmasIds = null; }
+    }
+    if (!Array.isArray(turmasIds) || turmasIds.length === 0) turmasIds = [req.params.id];
+
+    turmasIds = [...new Set(turmasIds.map(String).filter(id => mongoose.Types.ObjectId.isValid(id)))];
+    if (!turmasIds.includes(String(req.params.id))) turmasIds.unshift(String(req.params.id));
+
+    const turmasDestino = await Turma.find({ _id: { $in: turmasIds } }).lean();
+
+    if (turmasDestino.length === 0) {
+      return res.status(400).json({ success: false, error: 'Nenhuma turma válida encontrada para criar a prova' });
+    }
+
+    if (!isAdmin) {
+      for (const t of turmasDestino) {
+        if (!professorTemAcessoATurma(t, req.userId)) {
+          return res.status(403).json({
+            success: false,
+            error: `Você não tem permissão para criar prova na turma "${t.nome}"`
+          });
+        }
+      }
+    }
+
+    const turmasOrdenadas = turmasIds
+      .map(id => turmasDestino.find(t => String(t._id) === id))
+      .filter(Boolean);
+
+    const falhasPorTurma = turmasIds
+      .filter(id => !turmasDestino.some(t => String(t._id) === id))
+      .map(id => ({ turmaId: id, turmaNome: id, erro: 'Turma não encontrada' }));
+
+    // ---------- professor responsável ----------
+    let professorDaProva;
+    if (isAdmin) {
+      if (!professorId) {
+        return res.status(400).json({ success: false, error: 'Selecione um professor responsável pela prova' });
+      }
+      const professorExiste = await User.findById(professorId).select('_id');
+      if (!professorExiste) {
+        return res.status(400).json({ success: false, error: 'Professor selecionado não encontrado no sistema' });
+      }
+      professorDaProva = professorId;
+    } else {
+      professorDaProva = req.userId;
+    }
+
+    // ---------- alunos por turma ----------
+    const alunosPorTurma = new Map();
+    let totalAlvoGeral = 0;
+    for (const t of turmasOrdenadas) {
+      const filtro = { role: 'aluno', _id: { $in: t.alunos || [] } };
+      if (ehAdaptada) filtro.precisaAcessibilidade = true;
+      const alunos = await User.find(filtro).select('_id');
+      alunosPorTurma.set(String(t._id), alunos);
+      totalAlvoGeral += alunos.length;
+    }
+
+    if (ehAdaptada && totalAlvoGeral === 0) {
+      return res.status(400).json({
+        success: false,
+        error: '❌ Não há alunos com necessidades de acessibilidade nas turmas selecionadas.',
+        detalhes: 'Crie uma turma com alunos que selecionaram "Sim" no campo de acessibilidade do cadastro.'
+      });
+    }
+
+    const recursos = ehAdaptada
+      ? (Array.isArray(recursosAcessibilidade) && recursosAcessibilidade.length
+          ? recursosAcessibilidade.filter(r => RECURSOS_ACESSIBILIDADE_VALIDOS.includes(r))
+          : ['fonte_ampliada', 'alto_contraste', 'leitor_tela', 'tempo_adicional'])
+      : [];
+
+    logger.info(`✍️ Prova manual: professor ${req.userId}, tipo ${tipoProva}, ${questoesValidadas.length} questão(ões) (${totalDiscursivas} discursiva(s)), ${turmasOrdenadas.length} turma(s)`);
+
+    // ---------- cria uma Prova por turma (mesmas questões) ----------
+    const provasCriadas = [];
+
+    for (const t of turmasOrdenadas) {
+      try {
+        const alunos = alunosPorTurma.get(String(t._id)) || [];
+
+        const prova = new Prova({
+          userId: professorDaProva,
+          turmaId: t._id,
+          eixo: t.eixo,
+          disciplina: t.disciplina,
+          titulo: tituloLimpo,
+          conteudo: conteudoLimpo,
+          tipoProva,
+          periodo: String(periodo),
+          adaptada: ehAdaptada,
+          alternativas: numAlternativas,
+          questoes: questoesValidadas.map(q => ({ ...q })),
+          quantidadeQuestoes: questoesValidadas.length,
+          dificuldade,
+          dataLimite: dataLimiteDate,
+          horarioInicio,
+          horarioTermino,
+          duracaoMinutos,
+          status: 'rascunho',
+          publicada: false,
+          alunosAtribuidos: alunos.map(a => a._id),
+          totalAlunosAlvo: alunos.length,
+          alunosComAcessibilidade: ehAdaptada ? alunos.length : 0,
+          recursosAcessibilidade: recursos,
+          fonteGeracao: 'manual',
+          temDiscursivas,
+          permiteDiscursivas: temDiscursivas,
+          mixQuestoes: temDiscursivas
+            ? { discursiva: totalDiscursivas, multiplaEscolha: questoesValidadas.length - totalDiscursivas }
+            : null
+        });
+
+        await prova.save();
+        await Turma.updateOne({ _id: t._id }, { $push: { provas: prova._id } });
+
+        provasCriadas.push({ prova, turma: t });
+        logger.info(`✅ Prova manual ${prova._id} criada para turma "${t.nome}" (${alunos.length} alunos)`);
+      } catch (err) {
+        logger.error(`❌ Falha ao criar prova manual para turma ${t._id} (${t.nome}):`, err.message);
+        falhasPorTurma.push({ turmaId: t._id, turmaNome: t.nome, erro: err.message });
+      }
+    }
+
+    if (provasCriadas.length === 0) {
+      return res.status(500).json({
+        success: false,
+        error: 'Nenhuma prova pôde ser criada nas turmas selecionadas',
+        falhas: falhasPorTurma
+      });
+    }
+
+    // ---------- resposta (mesmo formato do prova-v2) ----------
+    const provaPrincipal = provasCriadas[0].prova;
+
+    let mensagem = `✅ Prova criada manualmente para ${provasCriadas.length} turma(s) como rascunho.`;
+    if (temDiscursivas) mensagem += ` ✍️ ${totalDiscursivas} questão(ões) discursiva(s) incluída(s).`;
+    if (falhasPorTurma.length > 0) mensagem += ` ⚠️ ${falhasPorTurma.length} turma(s) falharam.`;
+
+    res.json({
+      success: true,
+      provaId: provaPrincipal._id,
+      codigo: provaPrincipal.codigo,
+      mensagem,
+      prova: {
+        id: provaPrincipal._id,
+        titulo: provaPrincipal.titulo,
+        codigo: provaPrincipal.codigo,
+        tipoProva: provaPrincipal.tipoProva,
+        temDiscursivas,
+        totalDiscursivas,
+        adaptada: provaPrincipal.adaptada,
+        alternativas: provaPrincipal.alternativas,
+        quantidadeQuestoes: provaPrincipal.quantidadeQuestoes,
+        dataLimite: provaPrincipal.dataLimite,
+        dificuldade: provaPrincipal.dificuldade,
+        fonteGeracao: provaPrincipal.fonteGeracao,
+        totalAlunosAlvo: provaPrincipal.totalAlunosAlvo,
+        alunosComAcessibilidade: provaPrincipal.alunosComAcessibilidade,
+        professorId: professorDaProva
+      },
+      questoes: provaPrincipal.questoes,
+      provas: provasCriadas.map(({ prova, turma: t }) => ({
+        id: prova._id,
+        turmaId: t._id,
+        turmaNome: t.nome,
+        titulo: prova.titulo,
+        codigo: prova.codigo,
+        quantidadeQuestoes: prova.quantidadeQuestoes,
+        temDiscursivas: prova.temDiscursivas,
+        totalDiscursivas
+      })),
+      falhas: falhasPorTurma
+    });
+
+  } catch (error) {
+    logger.error('❌ Erro geral ao criar prova manual:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Erro ao criar prova manual: ' + error.message
     });
   }
 });

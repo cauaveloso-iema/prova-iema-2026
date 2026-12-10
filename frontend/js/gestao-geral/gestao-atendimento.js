@@ -10,6 +10,14 @@
 // ============================================
 // ESTADO DO MÓDULO
 // ============================================
+// 📎 Carrega o painel de documentos anexados
+if (!window.AnexosAtendimento) {
+  const s = document.createElement('script');
+  s.src = 'js/anexos-atendimentos.js';
+  s.onerror = () => console.error('❌ Não foi possível carregar ' + s.src + ' (confira o nome/caminho do arquivo)');
+  document.head.appendChild(s);
+}
+
 const atendimentoState = {
   modoBusca: 'automatico',
   scanner: null,
@@ -484,6 +492,7 @@ function mostrarFormAtendimento() {
   if (blocoAluno) { blocoAluno.style.display = 'none'; blocoAluno.innerHTML = ''; }
 
   atualizarUIPorTipoAtendimento();
+  window.AnexosAtendimento?.iniciarFormulario(safeGetAtendimento('atendimentoAlunoNome')?.textContent || '');
   setTimeout(() => safeGetAtendimento('atendimentoData')?.focus(), 100);
 }
 
@@ -671,6 +680,7 @@ async function registrarAtendimento() {
     limparSessaoResponsavelAtendimento(true);
     limparSessaoAlunoAtendimento(true);
 
+    await window.AnexosAtendimento?.vincular(d.atendimento.id);
     notificar(`✅ ${d.message}`, 'success');
 
     const imprimir = await confirm('Deseja IMPRIMIR agora?');
@@ -2264,6 +2274,8 @@ async function verAtendimento(id) {
       </div>`;
 
     document.body.insertAdjacentHTML('beforeend', modalHtml);
+    const corpoVer = safeGetAtendimento('modalVerAtendimento').querySelector('.modal-body');
+    window.AnexosAtendimento?.montar(corpoVer, a.id, { alunoNome: a.alunoNome });
     new bootstrap.Modal(safeGetAtendimento('modalVerAtendimento')).show();
 
   } catch (e) {
@@ -2713,6 +2725,9 @@ async function abrirEditarAtendimento(id) {
       </div>`;
 
     document.body.insertAdjacentHTML('beforeend', modalHtml);
+    // 📎 Documentos anexados (anexar, visualizar, imprimir e excluir) dentro da edição
+    const corpoEdicao = safeGetAtendimento('modalEditarAtendimento').querySelector('.modal-body');
+    window.AnexosAtendimento?.montar(corpoEdicao, a.id, { alunoNome: a.alunoNome });
     new bootstrap.Modal(safeGetAtendimento('modalEditarAtendimento')).show();
   } catch (e) {
     console.error(e);
