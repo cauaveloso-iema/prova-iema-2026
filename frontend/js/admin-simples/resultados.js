@@ -1362,9 +1362,6 @@ window.__adminSimplesMixins['resultados'] = {
                 hour: '2-digit', minute: '2-digit'
             }) : 'Data não disponível';
 
-            const percentual = resultado.total > 0
-                ? ((resultado.acertos / resultado.total) * 100).toFixed(1)
-                : '0.0';
 
             // Status
             let statusClass = '', statusText = '', statusColor = '', statusIcon = '';
@@ -1392,6 +1389,18 @@ window.__adminSimplesMixins['resultados'] = {
             const detalhes = resultado.resultadoDetalhado || [];
             const questoesMC = detalhes.filter(d => !this.rdEhDiscursiva(d));
             const questoesDisc = await this.rdObterDiscursivas(resultado);
+
+            // 🆕 Contagens reais (MC pelo detalhe; discursivas pelas correções)
+            const mcTotal = questoesMC.length || (questoesDisc.length ? 0 : (resultado.total || 0));
+            const mcAcertos = questoesMC.length
+                ? questoesMC.filter(q => q.correto === true).length
+                : (questoesDisc.length ? 0 : (resultado.acertos || 0));
+            const percentual = mcTotal > 0 ? ((mcAcertos / mcTotal) * 100).toFixed(1) : '0.0';
+            const discCorrigidas = questoesDisc.filter(d => d.corrigida === true).length;
+            const discPendentesVer = questoesDisc.filter(d => d.corrigida !== true && String(d.respostaTexto || '').trim()).length;
+            const discPtsMax = questoesDisc.reduce((s, d) => s + (Number(d.pontuacaoMaxima) || 10), 0);
+            const discPtsObtidos = questoesDisc.reduce((s, d) => s + (d.corrigida ? (Number(d.pontuacaoObtida) || 0) : 0), 0);
+            const fmtPts = (n) => (Math.round(n * 10) / 10).toString().replace('.', ',');
             const temDiscursivas = questoesDisc.length > 0;
 
             const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1420,13 +1429,13 @@ window.__adminSimplesMixins['resultados'] = {
                                             ${correto ? '✓ Correta' : '✗ Incorreta'}
                                         </span>
                                     </div>
-                                    <p style="margin: 6px 0; font-size: 14px; color: #374151; line-height: 1.5;">${esc(q.pergunta)}</p>
+                                    <div style="margin: 6px 0; font-size: 14px; color: #374151; line-height: 1.5;">${this.rdHtmlRico(q.pergunta)}</div>
                                     <div style="margin-top: 8px; font-size: 13px;">
                                         <p style="margin: 3px 0;"><strong>Resposta do aluno:</strong> <span style="color: ${correto ? '#059669' : '#dc2626'};">${esc(respostaAluno)}</span></p>
                                         <p style="margin: 3px 0;"><strong>Correta:</strong> <span style="color: #059669;">${esc(letraCorreta)}</span></p>
                                         ${q.explicacao ? `
                                             <div style="margin-top: 8px; padding: 8px 10px; background: #f8fafc; border-radius: 6px; color: #4b5563; font-size: 12px;">
-                                                <i class="fas fa-lightbulb" style="color: #f59e0b;"></i> ${esc(q.explicacao)}
+                                                <i class="fas fa-lightbulb" style="color: #f59e0b;"></i> ${this.rdHtmlRico(q.explicacao)}
                                             </div>
                                         ` : ''}
                                     </div>
@@ -1488,7 +1497,7 @@ window.__adminSimplesMixins['resultados'] = {
                                         </div>
                                     </div>
 
-                                    <p style="margin: 6px 0 12px; font-size: 14px; color: #374151; line-height: 1.5; font-weight: 500;">${esc(q.pergunta)}</p>
+                                    <div style="margin: 6px 0 12px; font-size: 14px; color: #374151; line-height: 1.5; font-weight: 500;">${this.rdHtmlRico(q.pergunta)}</div>
 
                                     <div style="margin-top: 10px;">
                                         <div style="font-size: 12px; font-weight: 600; color: #6b7280; margin-bottom: 6px;">
@@ -1505,7 +1514,7 @@ window.__adminSimplesMixins['resultados'] = {
                                                 <i class="fas fa-check-double"></i> Ver gabarito esperado
                                             </summary>
                                             <div style="margin-top: 8px; padding: 12px; background: #eff6ff; border-radius: 8px; border: 1px solid #bfdbfe; font-size: 13px; color: #1e3a8a; line-height: 1.6;">
-                                                ${esc(q.respostaEsperada)}
+                                                ${this.rdHtmlRico(q.respostaEsperada)}
                                             </div>
                                         </details>
                                     ` : ''}
@@ -1588,7 +1597,7 @@ window.__adminSimplesMixins['resultados'] = {
                     </div>
 
                     <!-- Cards de nota -->
-                    <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 20px;">
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 15px; margin-bottom: 20px;">
                         <div style="text-align: center; background: #f8fafc; padding: 20px; border-radius: 12px; border: 1px solid #e2e8f0;">
                             <div style="font-size: 32px; font-weight: 700; color: ${notaVisivel ? (resultado.nota >= 7 ? '#10b981' : '#ef4444') : '#94a3b8'};">
                                 ${notaVisivel ? Number(resultado.nota).toFixed(2) : '-'}
@@ -1596,9 +1605,15 @@ window.__adminSimplesMixins['resultados'] = {
                             <div style="font-size: 12px; color: #64748b; margin-top: 5px;">Nota Final</div>
                         </div>
                         <div style="text-align: center; background: #f8fafc; padding: 20px; border-radius: 12px; border: 1px solid #e2e8f0;">
-                            <div style="font-size: 32px; font-weight: 700; color: #1e293b;">${resultado.acertos || 0}/${resultado.total || 0}</div>
+                            <div style="font-size: 32px; font-weight: 700; color: #1e293b;">${mcAcertos}/${mcTotal}</div>
                             <div style="font-size: 12px; color: #64748b; margin-top: 5px;">Acertos MC • ${percentual}%</div>
                         </div>
+                        ${temDiscursivas ? `
+                        <div style="text-align: center; background: #fffbeb; padding: 20px; border-radius: 12px; border: 1px solid #fde68a;">
+                            <div style="font-size: 32px; font-weight: 700; color: #92400e;">${discCorrigidas}/${questoesDisc.length}</div>
+                            <div style="font-size: 12px; color: #92400e; margin-top: 5px;">Discursivas corrigidas • ${fmtPts(discPtsObtidos)}/${fmtPts(discPtsMax)} pts</div>
+                        </div>
+                        ` : ''}
                         <div style="text-align: center; background: #f8fafc; padding: 20px; border-radius: 12px; border: 1px solid #e2e8f0;">
                             <div style="font-size: 32px; font-weight: 700; color: #1e293b;">${resultado.tempoGasto ? Math.round(resultado.tempoGasto) : 0}</div>
                             <div style="font-size: 12px; color: #64748b; margin-top: 5px;">Tempo (min)</div>
@@ -1609,7 +1624,9 @@ window.__adminSimplesMixins['resultados'] = {
                         <div style="background: #fffbeb; border-left: 4px solid #f59e0b; border-radius: 8px; padding: 12px 14px; margin-bottom: 20px;">
                             <div style="display: flex; align-items: center; gap: 8px; color: #92400e; font-size: 13px;">
                                 <i class="fas fa-pen-fancy"></i>
-                                <strong>Esta prova contém ${questoesDisc.length} questão(ões) discursiva(s)</strong> que requerem correção manual.
+                                ${discPendentesVer > 0
+                                    ? `<span><strong>${discPendentesVer} de ${questoesDisc.length} discursiva(s) aguardando correção manual.</strong></span>`
+                                    : `<span><strong>Todas as ${questoesDisc.length} discursiva(s) corrigidas:</strong> ${fmtPts(discPtsObtidos)} de ${fmtPts(discPtsMax)} pts.</span>`}
                             </div>
                         </div>
                     ` : ''}
@@ -1647,6 +1664,32 @@ window.__adminSimplesMixins['resultados'] = {
     // (GET /api/admin/resultados/:provaId/aluno/:alunoId/discursivas), que monta
     // tudo a partir das questões da prova + respostas + correções salvas.
     // ============================================================================
+    // 🆕 Renderiza enunciado/gabarito vindos do editor rico (HTML) com segurança.
+    // Texto puro é escapado; HTML passa por uma limpeza (sem scripts/eventos).
+    rdHtmlRico(valor) {
+        const s = String(valor ?? '');
+        if (!/<[a-z][\s\S]*>/i.test(s)) {
+            return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+        }
+        const tpl = document.createElement('template');
+        tpl.innerHTML = s;
+        const proibidas = ['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'LINK', 'META', 'FORM', 'INPUT', 'BUTTON', 'TEXTAREA', 'SELECT'];
+        tpl.content.querySelectorAll('*').forEach(el => {
+            if (proibidas.includes(el.tagName)) { el.remove(); return; }
+            [...el.attributes].forEach(a => {
+                const n = a.name.toLowerCase();
+                const v = String(a.value || '').trim().toLowerCase();
+                if (n.startsWith('on') ||
+                    ((n === 'href' || n === 'src' || n === 'xlink:href') && v.startsWith('javascript:')) ||
+                    (n === 'style' && /expression|javascript:/.test(v))) {
+                    el.removeAttribute(a.name);
+                }
+            });
+            if (el.tagName === 'IMG') { el.style.maxWidth = '100%'; el.style.height = 'auto'; }
+        });
+        return tpl.innerHTML;
+    },
+
     rdEhDiscursiva(d) {
         if (!d) return false;
         if (d.tipo === 'discursiva') return true;
@@ -1741,13 +1784,13 @@ window.__adminSimplesMixins['resultados'] = {
                             <span style="background:#e0e7ff;color:#1e3a8a;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;">Vale ${max} pts</span>
                         </div>
                     </div>
-                    <p style="margin:4px 0 10px;font-size:14px;color:#374151;line-height:1.5;font-weight:500;">${esc(d.pergunta)}</p>
+                    <div style="margin:4px 0 10px;font-size:14px;color:#374151;line-height:1.5;font-weight:500;">${this.rdHtmlRico(d.pergunta)}</div>
                     <div style="font-size:12px;font-weight:600;color:#6b7280;margin-bottom:4px;"><i class="fas fa-user-edit"></i> Resposta do aluno:</div>
                     <div style="background:${temResposta ? 'white' : '#f9fafb'};padding:10px 12px;border-radius:8px;border:1px solid #e5e7eb;min-height:50px;font-size:13px;color:${temResposta ? '#1f2937' : '#9ca3af'};line-height:1.6;white-space:pre-wrap;word-break:break-word;${temResposta ? '' : 'font-style:italic;'}">${temResposta ? esc(texto) : '⚠️ Não respondida'}</div>
                     ${d.respostaEsperada ? `
                         <details style="margin-top:10px;">
                             <summary style="cursor:pointer;color:#1e3a8a;font-weight:600;font-size:12px;"><i class="fas fa-check-double"></i> Ver gabarito esperado</summary>
-                            <div style="margin-top:6px;padding:10px;background:#eff6ff;border-radius:8px;border:1px solid #bfdbfe;font-size:13px;color:#1e3a8a;line-height:1.6;white-space:pre-wrap;">${esc(d.respostaEsperada)}</div>
+                            <div style="margin-top:6px;padding:10px;background:#eff6ff;border-radius:8px;border:1px solid #bfdbfe;font-size:13px;color:#1e3a8a;line-height:1.6;">${this.rdHtmlRico(d.respostaEsperada)}</div>
                         </details>
                     ` : ''}
                     <div style="display:grid;grid-template-columns:140px 1fr;gap:10px;margin-top:12px;">
@@ -3360,9 +3403,9 @@ window.__adminSimplesMixins['resultados'] = {
                             </div>
                         </div>
 
-                        <p style="margin:6px 0 12px;font-size:14px;color:#374151;line-height:1.5;font-weight:500;">
-                            ${esc(d.pergunta)}
-                        </p>
+                        <div style="margin:6px 0 12px;font-size:14px;color:#374151;line-height:1.5;font-weight:500;">
+                            ${this.rdHtmlRico(d.pergunta)}
+                        </div>
 
                         <div style="font-size:12px;font-weight:600;color:#6b7280;margin-bottom:6px;">
                             <i class="fas fa-user-edit"></i> Resposta do aluno:
@@ -3383,7 +3426,7 @@ window.__adminSimplesMixins['resultados'] = {
                                     <i class="fas fa-check-double"></i> Ver gabarito esperado
                                 </summary>
                                 <div style="margin-top:8px;padding:12px;background:#eff6ff;border-radius:8px;border:1px solid #bfdbfe;font-size:13px;color:#1e3a8a;line-height:1.6;">
-                                    ${esc(d.respostaEsperada)}
+                                    ${this.rdHtmlRico(d.respostaEsperada)}
                                 </div>
                             </details>
                         ` : ''}

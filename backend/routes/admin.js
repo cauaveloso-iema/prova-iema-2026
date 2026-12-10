@@ -86,17 +86,59 @@ function valorDaQuestao(q) {
 // respostas do aluno + correcoesDiscursivas (mesma lógica da rota GET de
 // discursivas). As entradas de múltipla escolha ficam como estão.
 // ============================================================================
+function normalizarRespostaMC(respostaAluno) {
+  if (respostaAluno == null || respostaAluno === '') return null;
+  if (typeof respostaAluno === 'number') return respostaAluno;
+  const s = String(respostaAluno).trim().toUpperCase();
+  if (/^[A-Z]$/.test(s)) return s.charCodeAt(0) - 65;
+  const n = parseInt(s, 10);
+  return isNaN(n) ? null : n;
+}
+
 function montarDetalhadoComDiscursivas(doc, prova) {
   const detalhes = Array.isArray(doc && doc.resultadoDetalhado)
     ? doc.resultadoDetalhado.map(d => ({ ...d }))
     : [];
   const questoes = prova && Array.isArray(prova.questoes) ? prova.questoes : [];
-  if (!questoes.some(q => q && q.tipo === 'discursiva')) return detalhes;
+  if (!questoes.length) return detalhes;
 
   const respostasArr = Array.isArray(doc.respostas)
     ? doc.respostas
     : (doc.respostas && typeof doc.respostas === 'object' ? Object.values(doc.respostas) : []);
   const correcoes = Array.isArray(doc.correcoesDiscursivas) ? doc.correcoesDiscursivas : [];
+
+  const acharPos = (q, idx) => {
+    let p = q && q._id
+      ? detalhes.findIndex(d => d && d.questaoId && String(d.questaoId) === String(q._id))
+      : -1;
+    if (p < 0) p = detalhes.findIndex(d => d && Number(d.questaoNumero) === idx + 1);
+    return p;
+  };
+
+  // 🆕 Múltipla escolha: completa entradas ausentes a partir das respostas
+  questoes.forEach((q, idx) => {
+    if (!q || q.tipo === 'discursiva') return;
+    const pos = acharPos(q, idx);
+    if (pos >= 0) {
+      if (!detalhes[pos].tipo) detalhes[pos].tipo = 'multipla_escolha';
+      if (detalhes[pos].questaoNumero == null) detalhes[pos].questaoNumero = idx + 1;
+      return;
+    }
+    if (!respostasArr.length) return; // sem respostas (ex.: nota manual) — não inventa
+    const respostaAluno = respostasArr[idx];
+    const idxAluno = normalizarRespostaMC(respostaAluno);
+    detalhes.push({
+      questaoId: q._id,
+      questaoNumero: idx + 1,
+      tipo: 'multipla_escolha',
+      pergunta: q.pergunta || '',
+      opcoes: q.opcoes || [],
+      respostaAluno: respostaAluno != null && respostaAluno !== '' ? respostaAluno : null,
+      respostaCorreta: q.respostaCorreta,
+      correto: idxAluno !== null && idxAluno === Number(q.respostaCorreta),
+      explicacao: q.explicacao || ''
+    });
+  });
 
   questoes.forEach((q, idx) => {
     if (!q || q.tipo !== 'discursiva') return;
