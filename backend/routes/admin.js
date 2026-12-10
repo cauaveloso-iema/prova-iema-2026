@@ -81,6 +81,73 @@ function valorDaQuestao(q) {
 }
 
 // ============================================================================
+// 🆕 HELPER — garante as discursivas no resultadoDetalhado
+// Reconstrói as entradas discursivas a partir das questões da prova +
+// respostas do aluno + correcoesDiscursivas (mesma lógica da rota GET de
+// discursivas). As entradas de múltipla escolha ficam como estão.
+// ============================================================================
+function montarDetalhadoComDiscursivas(doc, prova) {
+  const detalhes = Array.isArray(doc && doc.resultadoDetalhado)
+    ? doc.resultadoDetalhado.map(d => ({ ...d }))
+    : [];
+  const questoes = prova && Array.isArray(prova.questoes) ? prova.questoes : [];
+  if (!questoes.some(q => q && q.tipo === 'discursiva')) return detalhes;
+
+  const respostasArr = Array.isArray(doc.respostas)
+    ? doc.respostas
+    : (doc.respostas && typeof doc.respostas === 'object' ? Object.values(doc.respostas) : []);
+  const correcoes = Array.isArray(doc.correcoesDiscursivas) ? doc.correcoesDiscursivas : [];
+
+  questoes.forEach((q, idx) => {
+    if (!q || q.tipo !== 'discursiva') return;
+
+    let pos = q._id
+      ? detalhes.findIndex(d => d && d.questaoId && String(d.questaoId) === String(q._id))
+      : -1;
+    if (pos < 0) pos = detalhes.findIndex(d => d && Number(d.questaoNumero) === idx + 1);
+    const existente = pos >= 0 ? detalhes[pos] : {};
+
+    const bruta = respostasArr[idx];
+    const textoBruto = typeof bruta === 'string'
+      ? bruta
+      : (bruta && typeof bruta === 'object' ? String(bruta.texto || bruta.resposta || '') : '');
+    const textoSalvo = existente.respostaTexto != null
+      ? String(existente.respostaTexto)
+      : (typeof existente.respostaAluno === 'string' ? existente.respostaAluno : '');
+    const respostaTexto = textoSalvo.trim() ? textoSalvo : textoBruto;
+
+    const correcao = correcoes.find(c => Number(c.questaoIndex) === idx);
+    const corrigidaPelaCorrecao = !!(correcao && typeof correcao.nota === 'number');
+
+    const entrada = {
+      ...existente,
+      questaoId: existente.questaoId || q._id,
+      questaoIndex: idx,
+      questaoNumero: idx + 1,
+      tipo: 'discursiva',
+      pergunta: existente.pergunta || q.pergunta || '',
+      respostaTexto,
+      respostaEsperada: existente.respostaEsperada || q.respostaEsperada || '',
+      palavrasChave: (Array.isArray(existente.palavrasChave) && existente.palavrasChave.length)
+        ? existente.palavrasChave
+        : (q.palavrasChave || []),
+      pontuacaoMaxima: valorDaQuestao(q),
+      pontuacaoObtida: corrigidaPelaCorrecao ? correcao.nota : (existente.pontuacaoObtida ?? null),
+      corrigida: corrigidaPelaCorrecao || existente.corrigida === true,
+      observacaoProfessor: (correcao && correcao.observacao) || existente.observacaoProfessor || ''
+    };
+    delete entrada.opcoes;
+    delete entrada.correto;
+    delete entrada.respostaCorreta;
+
+    if (pos >= 0) detalhes[pos] = entrada;
+    else detalhes.push(entrada);
+  });
+
+  return detalhes.sort((a, b) => (Number(a.questaoNumero) || 0) - (Number(b.questaoNumero) || 0));
+}
+
+// ============================================================================
 // IMPORTAÇÃO DE MODELOS
 // ============================================================================
 
@@ -3764,6 +3831,25 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
       .sort({ dataRealizacao: -1 })
       .lean();
 
+    // 🆕 Questões das provas envolvidas (para montar as discursivas no detalhe)
+    const provasQuestoesMap = new Map();
+    try {
+      const idsProvas = new Set();
+      [...resultados, ...provasRealizadas].forEach(x => {
+        const pid = x.provaId && (x.provaId._id || x.provaId);
+        if (pid && mongoose.Types.ObjectId.isValid(String(pid))) idsProvas.add(String(pid));
+      });
+      if (Prova && idsProvas.size) {
+        const provasQ = await Prova.find({ _id: { $in: [...idsProvas] } })
+          .select('questoes')
+          .lean();
+        provasQ.forEach(p => provasQuestoesMap.set(String(p._id), p));
+      }
+    } catch (e) {
+      logger.warn('⚠️ Não foi possível carregar questões das provas para discursivas:', e.message);
+    }
+    const provaDoDoc = (x) => provasQuestoesMap.get(String(x.provaId && (x.provaId._id || x.provaId)));
+
     const resultadosMap = new Map();
 
     resultados.forEach(r => {
@@ -3803,7 +3889,7 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
         flagViolacao: r.flagViolacao || false,
         tipoNota: 'automatica',
         origem: 'resultado',
-        resultadoDetalhado: r.resultadoDetalhado || [],
+        resultadoDetalhado: montarDetalhadoComDiscursivas(r, provaDoDoc(r)),
         observacoes: r.observacoes || ''
       });
     });
@@ -3872,7 +3958,7 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
           flagViolacao: pr.flagViolacao || false,
           tipoNota,
           origem: 'provaRealizada',
-          resultadoDetalhado: pr.resultadoDetalhado || [],
+          resultadoDetalhado: montarDetalhadoComDiscursivas(pr, provaDoDoc(pr)),
           observacoes: pr.observacoes || ''
         });
       } else {

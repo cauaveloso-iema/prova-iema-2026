@@ -1353,8 +1353,8 @@
 
             // ============ 🆕 SEPARA MC E DISCURSIVAS ============
             const detalhes = resultado.resultadoDetalhado || [];
-            const questoesMC = detalhes.filter(d => d.tipo !== 'discursiva');
-            const questoesDisc = detalhes.filter(d => d.tipo === 'discursiva');
+            const questoesMC = detalhes.filter(d => !this.rdEhDiscursiva(d));
+            const questoesDisc = await this.rdObterDiscursivas(resultado);
             const temDiscursivas = questoesDisc.length > 0;
 
             const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1604,9 +1604,204 @@
             this.openModal();
         },
 
+        // ============================================================================
+        // 🆕 DISCURSIVAS NO OBSERVAR / EDITAR
+        // Junta o que veio em resultadoDetalhado com a rota oficial de discursivas
+        // (GET /api/admin/resultados/:provaId/aluno/:alunoId/discursivas), que monta
+        // tudo a partir das questões da prova + respostas + correções salvas.
+        // ============================================================================
+        rdEhDiscursiva(d) {
+            if (!d) return false;
+            if (d.tipo === 'discursiva') return true;
+            if (d.tipo) return false;
+            const semOpcoes = !(Array.isArray(d.opcoes) && d.opcoes.length);
+            return semOpcoes && d.respostaCorreta === undefined &&
+                (d.respostaTexto !== undefined || d.respostaEsperada !== undefined || d.pontuacaoMaxima !== undefined);
+        },
+
+        async rdObterDiscursivas(resultado) {
+            if (!resultado) return [];
+
+            const doDetalhe = (resultado.resultadoDetalhado || [])
+                .filter(d => this.rdEhDiscursiva(d))
+                .map(d => ({
+                    ...d,
+                    tipo: 'discursiva',
+                    questaoIndex: d.questaoIndex != null ? Number(d.questaoIndex) : (Number(d.questaoNumero) || 1) - 1,
+                    respostaTexto: d.respostaTexto != null
+                        ? String(d.respostaTexto)
+                        : (typeof d.respostaAluno === 'string' ? d.respostaAluno : '')
+                }));
+
+            let lista = doDetalhe;
+            resultado._discResultadoId = resultado.id;
+
+            if (resultado.provaId && resultado.alunoId) {
+                try {
+                    const token = localStorage.getItem('auth_token');
+                    const resp = await fetch(
+                        `/api/admin/resultados/${resultado.provaId}/aluno/${resultado.alunoId}/discursivas`,
+                        { headers: { 'Authorization': `Bearer ${token}` } }
+                    );
+                    const ct = resp.headers.get('content-type') || '';
+                    if (resp.ok && ct.includes('application/json')) {
+                        const data = await resp.json();
+                        if (data.success && Array.isArray(data.discursivas) && data.discursivas.length) {
+                            const mapa = new Map(doDetalhe.map(d => [d.questaoIndex, d]));
+                            lista = data.discursivas.map(api => {
+                                const idx = Number(api.questaoIndex);
+                                const det = mapa.get(idx) || {};
+                                const textoApi = String(api.respostaTexto || '');
+                                return {
+                                    ...det,
+                                    ...api,
+                                    tipo: 'discursiva',
+                                    questaoIndex: idx,
+                                    questaoNumero: api.questaoNumero || idx + 1,
+                                    respostaTexto: textoApi.trim() ? textoApi : (det.respostaTexto || ''),
+                                    corrigida: api.corrigida === true || det.corrigida === true,
+                                    pontuacaoObtida: api.corrigida ? api.pontuacaoObtida : (det.pontuacaoObtida ?? null),
+                                    observacaoProfessor: api.observacaoProfessor || det.observacaoProfessor || ''
+                                };
+                            });
+                            if (data.resultadoId) resultado._discResultadoId = data.resultadoId;
+                        }
+                    }
+                } catch (e) {
+                    console.warn('⚠️ Não foi possível buscar discursivas pela API, usando resultadoDetalhado:', e.message);
+                }
+            }
+
+            return lista.sort((a, b) => a.questaoIndex - b.questaoIndex);
+        },
+
+        rdHtmlEditarDiscursivas(discursivas) {
+            if (!Array.isArray(discursivas) || discursivas.length === 0) return '';
+            const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+            const cards = discursivas.map(d => {
+                const idx = d.questaoIndex;
+                const max = Number(d.pontuacaoMaxima) || 10;
+                const texto = String(d.respostaTexto || '');
+                const temResposta = texto.trim() !== '';
+                const corrigida = d.corrigida === true;
+                const notaAtual = corrigida && d.pontuacaoObtida != null ? d.pontuacaoObtida : '';
+                const obs = d.observacaoProfessor || '';
+                const sugestao = d.sugestaoIA && d.sugestaoIA.pontuacao != null ? d.sugestaoIA.pontuacao : null;
+
+                const badge = !temResposta
+                    ? '<span style="background:#f3f4f6;color:#6b7280;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;"><i class="fas fa-minus-circle"></i> Sem resposta</span>'
+                    : corrigida
+                        ? '<span style="background:#d1fae5;color:#065f46;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;"><i class="fas fa-check-circle"></i> Corrigida</span>'
+                        : '<span style="background:#fef3c7;color:#92400e;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;"><i class="fas fa-clock"></i> Aguardando correção</span>';
+
+                return `
+                    <div style="background:#fffbeb;padding:14px;border-radius:10px;margin-bottom:12px;border-left:4px solid #f59e0b;">
+                        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+                            <strong style="color:#1f2937;">Q${d.questaoNumero || idx + 1}</strong>
+                            <div style="display:flex;gap:6px;align-items:center;">
+                                ${badge}
+                                <span style="background:#e0e7ff;color:#1e3a8a;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;">Vale ${max} pts</span>
+                            </div>
+                        </div>
+                        <p style="margin:4px 0 10px;font-size:14px;color:#374151;line-height:1.5;font-weight:500;">${esc(d.pergunta)}</p>
+                        <div style="font-size:12px;font-weight:600;color:#6b7280;margin-bottom:4px;"><i class="fas fa-user-edit"></i> Resposta do aluno:</div>
+                        <div style="background:${temResposta ? 'white' : '#f9fafb'};padding:10px 12px;border-radius:8px;border:1px solid #e5e7eb;min-height:50px;font-size:13px;color:${temResposta ? '#1f2937' : '#9ca3af'};line-height:1.6;white-space:pre-wrap;word-break:break-word;${temResposta ? '' : 'font-style:italic;'}">${temResposta ? esc(texto) : '⚠️ Não respondida'}</div>
+                        ${d.respostaEsperada ? `
+                            <details style="margin-top:10px;">
+                                <summary style="cursor:pointer;color:#1e3a8a;font-weight:600;font-size:12px;"><i class="fas fa-check-double"></i> Ver gabarito esperado</summary>
+                                <div style="margin-top:6px;padding:10px;background:#eff6ff;border-radius:8px;border:1px solid #bfdbfe;font-size:13px;color:#1e3a8a;line-height:1.6;white-space:pre-wrap;">${esc(d.respostaEsperada)}</div>
+                            </details>
+                        ` : ''}
+                        <div style="display:grid;grid-template-columns:140px 1fr;gap:10px;margin-top:12px;">
+                            <div>
+                                <label style="display:block;margin-bottom:4px;font-weight:600;font-size:12px;">Nota (0 a ${max})</label>
+                                <input type="number" min="0" max="${max}" step="0.1"
+                                    data-edit-disc-index="${idx}" data-max="${max}" data-original="${notaAtual}"
+                                    value="${notaAtual}" placeholder="${sugestao != null ? 'Sugestão: ' + sugestao : 'Pendente'}"
+                                    style="width:100%;padding:8px;border:2px solid #fcd34d;border-radius:8px;">
+                            </div>
+                            <div>
+                                <label style="display:block;margin-bottom:4px;font-weight:600;font-size:12px;">Observação (opcional)</label>
+                                <textarea rows="2" data-edit-disc-obs="${idx}" data-original="${esc(obs)}"
+                                    style="width:100%;padding:8px;border:2px solid #dee2e6;border-radius:8px;">${esc(obs)}</textarea>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            return `
+                <div style="margin-bottom:20px;">
+                    <h4 style="margin:0 0 8px;font-size:15px;color:#92400e;display:flex;align-items:center;gap:8px;">
+                        <i class="fas fa-pen-fancy"></i> Questões Discursivas (${discursivas.length})
+                    </h4>
+                    <p style="margin:0 0 12px;font-size:12px;color:#6b7280;">
+                        Deixe a nota em branco para manter a questão pendente. Ao salvar notas das discursivas, a nota final é recalculada automaticamente (MC + discursivas), a menos que você altere o campo "Nota" acima manualmente.
+                    </p>
+                    ${cards}
+                </div>
+            `;
+        },
+
+        rdColetarCorrecoesEdicao() {
+            const correcoes = [];
+            const inputs = document.querySelectorAll('[data-edit-disc-index]');
+            for (const input of inputs) {
+                const idx = Number(input.dataset.editDiscIndex);
+                const max = Number(input.dataset.max) || 10;
+                const raw = String(input.value ?? '').trim();
+                const obsEl = document.querySelector(`[data-edit-disc-obs="${idx}"]`);
+                const obs = obsEl ? obsEl.value.trim() : '';
+                const obsOriginal = obsEl ? String(obsEl.dataset.original || '').trim() : '';
+
+                if (raw === '') continue; // mantém pendente
+
+                const nota = Number(raw.replace(',', '.'));
+                if (isNaN(nota) || nota < 0 || nota > max) {
+                    return { erro: `Nota da Q${idx + 1} deve estar entre 0 e ${max}` };
+                }
+
+                const original = String(input.dataset.original ?? '').trim();
+                const mudouNota = original === '' || Math.abs(Number(original) - nota) > 0.0001;
+                if (mudouNota || obs !== obsOriginal) {
+                    correcoes.push({ questaoIndex: idx, nota, observacao: obs });
+                }
+            }
+            return { correcoes };
+        },
+
+        async rdEnviarCorrecoes(resultadoId, correcoes) {
+            const token = localStorage.getItem('auth_token');
+            const response = await fetch(`/api/admin/resultados/${resultadoId}/discursivas`, {
+                method: 'PUT',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify({ correcoes })
+            });
+            const ct = response.headers.get('content-type') || '';
+            if (!ct.includes('application/json')) {
+                throw new Error(`Rota de discursivas não encontrada (${response.status})`);
+            }
+            const data = await response.json();
+            if (!response.ok || !data.success) throw new Error(data.error || `Erro ${response.status}`);
+            return data;
+        },
+
         async editarResultado(resultadoId) {
             const resultado = this.resultadosCompletos?.find(r => r.id === resultadoId);
             if (!resultado) return;
+
+            // 🆕 Discursivas (vindas do detalhe + rota oficial de discursivas)
+            const discursivasEdit = await this.rdObterDiscursivas(resultado);
+            this._editOriginais = {
+                total: parseInt(resultado.total || 10),
+                tempo: (Math.round((resultado.tempoGasto || 0) / 60) || 0) * 60,
+                observacoes: resultado.observacoes || ''
+            };
 
             const modalBody = document.getElementById('modalBody');
             modalBody.innerHTML = `
@@ -1621,7 +1816,7 @@
 
                     <div style="margin-bottom: 20px;">
                         <label style="display: block; margin-bottom: 5px; font-weight: 600;">Nota (0-10)</label>
-                        <input type="number" id="editNota" min="0" max="10" step="0.1" value="${resultado.nota || 0}" 
+                        <input type="number" id="editNota" min="0" max="10" step="0.1" value="${resultado.nota || 0}" data-original="${resultado.nota || 0}" 
                             style="width: 100%; padding: 10px; border: 2px solid #dee2e6; border-radius: 8px;">
                     </div>
 
@@ -1647,6 +1842,8 @@
                         <label style="display: block; margin-bottom: 5px; font-weight: 600;">Observações</label>
                         <textarea id="editObservacoes" rows="3" style="width: 100%; padding: 10px; border: 2px solid #dee2e6; border-radius: 8px;">${resultado.observacoes || ''}</textarea>
                     </div>
+
+                    ${this.rdHtmlEditarDiscursivas(discursivasEdit)}
                 </div>
             `;
 
@@ -1736,6 +1933,42 @@
                     return;
                 }
 
+                // 🆕 DISCURSIVAS: salva as notas digitadas no modal (se houver)
+                const coleta = this.rdColetarCorrecoesEdicao();
+                if (coleta.erro) {
+                    this.showToast('❌ ' + coleta.erro, 'error');
+                    return;
+                }
+
+                const notaOriginal = parseFloat(document.getElementById('editNota')?.dataset.original);
+                const notaAlteradaManual = isNaN(notaOriginal) || Math.abs(novaNota - notaOriginal) > 0.001;
+                const orig = this._editOriginais || {};
+                const outrosAlterados = notaAlteradaManual ||
+                    novoTotal !== orig.total ||
+                    novoTempo !== orig.tempo ||
+                    (novasObservacoes || '') !== (orig.observacoes || '');
+
+                let notaParaSalvar = novaNota;
+                let discSalvas = null;
+
+                if (coleta.correcoes.length > 0) {
+                    this.showToast(`💾 Salvando ${coleta.correcoes.length} correção(ões) de discursivas...`, 'info');
+                    discSalvas = await this.rdEnviarCorrecoes(resultado._discResultadoId || resultadoId, coleta.correcoes);
+
+                    // Se o admin não mexeu na nota manualmente, usa a nota recalculada (MC + discursivas)
+                    if (!notaAlteradaManual && discSalvas.notaFinal != null && !isNaN(Number(discSalvas.notaFinal))) {
+                        notaParaSalvar = Number(discSalvas.notaFinal);
+                    }
+
+                    // Só mexeu nas discursivas: não precisa do PUT geral
+                    if (!outrosAlterados) {
+                        this.showToast(`✅ Discursivas salvas! Nota final: ${notaParaSalvar.toFixed(2)}`, 'success');
+                        this.closeModal();
+                        await this.loadResultados();
+                        return;
+                    }
+                }
+
                 // Verificar se é liberação ou edição
                 const tipoAcao = (!resultado.notaLiberada && liberarNota) ? 'liberada' : 'editada';
                 
@@ -1751,8 +1984,8 @@
                         'Authorization': `Bearer ${token}`
                     },
                     body: JSON.stringify({
-                        nota: novaNota,
-                        acertos: novosAcertos,
+                        nota: notaParaSalvar,
+                        acertos: Math.round((notaParaSalvar / 10) * novoTotal),
                         total: novoTotal,
                         tempoGasto: novoTempo,
                         observacoes: novasObservacoes,
@@ -1799,8 +2032,8 @@
                         : '✏️ Resultado Atualizado';
                     
                     const mensagemPush = tipoAcao === 'liberada'
-                        ? `Sua nota em "${provaTitulo}" foi liberada: ${novaNota.toFixed(2)}`
-                        : `Sua nota em "${provaTitulo}" foi atualizada para ${novaNota.toFixed(2)}`;
+                        ? `Sua nota em "${provaTitulo}" foi liberada: ${notaParaSalvar.toFixed(2)}`
+                        : `Sua nota em "${provaTitulo}" foi atualizada para ${notaParaSalvar.toFixed(2)}`;
                     
                     await this.enviarPushParaUsuario(
                         resultado.alunoId,
@@ -1810,7 +2043,7 @@
                             tipo: 'resultado',
                             acao: tipoAcao,
                             provaId: resultado.provaId,
-                            nota: novaNota,
+                            nota: notaParaSalvar,
                             resultadoId: resultadoId
                         }
                     );
@@ -1818,6 +2051,12 @@
 
                 this.showToast('✅ Resultado atualizado com sucesso!', 'success');
                 this.closeModal();
+
+                // 🆕 Se salvou discursivas, recarrega tudo (nota e status mudaram)
+                if (discSalvas) {
+                    await this.loadResultados();
+                    return;
+                }
 
                 // 🔥 ATUALIZAR A TABELA
                 if (typeof this.filtrarTabelaResultados === 'function') {
