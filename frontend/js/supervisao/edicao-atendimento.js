@@ -599,6 +599,16 @@ async function salvarEdicaoAtendimento() {
         return;
     }
 
+    // Reduz as assinaturas (inclusive as que já vieram do banco) antes de enviar,
+    // para o corpo do PUT não passar do limite do servidor (413).
+    if (typeof compactarAssinaturaDataUrl === 'function') {
+        for (const p of __participantesAtendimento) {
+            if (p.assinaturaCapturada) {
+                p.assinaturaCapturada = await compactarAssinaturaDataUrl(p.assinaturaCapturada);
+            }
+        }
+    }
+
     const participantesParaEnvio = __participantesAtendimento.map(p => ({
         _id: p._id || undefined,
         usuarioId: p.usuarioId,
@@ -617,16 +627,23 @@ async function salvarEdicaoAtendimento() {
     const detalhesEnviados = coletarDetalhesEdicao();
 
     try {
+        const corpo = JSON.stringify({
+            tiposTarefa: __tiposSelecionados,
+            descricao, gravidade, prioridade, observacoes,
+            detalhes: detalhesEnviados,
+            participantes: participantesParaEnvio
+        });
+        console.log(`💾 Salvando edição do atendimento (${Math.round(corpo.length / 1024)} KB)`);
+
         const response = await fetch(`/api/supervisao/atendimento/${atendimentoId}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({
-                tiposTarefa: __tiposSelecionados,
-                descricao, gravidade, prioridade, observacoes,
-                detalhes: detalhesEnviados,
-                participantes: participantesParaEnvio
-            })
+            body: corpo
         });
+        if (response.status === 413) {
+            notificar('❌ O atendimento ficou grande demais para o servidor (assinaturas). Avise o suporte técnico.', 'error', 6000);
+            return;
+        }
         const data = await response.json();
 
         if (data.success) {

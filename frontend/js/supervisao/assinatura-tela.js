@@ -308,7 +308,9 @@ async function salvarAssinaturaTela() {
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Salvando...'; }
 
     try {
-        const base64 = telaCanvas.toDataURL('image/png');
+        const base64 = (typeof exportarAssinaturaCompacta === 'function')
+            ? exportarAssinaturaCompacta(telaCanvas)
+            : telaCanvas.toDataURL('image/png');
 
         const response = await fetch(`/api/sessoes-assinatura/${sessaoAssinaturaModo}/assinar`, {
             method: 'PUT',

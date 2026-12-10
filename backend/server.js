@@ -141,6 +141,12 @@ app.set('trust proxy', 1);
 
 // ✅ CORREÇÃO #4: Limite body reduzido de 50MB para 2MB
 // (rotas que precisam de mais declaram parser próprio dentro do router)
+// Atendimentos da Supervisão levam as assinaturas (base64) de todos os
+// participantes no mesmo corpo. Precisam de um limite maior, e o parser tem que
+// vir ANTES do global: se o global rodar primeiro, ele já responde 413 e a
+// requisição nem chega ao router.
+app.use('/api/supervisao/atendimento', express.json({ limit: '10mb' }));
+
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
@@ -2479,6 +2485,39 @@ app.delete('/api/upload/limpar-imagens', authenticateToken, async (req, res) => 
       success: false,
       error: 'Erro na limpeza: ' + error.message
     });
+  }
+});
+
+// ============================================================================
+// ROTA: GERAR QR CODE (links de assinatura — Supervisão, Gestão Geral, AS...)
+// ============================================================================
+// O frontend chama POST /api/qrcode/gerar { url } e espera { success, qrCode }.
+// Só gera QR para links do próprio sistema, para a rota não virar gerador
+// aberto de QR para qualquer endereço.
+app.post('/api/qrcode/gerar', authenticateToken, async (req, res) => {
+  try {
+    const { url } = req.body || {};
+    if (!url || typeof url !== 'string' || url.length > 2000) {
+      return res.status(400).json({ success: false, error: 'URL inválida' });
+    }
+
+    let destino;
+    try { destino = new URL(url); } catch (e) {
+      return res.status(400).json({ success: false, error: 'URL inválida' });
+    }
+    if (!['http:', 'https:'].includes(destino.protocol) || destino.host !== req.get('host')) {
+      return res.status(400).json({ success: false, error: 'URL não pertence ao sistema' });
+    }
+
+    const qrCode = await QRCode.toDataURL(destino.toString(), {
+      errorCorrectionLevel: 'M',
+      margin: 1,
+      width: 300
+    });
+    res.json({ success: true, qrCode });
+  } catch (error) {
+    logger.error('Erro ao gerar QR Code:', error);
+    res.status(500).json({ success: false, error: 'Erro ao gerar QR Code' });
   }
 });
 

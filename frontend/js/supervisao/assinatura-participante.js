@@ -3,6 +3,56 @@
 // ============================================================================
 // PARTICIPANTES — ASSINATURA VIA QR CODE
 // ============================================================================
+// ============================================================================
+// EXPORTAÇÃO COMPACTA DA ASSINATURA
+// ============================================================================
+// O canvas é criado multiplicado pelo devicePixelRatio (2x a 3x no celular),
+// o que deixa o PNG bem maior sem ganho visível. Limita a largura em 600px,
+// mantendo a proporção. Evita o 413 (Content Too Large) ao salvar atendimentos
+// com várias assinaturas.
+function exportarAssinaturaCompacta(canvas, larguraMax = 600) {
+    try {
+        const escala = Math.min(1, larguraMax / canvas.width);
+        if (escala >= 1) return canvas.toDataURL('image/png');
+        const c = document.createElement('canvas');
+        c.width = Math.round(canvas.width * escala);
+        c.height = Math.round(canvas.height * escala);
+        const ctx = c.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(canvas, 0, 0, c.width, c.height);
+        return c.toDataURL('image/png');
+    } catch (e) {
+        return canvas.toDataURL('image/png');
+    }
+}
+
+// Mesma redução para uma assinatura que já está em base64 (ex.: vinda do banco
+// ou de uma sessão assinada pelo link). Se não ficar menor, mantém a original.
+function compactarAssinaturaDataUrl(dataUrl, larguraMax = 600) {
+    return new Promise(resolve => {
+        if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image')) return resolve(dataUrl);
+        const img = new Image();
+        img.onload = () => {
+            try {
+                if (img.naturalWidth <= larguraMax) return resolve(dataUrl);
+                const escala = larguraMax / img.naturalWidth;
+                const c = document.createElement('canvas');
+                c.width = Math.round(img.naturalWidth * escala);
+                c.height = Math.round(img.naturalHeight * escala);
+                const ctx = c.getContext('2d');
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = 'high';
+                ctx.drawImage(img, 0, 0, c.width, c.height);
+                const out = c.toDataURL('image/png');
+                resolve(out.length < dataUrl.length ? out : dataUrl);
+            } catch (e) { resolve(dataUrl); }
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+    });
+}
+
 async function toggleAssinaturaParticipante(participanteId, precisa) {
     const participante = __participantesAtendimento.find(p => p.id === participanteId);
     if (!participante) return;
@@ -462,7 +512,7 @@ async function salvarAssinaturaInlineParticipante(participanteId) {
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Salvando...'; }
 
     try {
-        const base64 = __inlineCanvasStatePart.canvas.toDataURL('image/png');
+        const base64 = exportarAssinaturaCompacta(__inlineCanvasStatePart.canvas);
 
         const response = await fetch(`/api/sessoes-assinatura/${participante.sessaoId}/assinar`, {
             method: 'PUT',
@@ -562,6 +612,10 @@ async function refazerAssinaturaParticipante(participanteId) {
     renderizarEditParticipantes();
     mostrarToastConcluido('✏️ Assinatura apagada. Pode assinar novamente.', 'info');
 }
+
+window.exportarAssinaturaCompacta = exportarAssinaturaCompacta;
+
+window.compactarAssinaturaDataUrl = compactarAssinaturaDataUrl;
 
 window.mostrarCanvasAssinaturaInlineParticipante = mostrarCanvasAssinaturaInlineParticipante;
 
