@@ -195,6 +195,10 @@
                     <br>
                     <small>Estas notas são INDEPENDENTES das notas online e aparecerão separadas para os alunos.</small>
                 </div>
+                <a id="btnIrCorrigirProva" href="corrigir-prova.html" class="btn-liberar-todos" style="display:flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;margin:0 0 15px 0;">
+                    <i class="fas fa-camera"></i>
+                    <span>Corrigir prova impressa (escanear gabarito)</span>
+                </a>
                 <div class="busca-manual-container">
                     <input type="text" id="buscaAlunosManuais" placeholder="🔍 Buscar aluno..." class="busca-manual-input">
                 </div>
@@ -232,6 +236,22 @@
     <script src="js/draggable.js"></script>
 
     <script>
+        // Link direto para a correção da prova impressa, já com a prova selecionada
+        (function () {
+            function ajustarLinkCorrigir() {
+                const p = new URLSearchParams(window.location.search);
+                const provaId = p.get('provaId') || p.get('prova') || p.get('id');
+                const link = document.getElementById('btnIrCorrigirProva');
+                if (!link) return;
+                if (provaId) {
+                    link.href = 'corrigir-prova.html?prova=' + encodeURIComponent(provaId);
+                } else {
+                    link.style.display = 'none';
+                }
+            }
+            document.addEventListener('DOMContentLoaded', ajustarLinkCorrigir);
+        })();
+
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
                 navigator.serviceWorker.register('/sw.js').catch(err => console.log('SW fail:', err));

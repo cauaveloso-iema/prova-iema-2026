@@ -869,9 +869,12 @@ function carregarListaAlunosManuais(alunos) {
                         <label><i class="fas fa-print"></i> Nota Impressa</label>
                         <input type="number" id="notaManual_${aluno.alunoId}" value="${notaManual}" step="0.5" min="0" max="10" placeholder="0 a 10">
                     </div>
-                    <div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
                         <button class="btn-salvar-manual" onclick="salvarNotaManualAluno('${aluno.alunoId}', '${(aluno.alunoNome || '').replace(/'/g, "\\'")}')">
                             <i class="fas fa-save"></i> Salvar
+                        </button>
+                        <button class="btn-salvar-manual" style="background:#0d6efd;" title="Corrigir a prova impressa deste aluno" onclick="abrirCorrecaoAutomatica('${aluno.alunoId}')">
+                            <i class="fas fa-camera"></i> Corrigir
                         </button>
                     </div>
                 </div>
@@ -936,14 +939,16 @@ async function salvarNotaManualAluno(alunoId, alunoNome) {
     }
 }
 
-function abrirCorrecaoAutomatica() {
+function abrirCorrecaoAutomatica(alunoId) {
     const urlParams = new URLSearchParams(window.location.search);
     const provaId = urlParams.get('provaId');
     if (!provaId) {
         mostrarAlerta('Erro: ID da prova não encontrado', 'error');
         return;
     }
-    window.location.href = `corrigir-prova.html?prova=${provaId}`;
+    let destino = `corrigir-prova.html?prova=${encodeURIComponent(provaId)}`;
+    if (alunoId && typeof alunoId === 'string') destino += `&aluno=${encodeURIComponent(alunoId)}`;
+    window.location.href = destino;
 }
 
 // ============ UTILITÁRIOS ============
