@@ -122,6 +122,10 @@ window.__adminSimplesMixins['resultados'] = {
                     cancelada: r.cancelada || false,
                     motivoCancelamento: r.motivoCancelamento,
                     resultadoDetalhado: r.resultadoDetalhado || [],
+                    resultadoDetalhadoManual: r.resultadoDetalhadoManual || [],
+                    estruturaProva: r.estruturaProva || null,
+                    resumoCorrecao: r.resumoCorrecao || null,
+                    origem: r.origem,
                     observacoes: r.observacoes || '',
                     createdAt: r.createdAt
                 }));
@@ -1391,11 +1395,22 @@ window.__adminSimplesMixins['resultados'] = {
             const questoesDisc = await this.rdObterDiscursivas(resultado);
 
             // 🆕 Contagens reais (MC pelo detalhe; discursivas pelas correções)
-            const mcTotal = questoesMC.length || (questoesDisc.length ? 0 : (resultado.total || 0));
-            const mcAcertos = questoesMC.length
-                ? questoesMC.filter(q => q.correto === true).length
-                : (questoesDisc.length ? 0 : (resultado.acertos || 0));
-            const percentual = mcTotal > 0 ? ((mcAcertos / mcTotal) * 100).toFixed(1) : '0.0';
+            const estrutura = resultado.estruturaProva || null;
+            const isManual = resultado.tipoNota === 'manual';
+            const mcTotal = estrutura ? estrutura.totalMC : (questoesMC.length || resultado.total || 0);
+            let mcAcertos = null;
+            if (questoesMC.length) {
+                mcAcertos = questoesMC.filter(q => q.correto === true).length;
+            } else if (resultado.resumoCorrecao && resultado.resumoCorrecao.mcAcertos != null) {
+                mcAcertos = resultado.resumoCorrecao.mcAcertos;
+            } else if (resultado.acertos > 0) {
+                mcAcertos = Math.min(resultado.acertos, mcTotal || resultado.acertos);
+            } else if (!isManual) {
+                mcAcertos = 0;
+            }
+            const mcAcertosTxt = mcAcertos === null ? '–' : mcAcertos;
+            const percentual = (mcTotal > 0 && mcAcertos !== null) ? ((mcAcertos / mcTotal) * 100).toFixed(1) : '–';
+            const semDetalheMC = mcTotal > 0 && questoesMC.length === 0;
             const discCorrigidas = questoesDisc.filter(d => d.corrigida === true).length;
             const discPendentesVer = questoesDisc.filter(d => d.corrigida !== true && String(d.respostaTexto || '').trim()).length;
             const discPtsMax = questoesDisc.reduce((s, d) => s + (Number(d.pontuacaoMaxima) || 10), 0);
@@ -1465,8 +1480,10 @@ window.__adminSimplesMixins['resultados'] = {
 
                             // Status visual
                             let statusBadge = '';
-                            if (!temResposta) {
-                                statusBadge = `<span style="background:#f3f4f6;color:#6b7280;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;">
+                            if (!temResposta && !corrigida) {
+                                statusBadge = isManual
+                                    ? `<span style="background:#f1f5f9;color:#334155;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;"><i class="fas fa-print"></i> Prova impressa</span>`
+                                    : `<span style="background:#f3f4f6;color:#6b7280;padding:3px 10px;border-radius:12px;font-size:11px;font-weight:600;">
                                     <i class="fas fa-minus-circle"></i> Sem resposta
                                 </span>`;
                             } else if (corrigida) {
@@ -1504,7 +1521,7 @@ window.__adminSimplesMixins['resultados'] = {
                                             <i class="fas fa-user-edit"></i> Resposta do aluno:
                                         </div>
                                         <div style="background: ${temResposta ? 'white' : '#f9fafb'}; padding: 12px 14px; border-radius: 8px; border: 1px solid ${temResposta ? '#e5e7eb' : '#d1d5db'}; min-height: 60px; font-size: 13px; color: ${temResposta ? '#1f2937' : '#9ca3af'}; line-height: 1.6; white-space: pre-wrap; word-break: break-word; ${!temResposta ? 'font-style: italic;' : ''}">
-                                            ${temResposta ? esc(respostaTexto) : '⚠️ Não respondida'}
+                                            ${temResposta ? esc(respostaTexto) : (isManual ? '🖨️ Resposta feita na prova impressa' : '⚠️ Não respondida')}
                                         </div>
                                     </div>
 
@@ -1605,8 +1622,8 @@ window.__adminSimplesMixins['resultados'] = {
                             <div style="font-size: 12px; color: #64748b; margin-top: 5px;">Nota Final</div>
                         </div>
                         <div style="text-align: center; background: #f8fafc; padding: 20px; border-radius: 12px; border: 1px solid #e2e8f0;">
-                            <div style="font-size: 32px; font-weight: 700; color: #1e293b;">${mcAcertos}/${mcTotal}</div>
-                            <div style="font-size: 12px; color: #64748b; margin-top: 5px;">Acertos MC • ${percentual}%</div>
+                            <div style="font-size: 32px; font-weight: 700; color: #1e293b;">${mcAcertosTxt}/${mcTotal}</div>
+                            <div style="font-size: 12px; color: #64748b; margin-top: 5px;">Acertos MC • ${percentual}${percentual === '–' ? '' : '%'}</div>
                         </div>
                         ${temDiscursivas ? `
                         <div style="text-align: center; background: #fffbeb; padding: 20px; border-radius: 12px; border: 1px solid #fde68a;">
@@ -1641,6 +1658,15 @@ window.__adminSimplesMixins['resultados'] = {
                         </div>
                     ` : ''}
 
+                    ${semDetalheMC ? `
+                        <div style="background: #f1f5f9; border-left: 4px solid #64748b; border-radius: 8px; padding: 12px 14px; margin-top: 20px; font-size: 13px; color: #334155;">
+                            <i class="fas fa-print"></i>
+                            <strong>Esta prova tem ${mcTotal} questão(ões) de múltipla escolha${estrutura && estrutura.totalDiscursivas ? ` e ${estrutura.totalDiscursivas} discursiva(s)` : ''}.</strong>
+                            ${isManual
+                                ? 'A nota foi lançada manualmente (prova impressa) sem registrar a alternativa marcada em cada questão.'
+                                : 'O detalhe por questão de múltipla escolha não foi registrado neste resultado.'}
+                        </div>
+                    ` : ''}
                     ${mcHtml}
                     ${discHtml}
 
@@ -1879,7 +1905,7 @@ window.__adminSimplesMixins['resultados'] = {
             // 🆕 Discursivas (vindas do detalhe + rota oficial de discursivas)
             const discursivasEdit = await this.rdObterDiscursivas(resultado);
             this._editOriginais = {
-                total: parseInt(resultado.total || 10),
+                total: parseInt((resultado.estruturaProva && resultado.estruturaProva.totalQuestoes) || resultado.total || 10),
                 tempo: (Math.round((resultado.tempoGasto || 0) / 60) || 0) * 60,
                 observacoes: resultado.observacoes || ''
             };
@@ -1903,13 +1929,13 @@ window.__adminSimplesMixins['resultados'] = {
 
                     <div style="margin-bottom: 20px;">
                         <label style="display: block; margin-bottom: 5px; font-weight: 600;">Acertos</label>
-                        <input type="number" id="editAcertos" min="0" max="${resultado.total || 10}" value="${resultado.acertos}" 
+                        <input type="number" id="editAcertos" min="0" max="${(resultado.estruturaProva && resultado.estruturaProva.totalQuestoes) || resultado.total || 10}" value="${(resultado.resumoCorrecao && resultado.resumoCorrecao.mcAcertos != null) ? resultado.resumoCorrecao.mcAcertos : (resultado.acertos || 0)}" 
                             style="width: 100%; padding: 10px; border: 2px solid #dee2e6; border-radius: 8px;">
                     </div>
 
                     <div style="margin-bottom: 20px;">
                         <label style="display: block; margin-bottom: 5px; font-weight: 600;">Total de Questões</label>
-                        <input type="number" id="editTotal" min="1" value="${resultado.total || 10}" 
+                        <input type="number" id="editTotal" min="1" value="${(resultado.estruturaProva && resultado.estruturaProva.totalQuestoes) || resultado.total || 10}" 
                             style="width: 100%; padding: 10px; border: 2px solid #dee2e6; border-radius: 8px;">
                     </div>
 
@@ -2274,7 +2300,12 @@ window.__adminSimplesMixins['resultados'] = {
                     ? new Date(r.dataRealizacao).toLocaleDateString('pt-BR')
                     : (r.createdAt ? new Date(r.createdAt).toLocaleDateString('pt-BR') : 'N/A');
 
-                const percentual = r.total > 0 ? Math.round((r.acertos / r.total) * 100) : 0;
+                const rc = r.resumoCorrecao || null;
+                const mcTotalLinha = (r.estruturaProva && r.estruturaProva.totalMC != null) ? r.estruturaProva.totalMC : (r.total || 0);
+                const mcAcertosLinha = rc && rc.mcAcertos != null
+                    ? rc.mcAcertos
+                    : (r.acertos > 0 ? Math.min(r.acertos, mcTotalLinha || r.acertos) : (r.tipoNota === 'manual' ? null : 0));
+                const percentual = (mcTotalLinha > 0 && mcAcertosLinha !== null) ? Math.round((mcAcertosLinha / mcTotalLinha) * 100) : null;
 
                 return `
                     <tr>
@@ -2295,8 +2326,8 @@ window.__adminSimplesMixins['resultados'] = {
                             ${r.tipoNota === 'manual' ? '<span style="font-size: 10px; color: #f59e0b;"> (Manual)</span>' : ''}
                         </td>
                         <td style="padding: 12px 16px; border-bottom: 1px solid #e9ecef; font-size: 13px; vertical-align: middle;">
-                            ${r.acertos || 0}/${r.total || 0}
-                            <span style="color: #6c757d; font-size: 11px;">(${percentual}%)</span>
+                            ${mcAcertosLinha === null ? '–' : mcAcertosLinha}/${mcTotalLinha}${r.estruturaProva ? ' <span style="color: #6c757d; font-size: 11px;">MC</span>' : ''}
+                            ${percentual !== null ? `<span style="color: #6c757d; font-size: 11px;">(${percentual}%)</span>` : ''}
                         </td>
                         <td style="padding: 12px 16px; border-bottom: 1px solid #e9ecef; font-size: 13px; vertical-align: middle;">
                             ${this.formatarTempoResultado(r.tempoGasto, r.cancelada, r.status)}

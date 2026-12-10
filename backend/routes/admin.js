@@ -95,7 +95,62 @@ function normalizarRespostaMC(respostaAluno) {
   return isNaN(n) ? null : n;
 }
 
-function montarDetalhadoComDiscursivas(doc, prova) {
+// 🆕 Estrutura real da prova (sempre a fonte da verdade para totais)
+function resumoDaProva(prova) {
+  const questoes = prova && Array.isArray(prova.questoes) ? prova.questoes : [];
+  const r = { totalQuestoes: questoes.length, totalMC: 0, totalDiscursivas: 0, pontosMC: 0, pontosDiscursivas: 0 };
+  questoes.forEach(q => {
+    if (!q) return;
+    if (q.tipo === 'discursiva') { r.totalDiscursivas++; r.pontosDiscursivas += valorDaQuestao(q); }
+    else { r.totalMC++; r.pontosMC += valorDaQuestao(q); }
+  });
+  return r;
+}
+
+// 🆕 Lê o detalhe da prova impressa (lançamento manual) em qualquer formato
+// comum: array ou objeto; índice por questaoIndex/indice/numero/questaoId.
+function normalizarDetalheManual(manual, questoes) {
+  const mapa = new Map();
+  if (!manual) return mapa;
+  const lista = Array.isArray(manual)
+    ? manual
+    : (typeof manual === 'object' ? Object.entries(manual).map(([k, v]) => (v && typeof v === 'object' ? { _chave: k, ...v } : { _chave: k, resposta: v })) : []);
+  const num = (v) => (v === null || v === undefined || v === '' || isNaN(Number(v)) ? null : Number(v));
+
+  lista.forEach((m, i) => {
+    if (m === null || m === undefined) return;
+    if (typeof m !== 'object') m = { resposta: m };
+    let idx = num(m.questaoIndex) ?? num(m.indice) ?? num(m.index) ?? num(m.idx);
+    if (idx === null) {
+      const n = num(m.questaoNumero) ?? num(m.numero) ?? num(m.questao) ?? num(m.numeroQuestao);
+      if (n !== null) idx = n - 1;
+    }
+    if (idx === null && m.questaoId) {
+      const p = questoes.findIndex(q => q && q._id && String(q._id) === String(m.questaoId));
+      if (p >= 0) idx = p;
+    }
+    if (idx === null && m._chave !== undefined && num(m._chave) !== null) idx = num(m._chave);
+    if (idx === null) idx = i;
+    mapa.set(idx, m);
+  });
+  return mapa;
+}
+
+function resumirCorrecao(detalhes, estrutura) {
+  const mc = detalhes.filter(d => d && d.tipo !== 'discursiva');
+  const disc = detalhes.filter(d => d && d.tipo === 'discursiva');
+  return {
+    mcTotal: estrutura.totalMC,
+    mcComDetalhe: mc.length,
+    mcAcertos: mc.length ? mc.filter(d => d.correto === true).length : null,
+    discTotal: estrutura.totalDiscursivas,
+    discCorrigidas: disc.filter(d => d.corrigida === true).length,
+    discPontos: Number(disc.reduce((s, d) => s + (d.corrigida ? (Number(d.pontuacaoObtida) || 0) : 0), 0).toFixed(2)),
+    discPontosMax: estrutura.pontosDiscursivas
+  };
+}
+
+function montarDetalhadoComDiscursivas(doc, prova, detalheManual) {
   const detalhes = Array.isArray(doc && doc.resultadoDetalhado)
     ? doc.resultadoDetalhado.map(d => ({ ...d }))
     : [];
@@ -106,6 +161,7 @@ function montarDetalhadoComDiscursivas(doc, prova) {
     ? doc.respostas
     : (doc.respostas && typeof doc.respostas === 'object' ? Object.values(doc.respostas) : []);
   const correcoes = Array.isArray(doc.correcoesDiscursivas) ? doc.correcoesDiscursivas : [];
+  const manualMap = normalizarDetalheManual(detalheManual, questoes);
 
   const acharPos = (q, idx) => {
     let p = q && q._id
@@ -119,6 +175,33 @@ function montarDetalhadoComDiscursivas(doc, prova) {
   questoes.forEach((q, idx) => {
     if (!q || q.tipo === 'discursiva') return;
     const pos = acharPos(q, idx);
+
+    // 🆕 Prova impressa: o lançamento manual tem prioridade
+    const m = manualMap.get(idx);
+    if (m) {
+      const marcada = m.respostaAluno ?? m.resposta ?? m.marcada ?? m.alternativa ?? m.marcacao ?? null;
+      const idxMarcada = normalizarRespostaMC(marcada);
+      let correto = m.correto ?? m.acertou ?? m.acerto ?? m.certa;
+      if (typeof correto !== 'boolean') {
+        correto = idxMarcada !== null && idxMarcada === Number(q.respostaCorreta);
+      }
+      const entradaManual = {
+        ...(pos >= 0 ? detalhes[pos] : {}),
+        questaoId: q._id,
+        questaoNumero: idx + 1,
+        tipo: 'multipla_escolha',
+        pergunta: q.pergunta || '',
+        opcoes: q.opcoes || [],
+        respostaAluno: marcada !== null && marcada !== '' ? marcada : null,
+        respostaCorreta: q.respostaCorreta,
+        correto,
+        explicacao: q.explicacao || '',
+        origemManual: true
+      };
+      if (pos >= 0) detalhes[pos] = entradaManual; else detalhes.push(entradaManual);
+      return;
+    }
+
     if (pos >= 0) {
       if (!detalhes[pos].tipo) detalhes[pos].tipo = 'multipla_escolha';
       if (detalhes[pos].questaoNumero == null) detalhes[pos].questaoNumero = idx + 1;
@@ -158,7 +241,16 @@ function montarDetalhadoComDiscursivas(doc, prova) {
       : (typeof existente.respostaAluno === 'string' ? existente.respostaAluno : '');
     const respostaTexto = textoSalvo.trim() ? textoSalvo : textoBruto;
 
-    const correcao = correcoes.find(c => Number(c.questaoIndex) === idx);
+    let correcao = correcoes.find(c => Number(c.questaoIndex) === idx);
+
+    // 🆕 Prova impressa: nota da discursiva lançada manualmente
+    const mDisc = manualMap.get(idx);
+    if (!correcao && mDisc) {
+      const notaM = mDisc.pontuacaoObtida ?? mDisc.nota ?? mDisc.pontos ?? mDisc.pontuacao;
+      if (notaM !== null && notaM !== undefined && notaM !== '' && !isNaN(Number(notaM))) {
+        correcao = { nota: Number(notaM), observacao: mDisc.observacao || mDisc.observacaoProfessor || '' };
+      }
+    }
     const corrigidaPelaCorrecao = !!(correcao && typeof correcao.nota === 'number');
 
     const entrada = {
@@ -176,7 +268,8 @@ function montarDetalhadoComDiscursivas(doc, prova) {
       pontuacaoMaxima: valorDaQuestao(q),
       pontuacaoObtida: corrigidaPelaCorrecao ? correcao.nota : (existente.pontuacaoObtida ?? null),
       corrigida: corrigidaPelaCorrecao || existente.corrigida === true,
-      observacaoProfessor: (correcao && correcao.observacao) || existente.observacaoProfessor || ''
+      observacaoProfessor: (correcao && correcao.observacao) || existente.observacaoProfessor || '',
+      ...(mDisc ? { origemManual: true } : {})
     };
     delete entrada.opcoes;
     delete entrada.correto;
@@ -3893,6 +3986,16 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
     const provaDoDoc = (x) => provasQuestoesMap.get(String(x.provaId && (x.provaId._id || x.provaId)));
 
     const resultadosMap = new Map();
+    const docsResultado = new Map(); // key → doc original (para remontar com nota manual)
+
+    // 🆕 Anexa estrutura da prova + resumo da correção
+    const completarEntrada = (entrada, prova) => {
+      const estrutura = resumoDaProva(prova);
+      entrada.estruturaProva = estrutura;
+      entrada.resumoCorrecao = resumirCorrecao(entrada.resultadoDetalhado || [], estrutura);
+      if (estrutura.totalQuestoes > 0 && !entrada.total) entrada.total = estrutura.totalQuestoes;
+      return entrada;
+    };
 
     resultados.forEach(r => {
       const dataStr = r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : '';
@@ -3902,6 +4005,7 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
         r.status === 'cancelada' ||
         (r.motivoCancelamento && r.motivoCancelamento.length > 0);
 
+      docsResultado.set(key, r);
       resultadosMap.set(key, {
         id: r._id,
         alunoId: r.userId?._id,
@@ -3934,6 +4038,7 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
         resultadoDetalhado: montarDetalhadoComDiscursivas(r, provaDoDoc(r)),
         observacoes: r.observacoes || ''
       });
+      completarEntrada(resultadosMap.get(key), provaDoDoc(r));
     });
 
     provasRealizadas.forEach(pr => {
@@ -4000,9 +4105,12 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
           flagViolacao: pr.flagViolacao || false,
           tipoNota,
           origem: 'provaRealizada',
-          resultadoDetalhado: montarDetalhadoComDiscursivas(pr, provaDoDoc(pr)),
+          resultadoDetalhado: montarDetalhadoComDiscursivas(
+            pr, provaDoDoc(pr), temNotaManual ? pr.resultadoDetalhadoManual : null
+          ),
           observacoes: pr.observacoes || ''
         });
+        completarEntrada(resultadosMap.get(key), provaDoDoc(pr));
       } else {
         const existing = resultadosMap.get(key);
         if (temNotaManual && existing.tipoNota !== 'manual') {
@@ -4016,6 +4124,14 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
           existing.notaManualData = pr.notaManualData;
           existing.notaManualAtribuidaPor = pr.notaManualAtribuidaPor;
           existing.resultadoDetalhadoManual = pr.resultadoDetalhadoManual || [];
+          // 🆕 Remonta o detalhe considerando o lançamento manual
+          const base = docsResultado.get(key) || pr;
+          existing.resultadoDetalhado = montarDetalhadoComDiscursivas(
+            { ...base, correcoesDiscursivas: (pr.correcoesDiscursivas && pr.correcoesDiscursivas.length) ? pr.correcoesDiscursivas : base.correcoesDiscursivas },
+            provaDoDoc(pr),
+            pr.resultadoDetalhadoManual
+          );
+          completarEntrada(existing, provaDoDoc(pr));
           resultadosMap.set(key, existing);
         }
       }
