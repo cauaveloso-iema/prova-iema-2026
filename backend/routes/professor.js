@@ -1593,7 +1593,7 @@ router.post('/provas/:provaId/liberar-notas', authenticateTokenLocal, verificarP
 router.post('/provas/:provaId/nota-manual', authenticateTokenLocal, verificarProfessor, async (req, res) => {
   try {
     const { provaId } = req.params;
-    const { alunoId, nota, observacao } = req.body;
+    const { alunoId, nota, observacao, respostas: respostasEnviadas } = req.body;
     const professorId = req.userId;
     const isAdmin = req.isAdmin;
 
@@ -1636,6 +1636,27 @@ router.post('/provas/:provaId/nota-manual', authenticateTokenLocal, verificarPro
     const totalQuestoes = prova.questoes.length;
     const resultadoDetalhadoManual = [];
 
+    // 🔥 Respostas marcadas no cartão (vindas de corrigir-prova), indexadas pelo nº da questão
+    const respostasPorNumero = new Map();
+    if (Array.isArray(respostasEnviadas)) {
+      respostasEnviadas.forEach((r, pos) => {
+        if (!r || typeof r !== 'object') return;
+        const n = parseInt(r.questaoNumero, 10);
+        if (!isNaN(n)) respostasPorNumero.set(n, r);
+      });
+    }
+    const temRespostasEnviadas = respostasPorNumero.size > 0;
+    const letraParaIndice = (v) => {
+      if (v === null || v === undefined || v === '') return null;
+      if (typeof v === 'number') return v;
+      const t = String(v).trim().toUpperCase();
+      if (/^[A-J]$/.test(t)) return t.charCodeAt(0) - 65;
+      const n = parseInt(t, 10);
+      return isNaN(n) ? null : n;
+    };
+    let acertosMC = 0;
+    let totalMC = 0;
+
     for (let i = 0; i < totalQuestoes; i++) {
       const q = prova.questoes[i];
       if (!q) continue;
@@ -1657,19 +1678,28 @@ router.post('/provas/:provaId/nota-manual', authenticateTokenLocal, verificarPro
           observacaoProfessor: observacao || 'Correção manual (prova impressa)'
         });
       } else {
+        totalMC++;
+        const enviada = respostasPorNumero.get(i + 1);
+        const idxMarcada = enviada ? letraParaIndice(enviada.resposta) : null;
+        const correto = idxMarcada !== null && idxMarcada === letraParaIndice(q.respostaCorreta);
+        if (correto) acertosMC++;
         resultadoDetalhadoManual.push({
           questaoId: q._id,
           questaoNumero: i + 1,
           tipo: 'multipla_escolha',
           pergunta: q.pergunta,
           opcoes: q.opcoes,
-          respostaAluno: null,
+          // guarda a letra marcada (A, B, C...) ou null se em branco/anulada
+          respostaAluno: idxMarcada !== null ? String.fromCharCode(65 + idxMarcada) : null,
           respostaCorreta: q.respostaCorreta,
-          correto: false,
+          correto,
           explicacao: `Nota ${notaNumber} atribuída manualmente. Observação: ${observacao || 'Nenhuma'}`
         });
       }
     }
+
+    // Só grava acertos quando as respostas realmente vieram (evita zerar registros antigos)
+    const acertosParaSalvar = temRespostasEnviadas ? acertosMC : null;
 
     const totalDiscursivas = (prova.questoes || []).filter(q => q.tipo === 'discursiva').length;
 
@@ -1683,6 +1713,10 @@ router.post('/provas/:provaId/nota-manual', authenticateTokenLocal, verificarPro
       provaRealizada.notaManualData = dataAgora;
       provaRealizada.notaManualAtribuidaPor = professorId;
       provaRealizada.resultadoDetalhadoManual = resultadoDetalhadoManual;
+      if (acertosParaSalvar !== null) {
+        provaRealizada.acertos = acertosParaSalvar;
+        provaRealizada.total = totalMC;
+      }
       provaRealizada.status = 'corrigida';
       provaRealizada.tipoNota = provaRealizada.nota !== null && provaRealizada.nota !== undefined ? 'ambas' : 'manual';
       provaRealizada.temDiscursivas = totalDiscursivas > 0;
@@ -1701,6 +1735,8 @@ router.post('/provas/:provaId/nota-manual', authenticateTokenLocal, verificarPro
         notaManualData: dataAgora,
         notaManualAtribuidaPor: professorId,
         resultadoDetalhadoManual: resultadoDetalhadoManual,
+        acertos: acertosParaSalvar !== null ? acertosParaSalvar : 0,
+        total: totalMC,
         tempoGasto: 0,
         dataRealizacao: dataAgora,
         status: 'corrigida',

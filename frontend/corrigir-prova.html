@@ -1548,11 +1548,29 @@
             if (!confirmar) return;
 
             try {
+                // 🔥 Envia as respostas marcadas (objetivas) + acertos, para o resultado
+                // poder ser visualizado/editado depois com os acertos corretos.
+                let acertosObjetivas = 0;
+                const respostasObjetivas = gabarito.map((gab, i) => {
+                    const marcada = respostasAtuais[i] || null;
+                    const correto = !!marcada && marcada === gab.respostaCorreta;
+                    if (correto) acertosObjetivas++;
+                    return {
+                        questaoNumero: gab.numero,
+                        resposta: marcada,
+                        respostaCorreta: gab.respostaCorreta,
+                        correto
+                    };
+                });
+
                 const response = await fazerRequisicao(`/api/professor/provas/${provaId}/nota-manual`, {
                     method: 'POST',
                     body: JSON.stringify({
                         alunoId: alunoSelecionado.id,
                         nota: notaCalculada,
+                        acertos: acertosObjetivas,
+                        totalObjetivas: totalObjetivas,
+                        respostas: respostasObjetivas,
                         observacao: `Corrigido em ${new Date().toLocaleString()} (${totalObjetivas} objetivas${questoesDiscursivas.length ? ` + ${questoesDiscursivas.length} discursivas pendentes` : ''})`
                     })
                 });

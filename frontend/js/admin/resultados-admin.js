@@ -89,9 +89,27 @@
                     estruturaProva: r.estruturaProva || null,
                     resumoCorrecao: r.resumoCorrecao || null,
                     origem: r.origem,
+                    _manualSemRespostas: false,
                     observacoes: r.observacoes || '',
                     createdAt: r.createdAt
                 }));
+
+                // 🔥 Prova impressa: registros antigos guardavam o detalhe MC "em branco" (correto=false).
+                // Isso zerava os acertos na visualização/edição. Ignora esse detalhe vazio e usa os acertos salvos.
+                resultados.forEach(res => {
+                    if (res.tipoNota !== 'manual') return;
+                    const det = Array.isArray(res.resultadoDetalhado) ? res.resultadoDetalhado : [];
+                    const mcDet = det.filter(d => d && d.tipo !== 'discursiva');
+                    const semRespostas = mcDet.length > 0 && mcDet.every(d => (d.respostaAluno === null || d.respostaAluno === undefined || d.respostaAluno === '') && d.correto !== true);
+                    if (!semRespostas) return;
+                    res._manualSemRespostas = true;
+                    res.resultadoDetalhado = det.filter(d => d && d.tipo === 'discursiva');
+                    const rcOld = res.resumoCorrecao || {};
+                    res.resumoCorrecao = Object.assign({}, rcOld, {
+                        mcComDetalhe: 0,
+                        mcAcertos: res.acertos > 0 ? res.acertos : null
+                    });
+                });
 
                 console.log('📊 Resultados processados:', {
                     total: resultados.length,
@@ -1891,7 +1909,7 @@
 
                     <div style="margin-bottom: 20px;">
                         <label style="display: block; margin-bottom: 5px; font-weight: 600;">Acertos</label>
-                        <input type="number" id="editAcertos" min="0" max="${(resultado.estruturaProva && resultado.estruturaProva.totalQuestoes) || resultado.total || 10}" value="${(resultado.resumoCorrecao && resultado.resumoCorrecao.mcAcertos != null) ? resultado.resumoCorrecao.mcAcertos : (resultado.acertos || 0)}" 
+                        <input type="number" id="editAcertos" data-original="${(resultado.resumoCorrecao && resultado.resumoCorrecao.mcAcertos != null) ? resultado.resumoCorrecao.mcAcertos : (resultado.acertos || 0)}" min="0" max="${(resultado.estruturaProva && resultado.estruturaProva.totalQuestoes) || resultado.total || 10}" value="${(resultado.resumoCorrecao && resultado.resumoCorrecao.mcAcertos != null) ? resultado.resumoCorrecao.mcAcertos : (resultado.acertos || 0)}" 
                             style="width: 100%; padding: 10px; border: 2px solid #dee2e6; border-radius: 8px;">
                     </div>
 
@@ -2038,6 +2056,17 @@
                     }
                 }
 
+                // 🔥 ACERTOS: usa o valor digitado; só recalcula pela nota se o campo não foi mexido
+                const acertosDigitado = parseInt(document.getElementById('editAcertos')?.value);
+                const acertosOriginal = parseInt(document.getElementById('editAcertos')?.dataset.original);
+                const acertosAlterado = !isNaN(acertosDigitado) && acertosDigitado !== acertosOriginal;
+                let acertosParaEnviar = Math.round((notaParaSalvar / 10) * novoTotal);
+                if (acertosAlterado) {
+                    acertosParaEnviar = Math.max(0, Math.min(acertosDigitado, novoTotal));
+                } else if (!notaAlteradaManual && !isNaN(acertosOriginal)) {
+                    acertosParaEnviar = Math.max(0, Math.min(acertosOriginal, novoTotal));
+                }
+
                 // Verificar se é liberação ou edição
                 const tipoAcao = (!resultado.notaLiberada && liberarNota) ? 'liberada' : 'editada';
                 
@@ -2054,7 +2083,7 @@
                     },
                     body: JSON.stringify({
                         nota: notaParaSalvar,
-                        acertos: Math.round((notaParaSalvar / 10) * novoTotal),
+                        acertos: acertosParaEnviar,
                         total: novoTotal,
                         tempoGasto: novoTempo,
                         observacoes: novasObservacoes,

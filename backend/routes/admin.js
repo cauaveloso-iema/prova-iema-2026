@@ -3377,10 +3377,13 @@ router.put('/resultados/:id', authenticateTokenLocal, isSuperAdmin, async (req, 
 
     let acertosFinais = acertosCalculados;
 
-    if (Math.abs(acertos - acertosCalculados) > 1) {
-      logger.warn(`⚠️ Inconsistência detectada: recebido ${acertos}, calculado ${acertosCalculados}. Usando valor calculado.`);
-    } else if (acertos !== acertosCalculados) {
-      acertosFinais = acertos;
+    // 🔥 Respeita os acertos informados (se válidos): a nota pode incluir discursivas/pesos,
+    // então não dá para derivar os acertos só da nota.
+    const acertosInformados = Number(acertos);
+    if (Number.isInteger(acertosInformados) && acertosInformados >= 0 && acertosInformados <= Number(total)) {
+      acertosFinais = acertosInformados;
+    } else {
+      logger.warn(`⚠️ Acertos inválidos (${acertos}). Usando valor calculado: ${acertosCalculados}.`);
     }
 
     const admin = await User.findById(req.userId).select('nome email');
@@ -3438,9 +3441,18 @@ router.put('/resultados/:id', authenticateTokenLocal, isSuperAdmin, async (req, 
 
     if (provaRealizada) {
       const acertosCalculados = Math.round((nota / 10) * total);
+      const acertosInf = Number(acertos);
+      const acertosPR = (Number.isInteger(acertosInf) && acertosInf >= 0 && acertosInf <= Number(total))
+        ? acertosInf
+        : acertosCalculados;
 
-      provaRealizada.nota = nota;
-      provaRealizada.acertos = acertosCalculados;
+      // 🔥 Registro de prova impressa: a nota editada é a MANUAL (a exibida), não a automática
+      if (provaRealizada.notaManual !== null && provaRealizada.notaManual !== undefined) {
+        provaRealizada.notaManual = nota;
+      } else {
+        provaRealizada.nota = nota;
+      }
+      provaRealizada.acertos = acertosPR;
       provaRealizada.total = total;
       provaRealizada.tempoGasto = tempoGasto;
       provaRealizada.observacoes = observacoes;
