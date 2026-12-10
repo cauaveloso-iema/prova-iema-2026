@@ -102,6 +102,19 @@ async function mostrarTelaAssinatura(sessaoId) {
         const nomeExibido = d.participanteNome || d.alunoNome;
         const tipoInfo = d.participanteTipo || d.tipoTarefaLabel;
 
+        // Turma/eixo de quem assina: do participante (se for sessão de participante)
+        // ou do aluno atendido. Sessões antigas sem participanteTurma buscam na lista.
+        let labelTurma = 'Turma';
+        let valorTurma = d.alunoTurma;
+        if (d.participanteNome) {
+            const pLista = (d.participantes || []).find(p => p.usuarioNome === d.participanteNome) || {};
+            const turmaPart = d.participanteTurma ?? pLista.turma ?? '';
+            const eixoPart = d.participanteEixo ?? pLista.eixo ?? '';
+            if (turmaPart) { valorTurma = turmaPart; }
+            else if (eixoPart) { labelTurma = 'Eixo'; valorTurma = eixoPart; }
+            else { valorTurma = ''; }
+        }
+
         safeGet('telaAssinaturaInfo').innerHTML = `
             <div style="border-left: 4px solid #0ea5e9; padding-left: 10px; margin-bottom: 10px;">
                 <h2 style="margin: 0 0 4px; font-size: 16px; color: #075985;">${tipoLabel}</h2>
@@ -114,8 +127,8 @@ async function mostrarTelaAssinatura(sessaoId) {
                     <span style="font-size: 13px; color: #1e293b; font-weight: 500;">${escapeHTML(nomeExibido || '-')}</span>
                 </div>
                 <div>
-                    <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block; margin-bottom: 2px;">Turma</span>
-                    <span style="font-size: 13px; color: #1e293b; font-weight: 500;">${escapeHTML(d.alunoTurma || '-')}</span>
+                    <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block; margin-bottom: 2px;">${labelTurma}</span>
+                    <span style="font-size: 13px; color: #1e293b; font-weight: 500;">${escapeHTML(valorTurma || '-')}</span>
                 </div>
                 <div>
                     <span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block; margin-bottom: 2px;">Tipo</span>

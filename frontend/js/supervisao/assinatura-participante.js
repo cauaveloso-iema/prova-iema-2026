@@ -14,9 +14,15 @@ async function toggleAssinaturaParticipante(participanteId, precisa) {
         participante.precisaAssinatura = true;
 
         try {
-            const snapshot = montarSnapshotAtendimento();
+            // No modal de edição, o formulário de criação/currentAluno não têm os
+            // dados deste atendimento: usa o snapshot montado a partir da edição.
+            const emEdicao = typeof __atendimentoEmEdicao !== 'undefined' && !!__atendimentoEmEdicao
+                && typeof montarSnapshotAtendimentoEdicao === 'function';
+            const snapshot = emEdicao ? montarSnapshotAtendimentoEdicao() : montarSnapshotAtendimento();
             snapshot.participanteNome = participante.usuarioNome;
             snapshot.participanteTipo = participante.tipoLabel;
+            snapshot.participanteTurma = participante.usuarioTurma || '';
+            snapshot.participanteEixo = participante.usuarioEixo || '';
 
             const response = await fetch('/api/sessoes-assinatura', {
                 method: 'POST',
@@ -306,6 +312,10 @@ function iniciarPollingAssinaturaParticipante(participanteId, sessaoId) {
                 participante.monitoramentoInterval = null;
                 fecharModalAssinaturaParticipante();
                 renderizarParticipantesAdicionados();
+                // Também atualiza a lista do modal "Editar atendimento", se estiver aberto
+                if (safeGet('modalEditarAtendimento') && typeof renderizarEditParticipantes === 'function') {
+                    renderizarEditParticipantes();
+                }
                 notificar(`✅ Assinatura de ${participante.usuarioNome} capturada!`, 'success');
             } else if (data.sessao.status === 'cancelado') {
                 clearInterval(participante.monitoramentoInterval);

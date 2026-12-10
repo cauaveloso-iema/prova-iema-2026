@@ -3,6 +3,9 @@
 // ============================================================================
 // EDITAR ATENDIMENTO
 // ============================================================================
+// Atendimento aberto no modal de edição (usado no snapshot da assinatura)
+let __atendimentoEmEdicao = null;
+
 async function abrirEditarAtendimento(atendimentoId) {
     if (!atendimentoId) return;
 
@@ -13,6 +16,7 @@ async function abrirEditarAtendimento(atendimentoId) {
         const data = await response.json();
         if (!data.success || !data.atendimento) { notificar('Erro ao carregar atendimento', 'error'); return; }
         const a = data.atendimento;
+        __atendimentoEmEdicao = a;
 
         if (a._mascarado) {
             mostrarNotificacaoInterna('🔒 Acesso restrito\n\nEste atendimento foi criado por outro profissional e não pode ser editado por você.', 'warning');
@@ -186,7 +190,9 @@ async function abrirEditarAtendimento(atendimentoId) {
             </div>`;
 
         document.body.insertAdjacentHTML('beforeend', modalHtml);
-        new bootstrap.Modal(safeGet('modalEditarAtendimento')).show();
+        const modalEditEl = safeGet('modalEditarAtendimento');
+        modalEditEl.addEventListener('hidden.bs.modal', () => { __atendimentoEmEdicao = null; });
+        new bootstrap.Modal(modalEditEl).show();
 
         __tiposSelecionados = [...tiposDoAtendimento];
         preencherCamposEspecificosEdicao(tiposDoAtendimento, a.detalhes || {});
@@ -535,6 +541,43 @@ async function removerParticipanteEdit(participanteId) {
     notificar(`Participante removido.`, 'info');
 }
 
+// Mesmo formato de montarSnapshotAtendimento() (assinatura-qr.js), mas com os
+// dados do atendimento em edição em vez do currentAluno/formulário de criação.
+function montarSnapshotAtendimentoEdicao() {
+    const a = __atendimentoEmEdicao || {};
+    const dataOriginal = a.dataHora || a.createdAt || a.entrada?.dataHora || null;
+    const data = dataOriginal ? new Date(dataOriginal) : new Date();
+    return {
+        alunoId: a.alunoId || null,
+        alunoNome: a.alunoNome || '',
+        alunoMatricula: a.alunoMatricula || '',
+        alunoTurma: a.alunoTurma || '',
+        alunoCurso: a.alunoCurso || a.curso || '',
+        alunoFoto: a.fotoPerfil || '',
+        tiposTarefa: __tiposSelecionados,
+        tipoTarefa: __tiposSelecionados[0],
+        tipoTarefaLabel: __tiposSelecionados.map(t => TIPO_LABELS[t] || t).join(' + '),
+        descricao: safeGet('editDescricao')?.value || '',
+        observacoes: safeGet('editObservacoes')?.value || '',
+        gravidade: safeGet('editGravidade')?.value || 'media',
+        prioridade: safeGet('editPrioridade')?.value || 'normal',
+        dataHora: data.toISOString(),
+        dataHoraFormatada: data.toLocaleString('pt-BR'),
+        registradoPorNome: JSON.parse(localStorage.getItem('user_data') || '{}').nome || 'Supervisão',
+        participantes: __participantesAtendimento.map(p => ({
+            usuarioId: p.usuarioId,
+            usuarioNome: p.usuarioNome,
+            tipo: p.tipo,
+            tipoLabel: p.tipoLabel,
+            turma: p.usuarioTurma || null,
+            eixo: p.usuarioEixo || null,
+            filtroValor: p.filtroValor,
+            precisaAssinatura: p.precisaAssinatura,
+            assinaturaBase64: p.assinaturaCapturada || null
+        }))
+    };
+}
+
 async function toggleAssinaturaParticipanteEdit(participanteId, precisa) {
     await toggleAssinaturaParticipante(participanteId, precisa);
     renderizarEditParticipantes();
@@ -611,6 +654,8 @@ async function salvarEdicaoAtendimento() {
 }
 
 window.abrirEditarAtendimento = abrirEditarAtendimento;
+
+window.montarSnapshotAtendimentoEdicao = montarSnapshotAtendimentoEdicao;
 
 window.salvarEdicaoAtendimento = salvarEdicaoAtendimento;
 
