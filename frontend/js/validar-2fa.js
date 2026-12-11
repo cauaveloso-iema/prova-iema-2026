@@ -9,6 +9,29 @@
 'use strict';
 
 (function () {
+
+    // ---------------------------------------------------------------------
+    // 🔙 RETORNO PARA A PÁGINA DE ORIGEM (ex.: corrigir-prova)
+    // Mantenha esta lista igual à do login.js
+    // ---------------------------------------------------------------------
+    const RETORNO_PAGINAS_PERMITIDAS = {
+        '/corrigir-prova.html': ['professor', 'admin', 'super_admin', 'setor_pedagogico', 'supervisao', 'gestao_geral']
+    };
+
+    function obterDestinoFinal(destinoPadrao, role) {
+        const salvo = sessionStorage.getItem('login_return_url');
+        if (!salvo) return destinoPadrao;
+        sessionStorage.removeItem('login_return_url');
+        try {
+            const url = new URL(salvo, window.location.origin);
+            if (url.origin !== window.location.origin) return destinoPadrao;
+            const rolesPermitidos = RETORNO_PAGINAS_PERMITIDAS[url.pathname];
+            if (!rolesPermitidos || !rolesPermitidos.includes(role)) return destinoPadrao;
+            return url.pathname + url.search + url.hash;
+        } catch (e) {
+            return destinoPadrao;
+        }
+    }
     // ---------------------------------------------------------------------
     // Detecção de ambiente
     // ---------------------------------------------------------------------
@@ -633,16 +656,19 @@
                 else if (role === 'aluno') destino = '/aluno.html';
                 else destino = '/login.html';
             }
+            destino = obterDestinoFinal(destino, role);
             setTimeout(() => { window.location.href = destino; }, 1000);
         }
 
         redirecionarFinal() {
             const role = this.userRoleDestino;
-            if (role === 'super_admin') window.location.href = '/admin.html';
-            else if (role === 'admin') window.location.href = '/admin-simples.html';
-            else if (role === 'professor') window.location.href = '/index.html';
-            else if (role === 'aluno') window.location.href = '/aluno.html';
-            else window.location.href = '/login.html';
+            let destino;
+            if (role === 'super_admin') destino = '/admin.html';
+            else if (role === 'admin') destino = '/admin-simples.html';
+            else if (role === 'professor') destino = '/index.html';
+            else if (role === 'aluno') destino = '/aluno.html';
+            else destino = '/login.html';
+            window.location.href = obterDestinoFinal(destino, role);
         }
 
         // =================================================================
