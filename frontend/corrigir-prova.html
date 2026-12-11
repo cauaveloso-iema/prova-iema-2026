@@ -1606,10 +1606,31 @@
         // ============================================
         // 🔥 CARREGAR DADOS — separa OBJETIVAS vs DISCURSIVAS
         // ============================================
+        // ============================================
+        // 🔐 BOTÃO DE LOGIN (sem token / token expirado)
+        // Guarda a URL atual (sem o token) para o login voltar direto para a prova
+        // ============================================
+        function irParaLogin() {
+            try {
+                const u = new URL(window.location.href);
+                u.searchParams.delete('token');
+                sessionStorage.setItem('login_return_url', u.pathname + u.search + u.hash);
+            } catch (e) { console.warn('Não foi possível salvar URL de retorno:', e); }
+            window.location.href = '/login.html';
+        }
+
+        function mostrarBotaoLogin(mensagem) {
+            document.getElementById('loading').innerHTML =
+                `<p style="color:red;">❌ ${mensagem}</p>` +
+                `<button type="button" id="btnIrLogin" style="margin-top:12px;padding:12px 24px;border:none;border-radius:12px;background:#0d6efd;color:#fff;font-weight:700;font-size:14px;cursor:pointer;">` +
+                `<i class="fas fa-sign-in-alt"></i> Fazer login</button>`;
+            document.getElementById('btnIrLogin').addEventListener('click', irParaLogin);
+        }
+
         async function carregarDados() {
             if (!provaId) { document.getElementById('loading').innerHTML = '<p style="color:red;">❌ ID da prova não informado</p>'; return; }
             authToken = urlToken || localStorage.getItem('auth_token');
-            if (!authToken) { document.getElementById('loading').innerHTML = '<p style="color:red;">❌ Token não informado</p>'; return; }
+            if (!authToken) { mostrarBotaoLogin('Token não informado'); return; }
             try {
                 const provaRes = await fazerRequisicao(`/api/provas/${provaId}`);
                 const provaData = await provaRes.json();
@@ -1774,7 +1795,7 @@
                     }
                     iniciarQRScanner();
                 } else { throw new Error('Erro ao carregar'); }
-            } catch (error) { document.getElementById('loading').innerHTML = `<p style="color:red;">❌ Erro: ${error.message}</p>`; console.error('Erro:', error); }
+            } catch (error) { if (error.message === 'Token expirado' || error.message === 'HTTP 401' || error.message === 'HTTP 403') { mostrarBotaoLogin(error.message === 'Token expirado' ? 'Sessão expirada' : 'Acesso não autorizado'); } else { document.getElementById('loading').innerHTML = `<p style="color:red;">❌ Erro: ${error.message}</p>`; } console.error('Erro:', error); }
         }
 
         function getVideoConstraints() {

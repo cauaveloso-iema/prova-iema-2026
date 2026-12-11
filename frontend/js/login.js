@@ -273,6 +273,31 @@ function obterDestinoPorPerfil(role) {
 }
 
 // ============================================================
+// 🔙 RETORNO PARA A PÁGINA DE ORIGEM (ex.: corrigir-prova)
+// Só volta se a URL for do mesmo site, for uma página permitida
+// e o perfil do usuário puder usar aquela página.
+// ============================================================
+const RETORNO_PAGINAS_PERMITIDAS = {
+    '/corrigir-prova.html': ['professor', 'admin', 'super_admin', 'setor_pedagogico', 'supervisao', 'gestao_geral']
+};
+
+function obterDestinoFinal(destinoPadrao, role) {
+    const salvo = sessionStorage.getItem('login_return_url');
+    if (!salvo) return destinoPadrao;
+    sessionStorage.removeItem('login_return_url');
+
+    try {
+        const url = new URL(salvo, window.location.origin);
+        if (url.origin !== window.location.origin) return destinoPadrao;
+        const rolesPermitidos = RETORNO_PAGINAS_PERMITIDAS[url.pathname];
+        if (!rolesPermitidos || !rolesPermitidos.includes(role)) return destinoPadrao;
+        return url.pathname + url.search + url.hash;
+    } catch (e) {
+        return destinoPadrao;
+    }
+}
+
+// ============================================================
 // 🔥 FUNÇÃO DE LOGIN TRADICIONAL
 // ============================================================
 document.getElementById('loginForm').addEventListener('submit', async function (e) {
@@ -350,7 +375,7 @@ document.getElementById('loginForm').addEventListener('submit', async function (
                 sessionStorage.setItem('user_data', JSON.stringify(dados.user));
             }
 
-            const destino = dados.redirectTo || obterDestinoPorPerfil(dados.user.role);
+            const destino = obterDestinoFinal(dados.redirectTo || obterDestinoPorPerfil(dados.user.role), dados.user.role);
 
             resetarRedirectCount();
             setTimeout(() => {
@@ -406,7 +431,7 @@ function verificarLoginAutomatico() {
         })
             .then(response => {
                 if (response.status === 200) {
-                    const destino = obterDestinoPorPerfil(userData.role);
+                    const destino = obterDestinoFinal(obterDestinoPorPerfil(userData.role), userData.role);
                     resetarRedirectCount();
                     window.location.href = destino;
                 } else {
@@ -634,7 +659,7 @@ async function processarLoginSocial(provider, idToken, accessToken = null) {
             localStorage.setItem('auth_token', dados.token);
             localStorage.setItem('user_data', JSON.stringify(dados.user));
 
-            const destino = dados.redirectTo || obterDestinoPorPerfil(dados.user.role);
+            const destino = obterDestinoFinal(dados.redirectTo || obterDestinoPorPerfil(dados.user.role), dados.user.role);
 
             resetarRedirectCount();
             setTimeout(() => {
