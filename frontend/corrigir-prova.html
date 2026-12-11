@@ -167,9 +167,59 @@
             return !!(document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement);
         }
 
+        // ============================================
+        // 📱 TELA CHEIA SIMULADA (iPhone)
+        // ============================================
+        function ativarTelaCheiaSimulada() {
+            if (!document.getElementById('estiloTelaCheiaSimulada')) {
+                const st = document.createElement('style');
+                st.id = 'estiloTelaCheiaSimulada';
+                st.textContent = `
+                    html.pseudo-fullscreen, body.pseudo-fullscreen { overflow: hidden !important; overscroll-behavior: none; }
+                    body.pseudo-fullscreen .camera-container {
+                        position: fixed !important;
+                        top: 0; left: 0; right: 0; bottom: 0;
+                        width: 100vw !important;
+                        height: 100vh !important;
+                        height: 100dvh !important;
+                        max-width: none !important;
+                        max-height: none !important;
+                        margin: 0 !important;
+                        border-radius: 0 !important;
+                        background: #000;
+                        z-index: 9000;
+                    }
+                    body.pseudo-fullscreen .camera-container video {
+                        width: 100% !important;
+                        height: 100% !important;
+                        object-fit: contain;
+                    }
+                `;
+                document.head.appendChild(st);
+            }
+            document.documentElement.classList.add('pseudo-fullscreen');
+            document.body.classList.add('pseudo-fullscreen', 'fullscreen-mode');
+            modoFullscreen = true;
+            window.scrollTo(0, 0);
+        }
+
+        function desativarTelaCheiaSimulada() {
+            document.documentElement.classList.remove('pseudo-fullscreen');
+            document.body.classList.remove('pseudo-fullscreen');
+        }
+
         async function entrarTelaCheia() {
             if (!isMobile) return false;
             const elem = document.documentElement;
+
+            // 📱 iPhone (Safari/Chrome iOS) NÃO tem a Fullscreen API para páginas.
+            // Nesse caso usamos "tela cheia simulada" por CSS (não precisa de gesto).
+            const temFullscreenAPI = !!(elem.requestFullscreen || elem.webkitRequestFullscreen || elem.msRequestFullscreen);
+            if (!temFullscreenAPI) {
+                ativarTelaCheiaSimulada();
+                setTimeout(() => mostrarDicaScroll(), 1000);
+                return true;
+            }
 
             if (!estaEmTelaCheia()) {
                 try {
@@ -218,6 +268,7 @@
                 }
             } catch (e) {}
             try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
+            desativarTelaCheiaSimulada();
             document.body.classList.remove('fullscreen-mode');
             modoFullscreen = false;
         }
