@@ -1,4 +1,3 @@
-    
 // ============================================================================
 // MÓDULO USUARIOS ADMIN
 // Arquivo: frontend/js/admin/usuarios-admin.js
@@ -3932,10 +3931,10 @@
                             <span id="selecionadosCount" style="background: #e5e7eb; padding: 2px 10px; border-radius: 30px; font-size: 12px; font-weight: 500;">0 selecionado(s)</span>
                         </div>
                         <div style="display: flex; gap: 8px;">
-                            <button onclick="admin.selecionarTodosAlunos()" style="background: #e5e7eb; border: none; padding: 6px 16px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 500; display: flex; align-items: center; gap: 5px; transition: all 0.2s;" onmouseover="this.style.background='#d1d5db'" onmouseout="this.style.background='#e5e7eb'">
+                            <button onclick="admin.selecionarTodosAlunosGerenciar()" style="background: #e5e7eb; border: none; padding: 6px 16px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 500; display: flex; align-items: center; gap: 5px; transition: all 0.2s;" onmouseover="this.style.background='#d1d5db'" onmouseout="this.style.background='#e5e7eb'">
                                 <i class="fas fa-check-double"></i> Todos
                             </button>
-                            <button onclick="admin.desselecionarTodosAlunos()" style="background: #e5e7eb; border: none; padding: 6px 16px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 500; display: flex; align-items: center; gap: 5px; transition: all 0.2s;" onmouseover="this.style.background='#d1d5db'" onmouseout="this.style.background='#e5e7eb'">
+                            <button onclick="admin.desselecionarTodosAlunosGerenciar()" style="background: #e5e7eb; border: none; padding: 6px 16px; border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 500; display: flex; align-items: center; gap: 5px; transition: all 0.2s;" onmouseover="this.style.background='#d1d5db'" onmouseout="this.style.background='#e5e7eb'">
                                 <i class="fas fa-times"></i> Nenhum
                             </button>
                         </div>
@@ -4354,7 +4353,7 @@
     },
 
     // ============ SELECIONAR TODOS OS ALUNOS ============
-    selecionarTodosAlunos() {
+    selecionarTodosAlunosGerenciar() {
         if (!this.alunosDaTurma) return;
         this.alunosSelecionados.clear();
         this.alunosDaTurma.forEach(aluno => {
@@ -4364,7 +4363,7 @@
     },
 
     // ============ DESSELECIONAR TODOS OS ALUNOS ============
-    desselecionarTodosAlunos() {
+    desselecionarTodosAlunosGerenciar() {
         this.alunosSelecionados.clear();
         this.renderizarListaAlunos();
     },
