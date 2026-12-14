@@ -818,7 +818,7 @@ async function verificarInscricao() {
     }
 
     // 1️⃣ Tenta consultar CLUBE
-    const resClube = await fetchSeguro('/api/protagonismo/verificar-inscricao', { 
+    const resClube = await fetchSeguro('/api/protagonismo-publico/verificar-inscricao', { 
         nomeCompleto: nome, 
         dataNascimento: dataNasc 
     });
