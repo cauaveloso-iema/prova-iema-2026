@@ -169,6 +169,19 @@ router.put('/configuracao', authenticateToken, verificarProtagonismo, async (req
     if (dataFechamentoAcolhimento !== undefined)
       config.dataFechamentoAcolhimento = dataFechamentoAcolhimento ? new Date(dataFechamentoAcolhimento) : null;
 
+    // Prazo antigo já vencido não pode anular uma chave que acabou de ser ligada
+    const agora = new Date();
+    if (inscricoesClubesAbertas === true && config.dataFechamentoInscricoes && config.dataFechamentoInscricoes < agora &&
+        dataFechamentoInscricoes === undefined) {
+      config.dataAberturaInscricoes = null;
+      config.dataFechamentoInscricoes = null;
+    }
+    if (eleicaoLiderAberta === true && config.dataFechamentoEleicao && config.dataFechamentoEleicao < agora &&
+        dataFechamentoEleicao === undefined) {
+      config.dataAberturaEleicao = null;
+      config.dataFechamentoEleicao = null;
+    }
+
     config.atualizadoPor = req.userId;
     config.updatedAt = new Date();
     await config.save();

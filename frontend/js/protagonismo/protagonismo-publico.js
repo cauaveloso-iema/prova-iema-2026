@@ -79,27 +79,32 @@ document.addEventListener('DOMContentLoaded', async () => {
 // STATUS DO SISTEMA
 // ============================================
 async function carregarStatus() {
-    try {
-        // Busca status geral E status do acolhimento ao mesmo tempo
-        const [resGeral, resAcolhimento] = await Promise.all([
-            fetch('/api/protagonismo-publico/status', { cache: 'no-store' }).then(r => r.json()),
-            fetch('/api/acolhimento/status-publico', { cache: 'no-store' }).then(r => r.json())
-        ]);
-        
-        if (resGeral.success) {
-            statusSistema = resGeral.status;
-        }
-        
-        // Salva o status do acolhimento no objeto global
-        if (resAcolhimento.success) {
-            statusSistema.acolhimentoAberto = resAcolhimento.acolhimentoAberto;
-            statusSistema.avisoAcolhimento = resAcolhimento.avisoAcolhimento || '';
-        }
-        
-        atualizarStatusUI();
-    } catch (error) {
-        console.error('Erro ao carregar status:', error);
+    const buscar = async url => {
+        const r = await fetch(url, { cache: 'no-store' });
+        if (!r.ok) throw new Error(`${url} respondeu ${r.status}`);
+        return r.json();
+    };
+
+    // Cada consulta é independente: se uma falhar, a outra ainda é aplicada
+    const [geral, acolhimento] = await Promise.allSettled([
+        buscar('/api/protagonismo-publico/status'),
+        buscar('/api/acolhimento/status-publico')
+    ]);
+
+    if (geral.status === 'fulfilled' && geral.value.success) {
+        statusSistema = { ...statusSistema, ...geral.value.status };
+    } else {
+        console.error('Erro ao carregar status geral:', geral.reason || geral.value);
     }
+
+    if (acolhimento.status === 'fulfilled' && acolhimento.value.success) {
+        statusSistema.acolhimentoAberto = acolhimento.value.acolhimentoAberto;
+        statusSistema.avisoAcolhimento = acolhimento.value.avisoAcolhimento || '';
+    } else {
+        console.error('Erro ao carregar status do acolhimento:', acolhimento.reason || acolhimento.value);
+    }
+
+    atualizarStatusUI();
 }
 
 function atualizarStatusUI() {
