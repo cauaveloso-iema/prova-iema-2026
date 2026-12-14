@@ -468,7 +468,7 @@
             const disp = (a.disponibilidade || []).join(', ') || '-';
             conteudo.innerHTML = `
                 <p><strong>Nome:</strong> ${escapeHtml(a.nomeCompleto)}</p>
-                <p><strong>Data Nasc.:</strong> ${a.dataNascimento ? new Date(a.dataNascimento).toLocaleDateString('pt-BR') : '-'}</p>
+                <p><strong>Data Nasc.:</strong> ${a.dataNascimento ? new Date(a.dataNascimento).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '-'}</p>
                 <p><strong>Turma:</strong> ${escapeHtml(a.turma || '-')}</p>
                 <p><strong>Curso:</strong> ${escapeHtml(a.curso || '-')}</p>
                 <p><strong>Matrícula:</strong> ${escapeHtml(a.matricula || '-')}</p>
