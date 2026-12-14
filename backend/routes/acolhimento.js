@@ -100,7 +100,7 @@ router.get('/status-publico', async (req, res) => {
     let avisoFinal = config.avisoAcolhimento || '';
     if (!acolhimentoAberto && config.acolhimentoAberto === true) {
       if (config.dataAberturaAcolhimento && agora < new Date(config.dataAberturaAcolhimento)) {
-        avisoFinal = `As inscrições para acolhedor abrirão em ${new Date(config.dataAberturaAcolhimento).toLocaleString('pt-BR')}.`;
+        avisoFinal = `As inscrições para acolhedor abrirão em ${new Date(config.dataAberturaAcolhimento).toLocaleString('pt-BR', { timeZone: 'America/Fortaleza' })}.`;
       } else if (config.dataFechamentoAcolhimento && agora > new Date(config.dataFechamentoAcolhimento)) {
         avisoFinal = 'O prazo para se inscrever como acolhedor foi encerrado.';
       }
@@ -149,7 +149,7 @@ router.get('/publico/alunos', rateLimit(30, 5), async (req, res) => {
     const query = { role: 'aluno', ativo: true };
     if (turma) query.turma = turma;
     if (curso) query.curso = curso;
-    if (busca && busca.trim().length >= 3) query.nome = { $regex: busca.trim(), $options: 'i' };
+    if (busca && busca.trim().length >= 3) query.nome = { $regex: busca.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' };
 
     const alunos = await User.find(query).select('nome matricula turma curso fotoPerfil').sort({ nome: 1 }).limit(50);
 
@@ -256,10 +256,15 @@ router.post('/publico/consultar', rateLimit(20, 5), async (req, res) => {
     const dataNasc = new Date(dataNascimento);
     if (isNaN(dataNasc.getTime())) return res.status(400).json({ success: false, error: 'Data inválida.' });
 
-    const acolhedor = await Acolhedor.findOne({
-      nomeCompleto: { $regex: new RegExp(`^${nomeCompleto.trim()}$`, 'i') },
-      dataNascimento: dataNasc
-    }).sort({ createdAt: -1 });
+    // Busca o dia inteiro (ignora o horário gravado) e compara o nome sem acentos/espaços extras
+    const inicio = new Date(dataNasc);
+    inicio.setUTCHours(0, 0, 0, 0);
+    const fimDoDia = new Date(inicio.getTime() + 24 * 60 * 60 * 1000);
+
+    const candidatos = await Acolhedor.find({ dataNascimento: { $gte: inicio, $lt: fimDoDia } })
+      .sort({ createdAt: -1 });
+    const alvo = Acolhedor.normalizarTexto(nomeCompleto);
+    const acolhedor = candidatos.find(a => Acolhedor.normalizarTexto(a.nomeCompleto) === alvo);
 
     if (!acolhedor) return res.json({ success: true, inscrito: false });
 

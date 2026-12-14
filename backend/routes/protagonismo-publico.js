@@ -290,11 +290,23 @@ router.post('/verificar-inscricao', rateLimit(20, 5), async (req, res) => {
       return res.status(400).json({ success: false, error: 'Nome e data são obrigatórios' });
     }
 
-    const inscricao = await InscricaoClube.findOne({
-      nomeCompleto: { $regex: new RegExp(`^${nomeCompleto.trim()}$`, 'i') },
-      dataNascimento: new Date(dataNascimento),
+    const dataNasc = new Date(dataNascimento);
+    if (isNaN(dataNasc.getTime())) {
+      return res.status(400).json({ success: false, error: 'Data inválida' });
+    }
+
+    // Busca o dia inteiro (ignora o horário gravado) e compara o nome sem acentos/espaços extras
+    const inicio = new Date(dataNasc);
+    inicio.setUTCHours(0, 0, 0, 0);
+    const fimDoDia = new Date(inicio.getTime() + 24 * 60 * 60 * 1000);
+    const normalizar = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ').trim().toLowerCase();
+
+    const candidatos = await InscricaoClube.find({
+      dataNascimento: { $gte: inicio, $lt: fimDoDia },
       status: 'ativa'
     }).populate('clubeId', 'nome cor');
+    const inscricao = candidatos.find(i => normalizar(i.nomeCompleto) === normalizar(nomeCompleto));
 
     if (inscricao) {
       res.json({
