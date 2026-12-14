@@ -33,7 +33,7 @@ async function carregarInscricoes() {
             tbody.innerHTML = data.inscricoes.map(i => `
                 <tr>
                     <td><strong>${escapeHTML(i.nomeCompleto)}</strong></td>
-                    <td>${i.dataNascimento ? new Date(i.dataNascimento).toLocaleDateString('pt-BR') : '-'}</td>
+                    <td>${i.dataNascimento ? new Date(i.dataNascimento).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '-'}</td>
                     <td>${escapeHTML(i.turma)}</td>
                     <td>${escapeHTML(i.curso)}</td>
                     <td>
