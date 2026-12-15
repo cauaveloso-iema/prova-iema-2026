@@ -372,6 +372,32 @@ router.delete('/inscricoes/:id', authenticateToken, verificarProtagonismo, async
 // ============================================
 // TUTORIA
 // ============================================
+// Perfis de usuário que podem ser tutores (ajuste se o seu sistema usar outro nome de role)
+const ROLES_PROFESSOR = ['professor'];
+
+// Lista de professores cadastrados, para o select do modal de tutor
+router.get('/professores', authenticateToken, verificarProtagonismo, async (req, res) => {
+  try {
+    const professores = await User.find({ role: { $in: ROLES_PROFESSOR }, ativo: true })
+      .select('nome email area disciplina')
+      .sort({ nome: 1 })
+      .lean();
+
+    res.json({
+      success: true,
+      total: professores.length,
+      professores: professores.map(p => ({
+        id: p._id,
+        nome: p.nome,
+        email: p.email || '',
+        area: p.area || p.disciplina || ''
+      }))
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 router.get('/tutores', authenticateToken, verificarProtagonismo, async (req, res) => {
   try {
     const { turma } = req.query;

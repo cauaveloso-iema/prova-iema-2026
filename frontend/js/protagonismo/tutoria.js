@@ -81,11 +81,62 @@ function renderizarTutores(porTurma) {
     container.innerHTML = html;
 }
 
-function abrirModalTutor() {
+// ============================================
+// SELECT DE PROFESSORES (busca no banco)
+// ============================================
+let _professoresTutoria = [];
+
+async function carregarProfessoresSelect(nomeSelecionado = '') {
+    const select = safeGet('tutorNome');
+    if (!select) return;
+
+    select.innerHTML = '<option value="">Carregando professores...</option>';
+    select.disabled = true;
+
+    try {
+        const response = await fetch('/api/protagonismo/professores', {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        const data = await response.json();
+
+        if (!data.success) throw new Error(data.error || 'Falha ao buscar professores');
+        _professoresTutoria = data.professores || [];
+    } catch (error) {
+        console.error('Erro ao carregar professores:', error);
+        _professoresTutoria = [];
+    }
+
+    let html = '<option value="">Selecione o professor...</option>';
+    _professoresTutoria.forEach(p => {
+        html += `<option value="${escapeHTML(p.nome)}" data-area="${escapeHTML(p.area || '')}">${escapeHTML(p.nome)}</option>`;
+    });
+
+    // Tutor antigo digitado à mão e que não está na lista: mantém a opção para não perder o nome
+    if (nomeSelecionado && !_professoresTutoria.some(p => p.nome === nomeSelecionado)) {
+        html += `<option value="${escapeHTML(nomeSelecionado)}">${escapeHTML(nomeSelecionado)} (não cadastrado)</option>`;
+    }
+
+    if (_professoresTutoria.length === 0 && !nomeSelecionado) {
+        html = '<option value="">Nenhum professor cadastrado</option>';
+    }
+
+    select.innerHTML = html;
+    select.disabled = false;
+    select.value = nomeSelecionado || '';
+
+    // Ao escolher o professor, sugere a área se o campo ainda estiver vazio
+    select.onchange = () => {
+        const area = select.selectedOptions[0]?.dataset?.area || '';
+        const campoArea = safeGet('tutorArea');
+        if (campoArea && area && !campoArea.value.trim()) campoArea.value = area;
+    };
+}
+
+async function abrirModalTutor() {
     tutorEditandoId = null;
     safeGet('modalTutorTitulo').textContent = 'Novo Tutor';
     
-    safeGet('tutorNome').value = '';
+    await carregarProfessoresSelect('');
     safeGet('tutorArea').value = '';
     safeGet('tutorCurso').value = '';
     safeGet('tutorTurma').value = '';
@@ -109,7 +160,7 @@ async function editarTutor(id) {
         tutorEditandoId = id;
         safeGet('modalTutorTitulo').textContent = 'Editar Tutor';
         
-        safeGet('tutorNome').value = tutor.nomeProfessor || '';
+        await carregarProfessoresSelect(tutor.nomeProfessor || '');
         safeGet('tutorArea').value = tutor.area || '';
         safeGet('tutorCurso').value = tutor.curso || '';
         safeGet('tutorTurma').value = tutor.turma || '';
