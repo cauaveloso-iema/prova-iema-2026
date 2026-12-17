@@ -1160,7 +1160,7 @@
                 
                 const percentual = 5 + ((i + 1) / this.dadosExcelEmails.length) * 90;
                 progressoBarra.style.width = `${percentual}%`;
-                progressoPercentual.textContent = `${Math.round(percentual)}%`;
+                progressoPercentual.textContent = `${i + 1} de ${this.dadosExcelEmails.length} (${Math.round(percentual)}%)`;
             }
             
             progressoBarra.style.width = '100%';
@@ -1703,7 +1703,7 @@
                 
                 const percentual = 5 + ((i + 1) / this.dadosExcel.length) * 90;
                 progressoBarra.style.width = `${percentual}%`;
-                progressoPercentual.textContent = `${Math.round(percentual)}%`;
+                progressoPercentual.textContent = `${i + 1} de ${this.dadosExcel.length} (${Math.round(percentual)}%)`;
             }
             
             progressoBarra.style.width = '100%';
@@ -2661,7 +2661,7 @@
                 
                 const percentual = 5 + ((i + 1) / this.dadosExcelProfessores.length) * 90;
                 progressoBarra.style.width = `${percentual}%`;
-                progressoPercentual.textContent = `${Math.round(percentual)}%`;
+                progressoPercentual.textContent = `${i + 1} de ${this.dadosExcelProfessores.length} (${Math.round(percentual)}%)`;
             }
             
             progressoBarra.style.width = '100%';
@@ -3574,7 +3574,7 @@
                 
                 const percentual = 5 + ((i + 1) / this.dadosExcelEmailsProfessores.length) * 90;
                 progressoBarra.style.width = `${percentual}%`;
-                progressoPercentual.textContent = `${Math.round(percentual)}%`;
+                progressoPercentual.textContent = `${i + 1} de ${this.dadosExcelEmailsProfessores.length} (${Math.round(percentual)}%)`;
             }
             
             progressoBarra.style.width = '100%';
@@ -3974,10 +3974,16 @@
                                 <i class="fas fa-arrow-right"></i> Mover para a Turma:
                             </label>
                             <div class="select-wrapper" style="position: relative;">
-                                <select id="selectNovaTurma" class="form-control" style="width: 100%; padding: 12px; border-radius: 10px; border: 2px solid #e5e7eb; background: white;">
+                                <select id="selectNovaTurma" onchange="admin.alternarCamposNovaTurma()" class="form-control" style="width: 100%; padding: 12px; border-radius: 10px; border: 2px solid #e5e7eb; background: white;">
                                     <option value="">-- Selecione a turma de destino --</option>
                                 </select>
                                 <i class="fas fa-chevron-down" style="position: absolute; right: 15px; top: 50%; transform: translateY(-50%); color: #9ca3af; pointer-events: none;"></i>
+                            </div>
+                            <div id="camposNovaTurma" style="display: none; margin-top: 12px;">
+                                <label for="novaTurmaInput">Código da nova turma *</label>
+                                <input type="text" id="novaTurmaInput" maxlength="3" inputmode="numeric" placeholder="Ex: 205 (2º ano, turma 05)" style="width: 100%; box-sizing: border-box; padding: 12px; border-radius: 10px; border: 2px solid #e5e7eb; background: white; color: #111827; margin: 6px 0 12px;">
+                                <label for="novaTurmaCurso">Curso</label>
+                                <select id="novaTurmaCurso" style="width: 100%; box-sizing: border-box; padding: 12px; border-radius: 10px; border: 2px solid #e5e7eb; background: white; color: #111827; margin: 6px 0 12px;"></select>
                             </div>
                         </div>
                         
@@ -4187,6 +4193,7 @@
                     });
                     options += '<option value="__NOVA_TURMA__">➕ Criar nova turma...</option>';
                     selectDestino.innerHTML = options;
+                    this.alternarCamposNovaTurma();
                 }
                 
                 this.turmasDisponiveis = turmas;
@@ -4395,7 +4402,10 @@
         let sucessos = 0;
         let erros = 0;
         
+        const progresso = this.criarProgresso('Inativando alunos', this.alunosSelecionados.size);
+
         for (const alunoId of this.alunosSelecionados) {
+            progresso.atualizar(this.alunosDaTurma.find(a => a._id === alunoId)?.nome, sucessos, 0);
             try {
                 const token = localStorage.getItem('auth_token');
                 const response = await fetch(`/api/admin/usuarios/${alunoId}/toggle-status`, {
@@ -4422,6 +4432,7 @@
                 erros++;
             }
         }
+        await progresso.fechar(sucessos, 0);
         
         this.atualizarEstatisticasTurma();
         this.renderizarListaAlunos();
@@ -4465,7 +4476,10 @@
         let erros = 0;
         let pulados = 0;
         
+        const progresso = this.criarProgresso('Excluindo alunos', this.alunosSelecionados.size);
+
         for (const alunoId of this.alunosSelecionados) {
+            progresso.atualizar(this.alunosDaTurma.find(a => a._id === alunoId)?.nome, sucessos, pulados);
             try {
                 const token = localStorage.getItem('auth_token');
                 
@@ -4498,6 +4512,7 @@
                 erros++;
             }
         }
+        await progresso.fechar(sucessos, pulados);
         
         // Recarregar a lista de alunos da turma
         await this.carregarAlunosPorTurma();
@@ -4540,7 +4555,10 @@
         
         let sucessos = 0;
         
+        const progresso = this.criarProgresso('Inativando turma', this.alunosDaTurma.length);
+
         for (const aluno of this.alunosDaTurma) {
+            progresso.atualizar(aluno.nome, sucessos, 0);
             try {
                 const token = localStorage.getItem('auth_token');
                 const response = await fetch(`/api/admin/usuarios/${aluno._id}/toggle-status`, {
@@ -4561,6 +4579,7 @@
                 console.error(`Erro ao inativar ${aluno.nome}:`, error);
             }
         }
+        await progresso.fechar(sucessos, 0);
         
         this.atualizarEstatisticasTurma();
         this.renderizarListaAlunos();
@@ -4601,7 +4620,10 @@
         let sucessos = 0;
         let pulados = 0;
         
+        const progresso = this.criarProgresso('Excluindo turma', this.alunosDaTurma.length);
+
         for (const aluno of this.alunosDaTurma) {
+            progresso.atualizar(aluno.nome, sucessos, pulados);
             try {
                 const token = localStorage.getItem('auth_token');
                 
@@ -4627,6 +4649,7 @@
                 console.error(`Erro ao excluir ${aluno.nome}:`, error);
             }
         }
+        await progresso.fechar(sucessos, pulados);
         
         // Recarregar a lista
         await this.carregarAlunosPorTurma();
@@ -4645,6 +4668,50 @@
     // ============ NOVAS FUNÇÕES: EDITAR TURMA / MOVER ALUNOS ============
 
     // Atualizar interface de mover alunos
+    // Janela de progresso ao vivo para ações em massa
+    criarProgresso(titulo, total) {
+        const tela = document.createElement('div');
+        tela.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:20000;';
+        tela.innerHTML = `
+            <div style="background:#fff;color:#111827;border-radius:20px;padding:28px;max-width:420px;width:90%;text-align:center;">
+                <h3 style="margin:0 0 12px;">${titulo}</h3>
+                <div data-contador style="font-size:28px;font-weight:700;"></div>
+                <div style="height:10px;background:#e5e7eb;border-radius:10px;overflow:hidden;margin:12px 0;">
+                    <div data-barra style="height:100%;width:0;background:#10b981;transition:width .3s;"></div>
+                </div>
+                <div data-nome style="font-size:13px;color:#6b7280;min-height:18px;"></div>
+                <div data-resumo style="font-size:14px;margin-top:10px;"></div>
+                <div style="font-size:12px;color:#f59e0b;margin-top:10px;">Não feche nem atualize a página</div>
+            </div>`;
+        document.body.appendChild(tela);
+        
+        const avisarSaida = (e) => { e.preventDefault(); e.returnValue = ''; };
+        window.addEventListener('beforeunload', avisarSaida);
+        
+        let iniciados = 0;
+        const desenhar = (feitos, nome, sucessos, pulados) => {
+            tela.querySelector('[data-contador]').textContent = `${feitos} de ${total}`;
+            tela.querySelector('[data-barra]').style.width = `${total ? (feitos / total) * 100 : 0}%`;
+            tela.querySelector('[data-nome]').textContent = nome;
+            tela.querySelector('[data-resumo]').textContent =
+                `✅ ${sucessos} concluídos  ⚠️ ${pulados} pulados  ❌ ${feitos - sucessos - pulados} falhas`;
+        };
+        
+        return {
+            // chamado antes de processar cada aluno
+            atualizar: (nome, sucessos, pulados) => {
+                desenhar(iniciados, nome ? `Agora: ${nome}` : '', sucessos, pulados);
+                iniciados++;
+            },
+            fechar: async (sucessos, pulados) => {
+                desenhar(total, 'Finalizado', sucessos, pulados);
+                await new Promise(r => setTimeout(r, 1500));
+                window.removeEventListener('beforeunload', avisarSaida);
+                tela.remove();
+            }
+        };
+    },
+
     atualizarUIMoverAlunos() {
         const opcao = document.querySelector('input[name="moverOpcao"]:checked')?.value;
         const btnMover = document.getElementById('btnMoverAlunos');
@@ -4682,10 +4749,17 @@
         let turmaDestino = novaTurma;
         let cursoDestino = '';
         if (novaTurma === '__NOVA_TURMA__') {
-            const dadosTurma = await this.promptNovaTurma();
-            if (!dadosTurma) return;
-            turmaDestino = dadosTurma.turma;
-            cursoDestino = dadosTurma.curso;
+            turmaDestino = document.getElementById('novaTurmaInput').value.trim();
+            cursoDestino = document.getElementById('novaTurmaCurso').value;
+            
+            if (!/^[123]\d{2}$/.test(turmaDestino)) {
+                this.showToast('❌ Código da turma: 3 números, começando por 1, 2 ou 3', 'error');
+                return;
+            }
+            if ((this.turmasDisponiveis || []).includes(turmaDestino)) {
+                this.showToast(`❌ A turma ${turmaDestino} já existe. Escolha-a na lista`, 'error');
+                return;
+            }
         }
         
         if (turmaDestino === turmaOrigem) {
@@ -4726,7 +4800,10 @@
         let sucessos = 0;
         let erros = 0;
         
+        const progresso = this.criarProgresso('Movendo alunos', alunosParaMover.length);
+
         for (const aluno of alunosParaMover) {
+            progresso.atualizar(aluno.nome, sucessos, 0);
             try {
                 const token = localStorage.getItem('auth_token');
                 const response = await fetch(`/api/admin/usuarios/${aluno._id}`, {
@@ -4752,6 +4829,7 @@
                 erros++;
             }
         }
+        await progresso.fechar(sucessos, 0);
         
         // Recarregar tudo
         await this.carregarTurmasParaGerenciar();
@@ -4830,7 +4908,10 @@
         // Mover todos os alunos para a nova turma
         let sucessos = 0;
         
+        const progresso = this.criarProgresso('Progredindo de ano', this.alunosDaTurma.length);
+
         for (const aluno of this.alunosDaTurma) {
+            progresso.atualizar(aluno.nome, sucessos, 0);
             try {
                 const token = localStorage.getItem('auth_token');
                 const response = await fetch(`/api/admin/usuarios/${aluno._id}`, {
@@ -4851,6 +4932,7 @@
                 console.error(`Erro ao mover ${aluno.nome}:`, error);
             }
         }
+        await progresso.fechar(sucessos, 0);
         
         // Recarregar turmas e dados
         await this.carregarTurmasParaGerenciar();
@@ -4868,70 +4950,32 @@
         await this.carregarDadosReais();
     },
 
-    // Modal para criar nova turma: devolve { turma, curso } ou null
-    async promptNovaTurma() {
-        let cursos = [];
+    // Mostra os campos da nova turma quando "Criar nova turma" é escolhido
+    async alternarCamposNovaTurma() {
+        const campos = document.getElementById('camposNovaTurma');
+        if (!campos) return;
+        
+        const criar = document.getElementById('selectNovaTurma')?.value === '__NOVA_TURMA__';
+        campos.style.display = criar ? 'block' : 'none';
+        document.getElementById('novaTurmaInput').value = '';
+        if (!criar) return;
+        
+        const select = document.getElementById('novaTurmaCurso');
+        select.innerHTML = '<option value="">Manter o curso atual dos alunos</option>';
+        document.getElementById('novaTurmaInput').focus();
+        
         try {
             const response = await fetch('/api/admin/cursos', {
                 headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` }
             });
             const data = await response.json();
-            cursos = (data.cursos || []).filter(c => c.ativo !== false)
-                .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+            (data.cursos || []).filter(c => c.ativo !== false)
+                .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'))
+                .forEach(c => select.add(new Option(c.nome, c.nome)));
         } catch (error) {
             console.error('❌ Erro ao buscar cursos:', error);
+            this.showToast('❌ Não foi possível carregar os cursos', 'error');
         }
-        
-        const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-        
-        return new Promise((resolve) => {
-            const modal = document.createElement('div');
-            modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:10000;';
-            const campo = 'width:100%;box-sizing:border-box;padding:12px;border:2px solid #e5e7eb;border-radius:10px;margin:6px 0 16px;background:#fff;color:#111827;';
-            
-            modal.innerHTML = `
-                <div style="background:white;color:#111827;border-radius:20px;padding:30px;max-width:400px;width:90%;">
-                    <h3 style="margin:0 0 20px;">➕ Criar Nova Turma</h3>
-                    <label for="novaTurmaInput">Código da turma *</label>
-                    <input type="text" id="novaTurmaInput" maxlength="3" inputmode="numeric" placeholder="Ex: 205 (2º ano, turma 05)" style="${campo}">
-                    <label for="novaTurmaCurso">Curso</label>
-                    <select id="novaTurmaCurso" style="${campo}">
-                        <option value="">Manter o curso atual dos alunos</option>
-                        ${cursos.map(c => `<option value="${esc(c.nome)}">${esc(c.nome)}</option>`).join('')}
-                    </select>
-                    <div id="novaTurmaErro" style="color:#ef4444;font-size:13px;margin-bottom:12px;"></div>
-                    <div style="display:flex;gap:10px;justify-content:flex-end;">
-                        <button type="button" id="cancelarNovaTurma" style="padding:10px 20px;background:#e5e7eb;color:#111827;border:none;border-radius:8px;cursor:pointer;">Cancelar</button>
-                        <button type="button" id="confirmarNovaTurma" style="padding:10px 20px;background:#10b981;color:white;border:none;border-radius:8px;cursor:pointer;">Criar</button>
-                    </div>
-                </div>
-            `;
-            
-            document.body.appendChild(modal);
-            
-            const input = modal.querySelector('#novaTurmaInput');
-            const fechar = (valor) => { modal.remove(); resolve(valor); };
-            input.focus();
-            
-            modal.querySelector('#confirmarNovaTurma').onclick = () => {
-                const turma = input.value.trim();
-                let erro = '';
-                if (!/^[123]\d{2}$/.test(turma)) erro = 'Use 3 números, começando pelo ano (1, 2 ou 3).';
-                else if ((this.turmasDisponiveis || []).includes(turma)) erro = `A turma ${turma} já existe. Escolha-a na lista.`;
-                
-                if (erro) {
-                    modal.querySelector('#novaTurmaErro').textContent = erro;
-                    return;
-                }
-                fechar({ turma, curso: modal.querySelector('#novaTurmaCurso').value });
-            };
-            
-            input.onkeydown = (e) => {
-                if (e.key === 'Enter') modal.querySelector('#confirmarNovaTurma').click();
-            };
-            modal.querySelector('#cancelarNovaTurma').onclick = () => fechar(null);
-            modal.onclick = (e) => { if (e.target === modal) fechar(null); };
-        });
     },
 
     // ============ MÉTODOS AUXILIARES PARA USUÁRIOS ============
