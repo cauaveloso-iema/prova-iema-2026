@@ -4894,13 +4894,29 @@
             ? `<br><br><strong style="color: #ef4444;">⚠️ A turma ${turmaDestino} já tem ${alunosNoDestino} aluno(s). Eles serão misturados com os que vão chegar.</strong>`
             : '';
         
+        // Avisa para ajustar o Ano Letivo (sem isso, os atendimentos continuam no ano anterior)
+        let avisoAno = '';
+        try {
+            const resposta = await fetch('/api/admin/configuracoes/ano-letivo', {
+                headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` }
+            });
+            const dados = await resposta.json();
+            const cfg = dados.success ? dados.configuracao : null;
+            if (cfg?.habilitado) {
+                avisoAno = `<br><br><strong style="color: #b45309;">📅 Ano Letivo: vigente ${cfg.anoVigente}, turmas do cadastro de ${cfg.anoBaseTurmas}.</strong><br>
+                Depois de mover TODAS as turmas, vá em Configurações > Ano Letivo e coloque o ano novo nos dois campos.`;
+            }
+        } catch (error) {
+            console.warn('Não foi possível consultar o ano letivo:', error);
+        }
+        
         const confirmar = await this.confirmar(
             '🎓 Progressão de Ano',
             `Confirmar progressão de ano letivo?<br><br>
             <strong>${totalAlunos} alunos</strong> serão movidos de<br>
             <strong style="color: #10b981;">${turmaOrigem}</strong> para <strong style="color: #3b82f6;">${turmaDestino}</strong><br><br>
             <span style="color: #f59e0b;">⚠️ Todos os dados e histórico serão mantidos.</span><br>
-            <span style="color: #10b981;">✅ Os alunos podem ser movidos novamente depois.</span>${avisoDestino}`
+            <span style="color: #10b981;">✅ Os alunos podem ser movidos novamente depois.</span>${avisoDestino}${avisoAno}`
         );
         
         if (!confirmar) return;
