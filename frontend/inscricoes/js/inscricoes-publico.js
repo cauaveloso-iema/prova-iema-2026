@@ -27,7 +27,7 @@ const FAIXAS_RENDA = [
     'De 2 a 3 salários mínimos','Acima de 3 salários mínimos'
 ];
 
-const PROGRAMAS_SOCIAIS = ['Bolsa Família','Auxílio Brasil','Nenhum','Outro'];
+const PROGRAMAS_SOCIAIS = ['Bolsa Família','Nenhum','Outro'];
 
 const state = {
     config: null,
@@ -551,11 +551,51 @@ function configurarLGPD() {
 // ============================================================================
 // CONFIG
 // ============================================================================
+const mostrar = (seletor, visivel) => $$(seletor).forEach(el => el.classList.toggle('ins-hidden', !visivel));
+
+function definirBadge(classe, icone, texto) {
+    const badge = document.getElementById('cfg-badge-periodo');
+    if (!badge) return;
+    badge.className = `ins-hero-badge ${classe}`;
+    badge.innerHTML = `<i class="fas ${icone}"></i> ${escapeHtml(texto)}`;
+}
+
+function mostrarAviso(titulo, texto, podeTentar = false) {
+    $('#ins-aviso-titulo').textContent = titulo;
+    $('#ins-aviso-texto').textContent = texto;
+    mostrar('#ins-aviso-fechado', true);
+    mostrar('#btn-recarregar', podeTentar);
+}
+
+// O formulário começa oculto no HTML e só aparece se o servidor confirmar que está aberto.
+function aplicarDisponibilidade(cfg) {
+    const aberto = cfg.aberto === true;
+    mostrar('#form-inscricao, #chip-protocolo', aberto);
+    mostrar('#ins-aviso-fechado', false);
+
+    const consulta = cfg.permiteConsultaPublica !== false;
+    mostrar('#consulta, a[href="#consulta"]', consulta);
+
+    if (aberto) return definirBadge('aberto', 'fa-circle-check', 'Inscrições abertas');
+
+    const inicio = new Date(cfg.dataInicio);
+    if (cfg.ativo !== false && inicio > new Date()) {
+        definirBadge('fechado', 'fa-calendar', 'Inscrições em breve');
+        return mostrarAviso('As inscrições ainda não começaram',
+            `O formulário será liberado em ${formatarDataHora(inicio)}.`);
+    }
+
+    definirBadge('fechado', 'fa-lock', 'Inscrições encerradas');
+    mostrarAviso('Inscrições indisponíveis', cfg.vagasRestantes === 0
+        ? 'As vagas para este processo foram esgotadas.'
+        : (cfg.mensagemEncerrado || 'Não há inscrições abertas no momento.'));
+}
+
 async function carregarConfig() {
     try {
-        const resp = await fetch(`${API_BASE}/publica/config`);
+        const resp = await fetch(`${API_BASE}/publica/config`, { cache: 'no-store' });
         const data = await resp.json();
-        if (!data.success) throw new Error(data.error || 'Erro ao carregar configuração.');
+        if (!resp.ok || !data.success) throw new Error(data.error || 'Erro ao carregar configuração.');
         state.config = data.config;
         const cfg = data.config;
 
@@ -563,46 +603,29 @@ async function carregarConfig() {
         set('cfg-titulo', cfg.titulo);
         set('cfg-serie', cfg.subtitulo || cfg.serie);
         set('cfg-objetivo', cfg.objetivo);
-
-        const badge = document.getElementById('cfg-badge-periodo');
-        if (badge) {
-            if (cfg.aberto) { badge.className = 'ins-hero-badge aberto'; badge.innerHTML = '<i class="fas fa-circle-check"></i> Inscrições abertas'; }
-            else            { badge.className = 'ins-hero-badge fechado'; badge.innerHTML = '<i class="fas fa-lock"></i> Inscrições encerradas'; }
-        }
-
-        const prazo = document.getElementById('cfg-prazo');
-        if (prazo) prazo.textContent = `${formatarData(cfg.dataInicio)} a ${formatarData(cfg.dataFim)}`;
-
-        const versao = document.getElementById('lgpd-versao');
-        if (versao) versao.textContent = `Versão do termo: ${cfg.versaoTermo || '1.0'}`;
+        set('cfg-prazo', `${formatarData(cfg.dataInicio)} a ${formatarData(cfg.dataFim)}`);
+        set('lgpd-versao', `Versão do termo: ${cfg.versaoTermo || '1.0'}`);
 
         state.biometriaHabilitada = !!cfg.solicitarBiometria;
-        const bioBox = document.getElementById('biometria-box');
-        if (bioBox) bioBox.classList.toggle('ins-hidden', !state.biometriaHabilitada);
+        mostrar('#biometria-box', state.biometriaHabilitada);
 
-        if (!cfg.aberto) {
-            const aviso = document.getElementById('ins-aviso-fechado');
-            const texto = document.getElementById('ins-aviso-texto');
-            if (aviso) aviso.classList.remove('ins-hidden');
-            if (texto) texto.textContent = cfg.vagasRestantes === 0
-                ? 'As vagas para este processo foram esgotadas.'
-                : (cfg.mensagemEncerrado || 'As inscrições estão encerradas no momento.');
-            const btn = document.getElementById('btn-enviar');
-            if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-lock"></i> Inscrições encerradas'; }
-        }
+        aplicarDisponibilidade(cfg);
 
-        if (cfg.vagas > 0) {
-            const chips = document.querySelector('.ins-chips');
-            if (chips) {
-                const chip = document.createElement('span');
-                chip.className = 'ins-chip';
-                chip.innerHTML = `<i class="fas fa-users"></i> ${cfg.vagasRestantes} vaga(s) restante(s)`;
-                chips.appendChild(chip);
-            }
+        let chip = document.getElementById('chip-vagas');
+        if (chip) chip.remove();
+        if (cfg.aberto && cfg.vagas > 0) {
+            chip = document.createElement('span');
+            chip.id = 'chip-vagas';
+            chip.className = 'ins-chip';
+            chip.innerHTML = `<i class="fas fa-users"></i> ${Number(cfg.vagasRestantes)} vaga(s) restante(s)`;
+            $('.ins-chips').appendChild(chip);
         }
     } catch (err) {
         console.error(err);
-        toast('Não foi possível carregar a configuração da inscrição.', 'error');
+        mostrar('#form-inscricao', false);
+        definirBadge('fechado', 'fa-circle-exclamation', 'Período não confirmado');
+        mostrarAviso('Não foi possível carregar as inscrições',
+            'Verifique sua conexão e tente novamente.', true);
     }
 }
 
@@ -656,6 +679,8 @@ function configurarEnvio() {
                 body: JSON.stringify(payload)
             });
             const data = await resp.json();
+            // 403: o período encerrou ou as vagas acabaram enquanto a pessoa preenchia
+            if (resp.status === 403) await carregarConfig();
             if (!resp.ok || !data.success) throw new Error(data.error || 'Não foi possível enviar a inscrição.');
 
             mostrarSucesso(data.protocolo);
@@ -709,22 +734,8 @@ function configurarSucesso() {
     const nova = document.getElementById('btn-nova-inscricao');
     if (nova) {
         nova.addEventListener('click', () => {
-            const form = document.getElementById('form-inscricao');
-            const steps = document.getElementById('ins-steps');
-            const progress = document.querySelector('.ins-progress');
-            const sucesso = document.getElementById('ins-sucesso');
-
-            if (form) { form.reset(); form.classList.remove('ins-hidden'); }
-            if (steps) steps.classList.remove('ins-hidden');
-            if (progress) progress.classList.remove('ins-hidden');
-            if (sucesso) sucesso.classList.add('ins-hidden');
-
-            state.lgpdAceito = false;
-            state.biometriaCapturada = false;
-            state.biometriaCredential = null;
-            document.querySelectorAll('.ins-field').forEach(f => f.classList.remove('invalido'));
-            document.querySelectorAll('.ins-err').forEach(e => e.textContent = '');
-            irParaPasso(1);
+            history.replaceState(null, '', location.pathname + location.search);
+            location.reload();
         });
     }
 }
@@ -791,5 +802,6 @@ document.addEventListener('DOMContentLoaded', () => {
     configurarSucesso();
     configurarConsulta();
     atualizarStepper();
+    document.getElementById('btn-recarregar').addEventListener('click', carregarConfig);
     carregarConfig();
 });

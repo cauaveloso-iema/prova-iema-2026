@@ -36,9 +36,21 @@
         else console.log(`[${tipo || 'info'}] ${mensagem}`);
     },
 
-    async _bkConfirmar(titulo, html) {
-        if (typeof this.confirmar === 'function') return await this.confirmar(titulo, html);
-        return window.confirm(String(html).replace(/<[^>]+>/g, ''));
+    // Usa o modal do próprio backup: como é criado por último, fica acima dos que já estão abertos.
+    _bkConfirmar(titulo, html) {
+        return new Promise((resolve) => {
+            const responder = (valor, fechar) => { fechar(); resolve(valor); };
+            const { overlay, fechar } = this._bkModal({
+                titulo,
+                html,
+                botoes: [
+                    { texto: 'Cancelar', classe: 'sec', onClick: ({ fechar }) => responder(false, fechar) },
+                    { texto: 'Confirmar', classe: 'perigo', onClick: ({ fechar }) => responder(true, fechar) }
+                ]
+            });
+            const x = overlay.querySelector('[data-bk="fechar"]');
+            if (x) x.addEventListener('click', () => responder(false, fechar));
+        });
     },
 
     _bkFmtData(iso) {

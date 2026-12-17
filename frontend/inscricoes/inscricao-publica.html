@@ -56,7 +56,7 @@
             <div class="ins-chips">
                 <span class="ins-chip"><i class="fas fa-clock"></i> <span id="cfg-prazo">—</span></span>
                 <span class="ins-chip"><i class="fas fa-user-shield"></i> Dados protegidos (LGPD)</span>
-                <span class="ins-chip"><i class="fas fa-ticket"></i> Protocolo ao final</span>
+                <span class="ins-chip ins-hidden" id="chip-protocolo"><i class="fas fa-ticket"></i> Protocolo ao final</span>
             </div>
         </div>
     </section>
@@ -64,12 +64,13 @@
     <div class="ins-alert ins-alert-warning ins-hidden" id="ins-aviso-fechado">
         <i class="fas fa-triangle-exclamation"></i>
         <div>
-            <strong>Inscrições indisponíveis</strong>
+            <strong id="ins-aviso-titulo">Inscrições indisponíveis</strong>
             <p id="ins-aviso-texto">As inscrições estão encerradas no momento.</p>
+            <button type="button" class="ins-btn ins-btn-ghost ins-btn-sm ins-hidden" id="btn-recarregar">Tentar novamente</button>
         </div>
     </div>
 
-    <form id="form-inscricao" novalidate autocomplete="off">
+    <form id="form-inscricao" class="ins-hidden" novalidate autocomplete="off">
 
         <div class="ins-steps" id="ins-steps">
             <div class="ins-step ativo" data-passo="1"><span>1</span><small>Aluno</small></div>
