@@ -15,6 +15,7 @@ const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
+const backupService = require('../services/backup-service');
 
 // ============================================================================
 // MIDDLEWARE DE AUTENTICAÇÃO
@@ -34,6 +35,7 @@ const authenticateAdmin = (req, res, next) => {
         }
         req.userId = user.id;
         req.userRole = user.role;
+        req.userNome = user.nome;
         next();
     });
 };
@@ -631,6 +633,14 @@ router.delete('/colecao/:nome/registro/:id', async (req, res) => {
             }
         }
 
+        // 🗑️ Guarda cópia na Lixeira antes de excluir (se não conseguir, NÃO exclui)
+        await backupService.protegerAntesDeExcluir({
+            colecao: nome,
+            filtro: { _id: new mongoose.Types.ObjectId(id) },
+            usuario: { id: req.userId, nome: req.userNome, role: req.userRole },
+            motivo: 'exclusao-registro'
+        });
+
         const resultado = await db.collection(nome).deleteOne({ _id: new mongoose.Types.ObjectId(id) });
 
         if (resultado.deletedCount === 0) {
@@ -640,7 +650,7 @@ router.delete('/colecao/:nome/registro/:id', async (req, res) => {
         res.json({ success: true, message: 'Registro excluído', detalhes: { colecao: nome, id } });
     } catch (error) {
         console.error('❌ Erro ao excluir registro:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(error.status || 500).json({ success: false, error: error.message });
     }
 });
 
@@ -688,16 +698,25 @@ router.post('/colecao/:nome/excluir-massa', async (req, res) => {
             });
         }
 
+        // 🗑️ Cópia de segurança antes de excluir (lixeira; se for volume muito grande, snapshot completo)
+        const protecao = await backupService.protegerAntesDeExcluir({
+            colecao: nome,
+            filtro,
+            usuario: { id: req.userId, nome: req.userNome, role: req.userRole },
+            motivo: 'exclusao-em-massa'
+        });
+
         const resultado = await db.collection(nome).deleteMany(filtro);
 
         res.json({
             success: true,
             message: `${resultado.deletedCount} registro(s) excluído(s)`,
-            totalExcluidos: resultado.deletedCount
+            totalExcluidos: resultado.deletedCount,
+            copiaSeguranca: protecao
         });
     } catch (error) {
         console.error('❌ Erro na exclusão em massa:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(error.status || 500).json({ success: false, error: error.message });
     }
 });
 
@@ -732,17 +751,27 @@ router.post('/colecao/:nome/limpar', async (req, res) => {
         }
 
         const totalAntes = await db.collection(nome).countDocuments();
+
+        // 🗑️ Cópia de segurança antes de limpar (lixeira; se for volume muito grande, snapshot completo)
+        const protecao = await backupService.protegerAntesDeExcluir({
+            colecao: nome,
+            filtro: {},
+            usuario: { id: req.userId, nome: req.userNome, role: req.userRole },
+            motivo: 'limpeza-de-colecao'
+        });
+
         const resultado = await db.collection(nome).deleteMany({});
 
         res.json({
             success: true,
             message: `Coleção "${nome}" limpa: ${resultado.deletedCount} registros removidos`,
             totalRemovidos: resultado.deletedCount,
-            totalAntes
+            totalAntes,
+            copiaSeguranca: protecao
         });
     } catch (error) {
         console.error('❌ Erro ao limpar coleção:', error);
-        res.status(500).json({ success: false, error: error.message });
+        res.status(error.status || 500).json({ success: false, error: error.message });
     }
 });
 

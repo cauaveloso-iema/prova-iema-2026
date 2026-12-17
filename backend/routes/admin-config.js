@@ -8,6 +8,7 @@ const mongoose = require('mongoose'); // 🔥 IMPORTANTE
 const ConfigService = require('../services/config-service');
 const anoLetivoService = require('../services/ano-letivo-service');
 const temaService = require('../services/tema-comemorativo-service');
+const backupService = require('../services/backup-service');
 
 const configService = new ConfigService();
 
@@ -245,7 +246,8 @@ router.post('/configuracoes', authenticateToken, async (req, res) => {
             });
         }
 
-        console.log('📦 Configurações recebidas:', JSON.stringify(configuracoes, null, 2));
+        // (não imprime os valores: podem conter chaves/tokens de e-mail e outros segredos)
+        console.log('📦 Configurações recebidas. Chaves:', Object.keys(configuracoes || {}).join(', '));
         
         const result = await configService.salvarConfiguracoes(configuracoes, req.userId);
         
@@ -303,20 +305,44 @@ router.put('/configuracoes/:chave', authenticateToken, async (req, res) => {
 router.delete('/configuracoes/:chave', authenticateToken, async (req, res) => {
     try {
         const { chave } = req.params;
+
+        // 🗑️ Cópia de segurança do valor atual antes de resetar
+        await backupService.protegerAntesDeExcluir({
+            colecao: getConfigModel().collection.name,
+            filtro: { chave },
+            usuario: req.userId,
+            motivo: 'reset-configuracao',
+            origem: 'admin-config'
+        });
+
         const result = await configService.resetarConfiguracao(chave);
         res.json(result);
     } catch (error) {
-        res.status(500).json({ success: false, error: error.message });
+        res.status(error.status || 500).json({ success: false, error: error.message });
     }
 });
 
 // ===== RESETAR TODAS CONFIGURAÇÕES =====
 router.post('/configuracoes/reset', authenticateToken, async (req, res) => {
     try {
+        // 🔒 Ação destrutiva: somente Super Administrador
+        if (req.userRole !== 'super_admin') {
+            return res.status(403).json({ success: false, error: 'Apenas o Super Administrador pode resetar todas as configurações.' });
+        }
+
+        // 🗑️ Cópia de segurança de TODAS as configurações antes de resetar
+        await backupService.protegerAntesDeExcluir({
+            colecao: getConfigModel().collection.name,
+            filtro: {},
+            usuario: req.userId,
+            motivo: 'reset-todas-configuracoes',
+            origem: 'admin-config'
+        });
+
         const result = await configService.resetarTodasConfiguracoes();
         res.json(result);
     } catch (error) {
-        res.status(500).json({ success: false, error: error.message });
+        res.status(error.status || 500).json({ success: false, error: error.message });
     }
 });
 

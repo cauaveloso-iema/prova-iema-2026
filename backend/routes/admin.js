@@ -2280,8 +2280,9 @@ router.delete('/turmas/:id/alunos/:alunoId', authenticateTokenLocal, isSuperAdmi
     }
 
     // 🔥 1. REMOVER DO ARRAY DA TURMA
+    // $pull (em vez de save) para a Lixeira guardar quem foi removido
+    await Turma.updateOne({ _id: turma._id }, { $pull: { alunos: aluno._id } });
     turma.alunos = turma.alunos.filter(id => id.toString() !== alunoId.toString());
-    await turma.save();
 
     // 🔥 2. LIMPAR O CAMPO STRING DO ALUNO (sincronização)
     await sincronizarTurmaDoAluno(aluno._id, turma.nome, '');
@@ -4198,264 +4199,20 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
 // ============================================================================
 // BACKUPS
 // ============================================================================
-
-router.get('/backups', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
-  try {
-    const backupDir = path.join(__dirname, '..', 'backups');
-
-    if (!fs.existsSync(backupDir)) {
-      fs.mkdirSync(backupDir, { recursive: true });
-      return res.json({ success: true, backups: [] });
-    }
-
-    const files = fs.readdirSync(backupDir)
-      .filter(f => f.endsWith('.json') || f.endsWith('.gz'))
-      .map(f => {
-        const stats = fs.statSync(path.join(backupDir, f));
-        return {
-          nome: f,
-          tamanho: (stats.size / 1024 / 1024).toFixed(2) + ' MB',
-          data: stats.mtime,
-          criadoEm: stats.birthtime
-        };
-      })
-      .sort((a, b) => new Date(b.data) - new Date(a.data));
-
-    res.json({ success: true, backups: files });
-
-  } catch (error) {
-    logger.error('❌ Erro ao listar backups:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-router.post('/backups/criar', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
-  try {
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const backupDir = path.join(__dirname, '..', 'backups');
-
-    if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
-
-    const backupFile = path.join(backupDir, `backup_${timestamp}.json`);
-
-    const [users, turmas, provas, resultados, provasRealizadas] = await Promise.all([
-      User.find({}).lean(),
-      Turma.find({}).populate('alunos professorId').lean(),
-      Prova.find({}).lean(),
-      Resultado.find({}).populate('userId provaId').lean(),
-      ProvaRealizada.find({}).populate('alunoId provaId').lean()
-    ]);
-
-    const backupData = {
-      timestamp: new Date().toISOString(),
-      version: '1.0',
-      data: { users, turmas, provas, resultados, provasRealizadas },
-      estatisticas: {
-        totalUsers: users.length,
-        totalTurmas: turmas.length,
-        totalProvas: provas.length,
-        totalResultados: resultados.length,
-        totalProvasRealizadas: provasRealizadas.length
-      }
-    };
-
-    fs.writeFileSync(backupFile, JSON.stringify(backupData, null, 2));
-
-    const gzip = require('zlib').createGzip();
-    const input = fs.createReadStream(backupFile);
-    const output = fs.createWriteStream(backupFile + '.gz');
-
-    input.pipe(gzip).pipe(output);
-
-    output.on('finish', () => {
-      fs.unlinkSync(backupFile);
-    });
-
-    res.json({
-      success: true,
-      message: 'Backup criado com sucesso',
-      arquivo: `backup_${timestamp}.json.gz`,
-      estatisticas: backupData.estatisticas
-    });
-
-  } catch (error) {
-    logger.error('❌ Erro ao criar backup:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-router.post('/backups/restaurar/:arquivo', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
-  try {
-    const { arquivo } = req.params;
-    const backupPath = path.join(__dirname, '..', 'backups', arquivo);
-
-    if (!fs.existsSync(backupPath)) {
-      return res.status(404).json({ success: false, error: 'Arquivo de backup não encontrado' });
-    }
-
-    let backupData;
-
-    if (arquivo.endsWith('.gz')) {
-      const zlib = require('zlib');
-      const gunzip = zlib.createGunzip();
-      const input = fs.createReadStream(backupPath);
-
-      backupData = await new Promise((resolve, reject) => {
-        let data = '';
-        input.pipe(gunzip)
-          .on('data', chunk => data += chunk)
-          .on('end', () => resolve(JSON.parse(data)))
-          .on('error', reject);
-      });
-    } else {
-      backupData = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
-    }
-
-    res.json({
-      success: true,
-      message: 'Backup carregado. Iniciar restauração?',
-      preview: {
-        timestamp: backupData.timestamp,
-        estatisticas: backupData.estatisticas,
-        colecoes: Object.keys(backupData.data)
-      },
-      confirmToken: jwt.sign(
-        { action: 'restore', backup: arquivo, timestamp: Date.now() },
-        process.env.JWT_SECRET,
-        { expiresIn: '5m' }
-      )
-    });
-
-  } catch (error) {
-    logger.error('❌ Erro ao restaurar backup:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-router.get('/backups/download/:arquivo', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
-  try {
-    const { arquivo } = req.params;
-    logger.info(`📥 Admin ${req.userId} tentando baixar backup: ${arquivo}`);
-
-    if (arquivo.includes('..') || arquivo.includes('/') || arquivo.includes('\\')) {
-      logger.warn(`🚫 Tentativa de path traversal: ${arquivo}`);
-      return res.status(400).json({ success: false, error: 'Nome de arquivo inválido' });
-    }
-
-    const backupPath = path.join(__dirname, '..', 'backups', arquivo);
-
-    if (!fs.existsSync(backupPath)) {
-      return res.status(404).json({ success: false, error: 'Arquivo de backup não encontrado' });
-    }
-
-    const stats = fs.statSync(backupPath);
-
-    res.setHeader('Content-Type', 'application/gzip');
-    res.setHeader('Content-Disposition', `attachment; filename="${arquivo}"`);
-    res.setHeader('Content-Length', stats.size);
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
-
-    const fileStream = fs.createReadStream(backupPath);
-    fileStream.pipe(res);
-
-    fileStream.on('error', (error) => {
-      logger.error('❌ Erro ao enviar arquivo:', error);
-      if (!res.headersSent) {
-        res.status(500).json({ success: false, error: 'Erro ao enviar arquivo' });
-      }
-    });
-
-  } catch (error) {
-    logger.error('❌ Erro ao baixar backup:', error);
-    res.status(500).json({ success: false, error: 'Erro ao baixar backup: ' + error.message });
-  }
-});
-
-router.post('/backups/confirmar-restauracao', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
-  try {
-    const { token } = req.body;
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    if (decoded.action !== 'restore') {
-      return res.status(400).json({ success: false, error: 'Token inválido' });
-    }
-
-    const backupPath = path.join(__dirname, '..', 'backups', decoded.backup);
-
-    if (!fs.existsSync(backupPath)) {
-      return res.status(404).json({ success: false, error: 'Arquivo de backup não encontrado' });
-    }
-
-    let backupData;
-
-    if (decoded.backup.endsWith('.gz')) {
-      const zlib = require('zlib');
-      const gunzip = zlib.createGunzip();
-      const input = fs.createReadStream(backupPath);
-
-      backupData = await new Promise((resolve, reject) => {
-        let data = '';
-        input.pipe(gunzip)
-          .on('data', chunk => data += chunk)
-          .on('end', () => resolve(JSON.parse(data)))
-          .on('error', reject);
-      });
-    } else {
-      backupData = JSON.parse(fs.readFileSync(backupPath, 'utf8'));
-    }
-
-    await Promise.all([
-      User.deleteMany({}),
-      Turma.deleteMany({}),
-      Prova.deleteMany({}),
-      Resultado.deleteMany({}),
-      ProvaRealizada.deleteMany({})
-    ]);
-
-    await User.insertMany(backupData.data.users);
-    await Turma.insertMany(backupData.data.turmas);
-    await Prova.insertMany(backupData.data.provas);
-    await Resultado.insertMany(backupData.data.resultados);
-    await ProvaRealizada.insertMany(backupData.data.provasRealizadas);
-
-    res.json({
-      success: true,
-      message: 'Backup restaurado com sucesso!',
-      estatisticas: backupData.estatisticas
-    });
-
-  } catch (error) {
-    logger.error('❌ Erro na restauração:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-router.delete('/backups/excluir/:arquivo', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
-  try {
-    const { arquivo } = req.params;
-    logger.info(`🗑️ Admin ${req.userId} excluindo backup: ${arquivo}`);
-
-    if (arquivo.includes('..') || arquivo.includes('/') || arquivo.includes('\\')) {
-      return res.status(400).json({ success: false, error: 'Nome de arquivo inválido' });
-    }
-
-    const backupPath = path.join(__dirname, '..', 'backups', arquivo);
-
-    if (!fs.existsSync(backupPath)) {
-      return res.status(404).json({ success: false, error: 'Arquivo de backup não encontrado' });
-    }
-
-    fs.unlinkSync(backupPath);
-    logger.info(`✅ Backup excluído com sucesso: ${arquivo}`);
-
-    res.json({ success: true, message: 'Backup excluído com sucesso!' });
-
-  } catch (error) {
-    logger.error('❌ Erro ao excluir backup:', error);
-    res.status(500).json({ success: false, error: 'Erro ao excluir backup: ' + error.message });
-  }
-});
+// As rotas de backup/restauração/lixeira ficam em routes/backup-routes.js e a
+// lógica em services/backup-service.js (backup completo em streaming, validação
+// por checksum, restauração segura com snapshot automático, lixeira, agendador).
+//
+// Permissões (aplicadas dentro do próprio módulo):
+//   admin + super_admin: listar, status, criar, validar
+//   somente super_admin: restaurar, baixar, excluir, recuperar registro, lixeira
+//   tokens temporários de 2FA nunca são aceitos.
+//
+// Rota de gatilho externo (sem JWT, protegida por BACKUP_CRON_TOKEN) para
+// hospedagens que "dormem": POST /api/admin/backups/cron
+const backupRoutes = require('./backup-routes');
+router.post('/backups/cron', backupRoutes.rotaCron);
+router.use('/backups', authenticateTokenLocal, backupRoutes.rotasAutenticadas);
 
 // ============================================================================
 // MONITORAMENTO

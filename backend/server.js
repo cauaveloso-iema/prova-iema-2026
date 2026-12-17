@@ -51,6 +51,15 @@ const Groq = require('groq-sdk');
 // ============================================================================
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
+// 🗑️ LIXEIRA AUTOMÁTICA: toda exclusão feita via Mongoose (findByIdAndDelete,
+// deleteOne, deleteMany...) guarda uma cópia por 30 dias antes de apagar.
+// ⚠️ Fica DEPOIS do dotenv (lê BACKUP_*/LIXEIRA_*) e ANTES de qualquer require('./models/...').
+try {
+  mongoose.plugin(require('./services/backup-service').pluginLixeira());
+} catch (err) {
+  console.warn('⚠️ Lixeira automática indisponível:', err.message);
+}
+
 // ============================================================================
 // LOGGER
 // ============================================================================
@@ -961,6 +970,13 @@ const connectToDatabase = async () => {
       logger.warn('⚠️ Erro ao iniciar worker de rascunhos:', error.message);
     }
 
+    // 💾 Backup automático diário (com catch-up se o servidor estava dormindo)
+    try {
+      require('./services/backup-service').iniciarAgendador();
+    } catch (error) {
+      logger.warn('⚠️ Erro ao iniciar agendador de backup:', error.message);
+    }
+
     let reconectando = false;
 
     mongoose.connection.on('disconnected', () => {
@@ -970,6 +986,11 @@ const connectToDatabase = async () => {
 
       setTimeout(async () => {
         try {
+          // o driver já reconecta sozinho; só força se continuar desconectado
+          if (mongoose.connection.readyState === 1 || mongoose.connection.readyState === 2) {
+            reconectando = false;
+            return;
+          }
           await mongoose.connect(connectionUri, options);
           logger.info('✅ Reconexão bem-sucedida!');
         } catch (err) {
@@ -1011,6 +1032,15 @@ const connectToDatabase = async () => {
     logger.error('='.repeat(60));
 
     if (isDev) {
+      // 🔒 O fallback do DEV apontava para o Atlas (PRODUÇÃO): qualquer exclusão,
+      // teste ou restauração feita em desenvolvimento atingiria dados reais.
+      // Agora só acontece se PERMITIR_FALLBACK_ATLAS=true estiver no .env.
+      if (process.env.PERMITIR_FALLBACK_ATLAS !== 'true') {
+        logger.warn('⚠️ MongoDB local indisponível. Fallback para o Atlas está DESATIVADO (protege os dados de produção).');
+        logger.warn('   Inicie o MongoDB local (Compass/mongod) ou defina PERMITIR_FALLBACK_ATLAS=true.');
+        logger.warn('⚠️ Servidor continuará SEM banco');
+        return false;
+      }
       logger.info('🔄 Tentando fallback...');
       try {
         const fallbackUri = process.env.MONGODB_ATLAS_URI || process.env.MONGODB_URI;
@@ -1177,6 +1207,10 @@ app.get('/api/sistema/status', async (req, res) => {
     res.status(500).json({ success: false, error: error.message });
   }
 });
+
+// 👤 Guarda QUEM está fazendo a requisição (do token JWT) para a Lixeira registrar
+// quem apagou cada coisa. Fica DEPOIS do session/body parsers e ANTES das rotas.
+app.use('/api', require('./services/backup-service').middlewareUsuario);
 
 try {
   const turmasRouter = require('./routes/turmas');
