@@ -30,6 +30,8 @@
             
             const data = await response.json();
             let config = data.success ? data.configuracoes : this.getConfiguracoesPadrao();
+            // sem os valores gravados, salvar apagaria as configurações reais
+            this.configCarregada = data.success === true;
 
             // ===== 🔥 CORREÇÃO 1: CARREGAR O VALOR DO FACE ID DIRETAMENTE DO BANCO =====
             try {
@@ -542,8 +544,9 @@
             // ===== 🔥 CORREÇÃO 2: SALVAR CONFIGURAÇÃO NO OBJETO =====
             this.configAtual = config;
             
-            // ===== 🔥 CORREÇÃO 3: INICIALIZAR EVENTOS =====
-            this.inicializarEventosConfig();
+            // ===== 🔥 CORREÇÃO 3: MONTAR TODAS AS ABAS E INICIALIZAR EVENTOS =====
+            // todos os campos precisam existir na página, senão o Salvar grava o padrão por cima
+            this.recriarConteudoConfig('aparencia');
             
             // ===== 🔥 CORREÇÃO 4: APLICAR CONFIGURAÇÕES NOS CAMPOS =====
             setTimeout(() => {
@@ -840,13 +843,13 @@
                 if (backupRetention) backupRetention.value = config.backups.manterPor || 30;
                 
                 const backupLocal = document.getElementById('config_backup_local');
-                if (backupLocal) backupLocal.value = config.backups.local || 'local';
+                if (backupLocal) backupLocal.value = config.backups?.destino === 'local' ? 'local' : 'auto';
                 
                 const backupMax = document.getElementById('config_backup_max');
                 if (backupMax) backupMax.value = config.backups.maxBackups || 50;
                 
                 const backupIncluirArquivos = document.getElementById('config_backup_incluir_arquivos');
-                if (backupIncluirArquivos) backupIncluirArquivos.checked = config.backups.incluirArquivos !== false;
+                if (backupIncluirArquivos) backupIncluirArquivos.checked = false;
                 
                 const backupCompactar = document.getElementById('config_backup_compactar');
                 if (backupCompactar) backupCompactar.checked = config.backups.compactar !== false;
@@ -3136,14 +3139,13 @@
         usuarioField.readOnly = false;
         
         if (servico === 'resend') {
-            // 🔥 AUTO PREENCHIMENTO COMPLETO PARA RESEND (COM SENHA!)
+            // Preenche o servidor SMTP. A chave de API NUNCA fica no frontend.
             hostField.value = 'smtp.resend.com';
             portaField.value = '465';
             segurancaField.value = 'ssl';
             usuarioField.value = 'resend';
-            senhaField.value = 're_D3VHHpZd_MLCmsRGAWoRLxfYvT5xWxqCv'; // SUA API KEY
-            remetenteField.value = 'onboarding@resend.dev';
-            nomeField.value = 'EducaPleno';
+            if (!remetenteField.value) remetenteField.value = 'onboarding@resend.dev';
+            if (!nomeField.value) nomeField.value = 'EducaPleno';
             
             // Campos readonly (não devem ser alterados)
             hostField.readOnly = true;
@@ -3151,11 +3153,11 @@
             usuarioField.readOnly = true;
             
             if (senhaHint) {
-                senhaHint.innerHTML = '✅ Senha do Resend preenchida automaticamente';
-                senhaHint.style.color = '#28a745';
+                senhaHint.innerHTML = 'Digite a chave do Resend só se quiser trocá-la';
+                senhaHint.style.color = '#6c757d';
             }
             
-            console.log('✅ Configurações completas do Resend aplicadas (com senha!)');
+            console.log('✅ Configurações do Resend aplicadas');
         } 
         else if (servico === 'brevo') {
             hostField.value = 'smtp-relay.brevo.com';
@@ -3392,6 +3394,10 @@
     // ============ SALVAR CONFIGURAÇÕES ============
     async salvarConfiguracoes() {
         try {
+            if (!this.configCarregada) {
+                this.mostrarStatus('❌ As configurações não foram carregadas. Atualize a página antes de salvar.', 'error');
+                return;
+            }
             this.mostrarStatus('💾 Salvando configurações...', 'info');
             
             // Coletar todos os valores dos campos
@@ -3982,7 +3988,7 @@
                 
                 // Se for Resend e a senha não estiver preenchida, preencher automaticamente
                 if (config.email?.servico === 'resend' && !config.email?.senha) {
-                    config.email.senha = 're_D3VHHpZd_MLCmsRGAWoRLxfYvT5xWxqCv';
+                    config.email.senha = ''; // a chave fica só no servidor
                 }
                 
                 this.configAtual = config;
