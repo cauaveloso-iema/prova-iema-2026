@@ -253,6 +253,10 @@ async function listarTurmasDoAno(req) {
     });
     doCadastro = turmasUsuarios.map(t => turmaParaAno(t, req)).filter(Boolean);
   }
+  // Ano das turmas do cadastro (ou recurso desligado): só as turmas que existem hoje
+  if (!ano || ano === req.anoLetivoConfig.anoBaseTurmas) {
+    return [...new Set(doCadastro.filter(t => t !== 'Não informada'))].sort();
+  }
   return [...new Set([
     ...doAno.filter(t => t && t !== 'Não informada'),
     ...doCadastro
