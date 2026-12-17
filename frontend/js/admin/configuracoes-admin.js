@@ -2520,6 +2520,8 @@
     renderConfigBackup(config) {
         const ultimoBackup = config.backups?.ultimoBackup ? new Date(config.backups.ultimoBackup).toLocaleString('pt-BR') : 'Nunca';
         
+        setTimeout(() => this.carregarInfoBackup(), 100);
+
         return `
             <div class="config-section active" id="config-backup">
                 <h3 class="section-title">
@@ -2546,7 +2548,7 @@
                         </div>
                         
                         <div class="form-group">
-                            <label>Horário (para backups diários)</label>
+                            <label>Horário (não vale para "a cada hora")</label>
                             <input type="time" id="config_backup_horario" class="form-control" 
                                 value="${config.backups?.horario || '03:00'}">
                         </div>
@@ -2564,9 +2566,8 @@
                         <div class="form-group">
                             <label>Local de armazenamento</label>
                             <select id="config_backup_local" class="form-control">
-                                <option value="local" ${config.backups?.local === 'local' ? 'selected' : ''}>💾 Local (servidor)</option>
-                                <option value="s3" ${config.backups?.local === 's3' ? 'selected' : ''}>☁️ AWS S3</option>
-                                <option value="google" ${config.backups?.local === 'google' ? 'selected' : ''}>☁️ Google Drive</option>
+                                <option value="auto" ${config.backups?.destino !== 'local' ? 'selected' : ''}>☁️ Servidor + nuvem (R2/S3)</option>
+                                <option value="local" ${config.backups?.destino === 'local' ? 'selected' : ''}>💾 Somente servidor</option>
                             </select>
                         </div>
                         
@@ -2577,23 +2578,23 @@
                         </div>
                         
                         <div class="checkbox-group">
-                            <input type="checkbox" id="config_backup_incluir_arquivos" ${config.backups?.incluirArquivos !== false ? 'checked' : ''}>
-                            <label>Incluir arquivos de upload</label>
+                            <input type="checkbox" id="config_backup_incluir_arquivos" disabled>
+                            <label>Incluir arquivos enviados (ainda não disponível: o backup salva só o banco)</label>
                         </div>
                         
                         <div class="checkbox-group">
-                            <input type="checkbox" id="config_backup_compactar" ${config.backups?.compactar !== false ? 'checked' : ''}>
-                            <label>Compactar backups</label>
+                            <input type="checkbox" id="config_backup_compactar" checked disabled>
+                            <label>Compactar backups (sempre ativo)</label>
                         </div>
                         
                         <div class="info-box">
                             <i class="fas fa-info-circle"></i>
-                            <span>Último backup: ${ultimoBackup}</span>
+                            <span id="cfgUltimoBackup">Último backup: ${ultimoBackup}</span>
                         </div>
                         
                         <div class="info-box" style="background: #e6f7ff; color: #0050b3;">
                             <i class="fas fa-chart-line"></i>
-                            <span>Espaço utilizado: ${config.backups?.espacoUtilizado || '0 MB'}</span>
+                            <span id="cfgEspacoBackup">Espaço utilizado: carregando...</span>
                         </div>
                         
                         <button class="btn-primary" style="width: 100%; margin-top: 10px;" onclick="admin.fazerBackupAgora()">
@@ -2603,6 +2604,23 @@
                 </div>
             </div>
         `;
+    },
+
+    async carregarInfoBackup() {
+        try {
+            const res = await fetch('/api/admin/backups', {
+                headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` }
+            });
+            const data = await res.json();
+            if (!data.success) return;
+            const ultimo = document.getElementById('cfgUltimoBackup');
+            const espaco = document.getElementById('cfgEspacoBackup');
+            const total = data.backups.reduce((t, b) => t + (b.tamanhoBytes || 0), 0);
+            if (ultimo) ultimo.textContent = `Último backup: ${data.backups[0] ? new Date(data.backups[0].data).toLocaleString('pt-BR') : 'Nunca'}`;
+            if (espaco) espaco.textContent = `Espaço utilizado: ${(total / 1024 / 1024).toFixed(2)} MB`;
+        } catch (error) {
+            console.warn('⚠️ Não foi possível carregar os dados de backup:', error.message);
+        }
     },
 
     // ============ RENDERIZAR CONFIGURAÇÕES DE DESEMPENHO ============
@@ -2998,7 +3016,8 @@
         // Ativar a aba correta
         document.querySelectorAll('.config-section').forEach(section => {
             section.classList.remove('active');
-            if (section.id === `config-${tabAtiva}`) {
+            // a aba 'backups' usa a seção 'config-backup' (sem o "s")
+            if (section.id === (tabAtiva === 'backups' ? 'config-backup' : `config-${tabAtiva}`)) {
                 section.classList.add('active');
             }
         });
@@ -3471,16 +3490,17 @@
                     auditoria: document.getElementById('config_log_auditoria')?.checked !== false,
                     nivelAuditoria: document.getElementById('config_log_auditoria_nivel')?.value || 'medio'
                 },
-                backups: {
+                // se a aba não foi aberta, mantém o que já está gravado
+                backups: document.getElementById('config_backup_auto') ? {
                     automatico: document.getElementById('config_backup_auto')?.checked !== false,
                     frequencia: document.getElementById('config_backup_frequencia')?.value,
                     horario: document.getElementById('config_backup_horario')?.value,
                     manterPor: parseInt(document.getElementById('config_backup_retention')?.value) || 30,
-                    local: document.getElementById('config_backup_local')?.value,
+                    destino: document.getElementById('config_backup_local')?.value,
                     maxBackups: parseInt(document.getElementById('config_backup_max')?.value) || 50,
-                    incluirArquivos: document.getElementById('config_backup_incluir_arquivos')?.checked !== false,
-                    compactar: document.getElementById('config_backup_compactar')?.checked !== false
-                },
+                    incluirArquivos: false,
+                    compactar: true
+                } : (this.configAtual?.backups || this.getConfiguracoesPadrao().backups),
                 desempenho: {
                     cacheTempo: parseInt(document.getElementById('config_cache_tempo')?.value) || 300,
                     paginacaoPadrao: parseInt(document.getElementById('config_paginacao_padrao')?.value) || 20,

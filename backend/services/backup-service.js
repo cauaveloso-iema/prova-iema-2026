@@ -80,6 +80,34 @@ const CFG = {
   lixeiraIgnorar: (process.env.LIXEIRA_IGNORAR || '').split(',').map(s => s.trim()).filter(Boolean)
 };
 
+// Preferências da tela Configurações > Backups (gravadas no banco) valem sobre o .env
+const CFG_ENV = { ...CFG };
+CFG.frequencia = 'daily';
+CFG.destino = 'auto';
+
+async function carregarPreferencias() {
+  if (mongoose.connection.readyState !== 1) return;
+  try {
+    const docs = await mongoose.connection.db.collection('configs').find({ chave: /^backups(\.|$)/ }).toArray();
+    const p = {};
+    for (const d of docs) {
+      if (d.chave === 'backups') Object.assign(p, d.valor);
+      else p[d.chave.slice('backups.'.length)] = d.valor;
+    }
+    const inteiro = (v, padrao) => (parseInt(v, 10) > 0 ? parseInt(v, 10) : padrao);
+    CFG.auto = CFG_ENV.auto && p.automatico !== false && p.automatico !== 'false';
+    CFG.frequencia = ['hourly', 'daily', 'weekly', 'monthly'].includes(p.frequencia) ? p.frequencia : 'daily';
+    CFG.horario = /^([01]\d|2[0-3]):[0-5]\d$/.test(p.horario || '') ? p.horario : CFG_ENV.horario;
+    CFG.manterDias = inteiro(p.manterPor, CFG_ENV.manterDias);
+    CFG.maxBackups = inteiro(p.maxBackups, CFG_ENV.maxBackups);
+    CFG.destino = p.destino === 'local' ? 'local' : 'auto';
+  } catch (e) {
+    logger.warn(`⚠️ [Backup] Não foi possível ler as configurações de backup: ${e.message}`);
+  }
+}
+
+const enviarParaNuvem = () => offsiteConfigurado() && CFG.destino !== 'local';
+
 const TMP_PREFIX = '__restore_tmp_';
 const COLECAO_LIXEIRA = 'lixeira';
 const COLECAO_LOTES = 'lixeira_lotes';
@@ -397,6 +425,7 @@ async function* gerarLinhas(db, ctx) {
 async function criarBackup({ tipo = 'manual', usuario = null, atualizar = () => {} } = {}) {
   if (!TIPOS_VALIDOS.includes(tipo)) throw erro('Tipo de backup inválido', 400);
   const db = obterDb();
+  await carregarPreferencias();
   await fsp.mkdir(BACKUP_DIR, { recursive: true });
 
   const inicio = Date.now();
@@ -456,7 +485,7 @@ async function criarBackup({ tipo = 'manual', usuario = null, atualizar = () => 
   logger.info(`✅ [Backup] ${nome} criado: ${ctx.totalColecoes} coleções, ${ctx.totalDocumentos} documentos, ${formatarMB(bytes)}`);
 
   // Cópia externa (não derruba o backup se falhar)
-  if (offsiteConfigurado()) {
+  if (enviarParaNuvem()) {
     atualizar({ fase: 'enviando cópia externa', progresso: 93, mensagem: 'Enviando para armazenamento externo' });
     try {
       await enviarOffsite(nome);
@@ -526,6 +555,7 @@ async function excluirBackup(nome) {
 }
 
 async function aplicarRetencao() {
+  await carregarPreferencias();
   const lista = await listarBackups(); // mais novos primeiro
   const agora = Date.now();
   const dia = 24 * 60 * 60 * 1000;
@@ -1519,16 +1549,33 @@ async function enviarOffsiteManual(nome) {
 let agendadorIniciado = false;
 let ultimaFalhaAuto = 0;
 
-function momentoDevido(agora = new Date()) {
+const DIAS_FREQUENCIA = { daily: 1, weekly: 7, monthly: 30 };
+const DIA_MS = 24 * 60 * 60 * 1000;
+
+function horarioDoDia(data) {
   const [h, m] = CFG.horario.split(':').map(Number);
-  const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate(), h, m, 0, 0);
-  return agora >= hoje ? hoje : new Date(hoje.getTime() - 24 * 60 * 60 * 1000);
+  return new Date(data.getFullYear(), data.getMonth(), data.getDate(), h, m, 0, 0);
 }
 
-function proximoAgendamento(agora = new Date()) {
-  const [h, m] = CFG.horario.split(':').map(Number);
-  const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate(), h, m, 0, 0);
-  return agora < hoje ? hoje : new Date(hoje.getTime() + 24 * 60 * 60 * 1000);
+// deve haver um backup automático feito a partir deste momento; se não houver, roda agora
+function momentoDevido(agora = new Date()) {
+  if (CFG.frequencia === 'hourly') {
+    return new Date(agora.getFullYear(), agora.getMonth(), agora.getDate(), agora.getHours(), 0, 0, 0);
+  }
+  const hoje = horarioDoDia(agora);
+  const ultimoHorario = agora >= hoje ? hoje.getTime() : hoje.getTime() - DIA_MS;
+  return new Date(ultimoHorario - (DIAS_FREQUENCIA[CFG.frequencia] - 1) * DIA_MS);
+}
+
+function proximoAgendamento(agora = new Date(), ultimo = null) {
+  if (CFG.frequencia === 'hourly') return new Date(momentoDevido(agora).getTime() + 60 * 60 * 1000);
+  const hoje = horarioDoDia(agora);
+  let proximo = agora < hoje ? hoje : new Date(hoje.getTime() + DIA_MS);
+  if (ultimo) {
+    const minimo = horarioDoDia(new Date(new Date(ultimo).getTime() + DIAS_FREQUENCIA[CFG.frequencia] * DIA_MS));
+    if (minimo > proximo) proximo = minimo;
+  }
+  return proximo;
 }
 
 async function ultimoBackupAutomatico() {
@@ -1538,6 +1585,7 @@ async function ultimoBackupAutomatico() {
 }
 
 async function verificarAgendamento() {
+  await carregarPreferencias();
   if (!CFG.auto) return { executou: false, motivo: 'agendador desligado' };
   if (mongoose.connection.readyState !== 1) return { executou: false, motivo: 'banco offline' };
   if (jobAtivo) return { executou: false, motivo: 'operação em andamento' };
@@ -1545,7 +1593,7 @@ async function verificarAgendamento() {
 
   const devido = momentoDevido();
   const ultimo = await ultimoBackupAutomatico();
-  if (ultimo && ultimo >= devido) return { executou: false, motivo: 'backup do dia já existe' };
+  if (ultimo && ultimo >= devido) return { executou: false, motivo: 'backup do período já existe' };
 
   logger.info('⏰ [Backup] Iniciando backup automático...');
   const job = executarJob('criar', 'agendador', (atualizar) => criarBackup({ tipo: 'automatico', usuario: 'agendador', atualizar }));
@@ -1569,6 +1617,7 @@ function iniciarAgendador() {
 }
 
 async function obterStatus() {
+  await carregarPreferencias();
   const lista = await listarBackups().catch(() => []);
   const agora = Date.now();
   const ultimo = lista[0] || null;
@@ -1576,12 +1625,14 @@ async function obterStatus() {
   const alertas = [];
 
   if (mongoose.connection.readyState !== 1) alertas.push({ nivel: 'erro', texto: 'O banco de dados está offline no momento.' });
-  if (!CFG.auto) alertas.push({ nivel: 'erro', texto: 'O backup automático está DESLIGADO (BACKUP_AUTO=false).' });
+  if (!CFG.auto) alertas.push({ nivel: 'erro', texto: 'O backup automático está DESLIGADO (nas Configurações ou no .env).' });
   if (!ultimo) alertas.push({ nivel: 'erro', texto: 'Nenhum backup existe ainda. Crie o primeiro agora.' });
   else if (agora - new Date(ultimo.data).getTime() > 36 * 60 * 60 * 1000) {
     alertas.push({ nivel: 'aviso', texto: 'O último backup tem mais de 36 horas.' });
   }
-  if (!offsiteConfigurado()) {
+  if (offsiteConfigurado() && CFG.destino === 'local') {
+    alertas.push({ nivel: 'aviso', texto: 'O envio para a nuvem está desativado nas Configurações.' });
+  } else if (!offsiteConfigurado()) {
     alertas.push({ nivel: 'aviso', texto: 'Sem cópia externa configurada: se o servidor for recriado ou o disco perdido, os backups locais se perdem junto. Configure BACKUP_S3_* ou baixe cópias periodicamente.' });
   }
   if (process.env.RENDER && !process.env.BACKUP_DIR) {
@@ -1603,8 +1654,9 @@ async function obterStatus() {
     maxBackups: CFG.maxBackups,
     ultimoBackup: ultimo ? { nome: ultimo.nome, data: ultimo.data, tipo: ultimo.tipo } : null,
     ultimoAutomatico: ultimoAuto ? ultimoAuto.data : null,
-    proximoAutomatico: CFG.auto ? proximoAgendamento().toISOString() : null,
-    copiaExterna: offsiteConfigurado(),
+    proximoAutomatico: CFG.auto ? proximoAgendamento(new Date(), ultimoAuto && ultimoAuto.data).toISOString() : null,
+    copiaExterna: enviarParaNuvem(),
+    frequencia: CFG.frequencia,
     criptografia: !!chaveCripto(),
     lixeiraDias: CFG.lixeiraDias,
     jobAtivo: jobAtivo ? { id: jobAtivo.id, tipo: jobAtivo.tipo, fase: jobAtivo.fase } : null,
