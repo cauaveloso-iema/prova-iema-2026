@@ -4868,7 +4868,12 @@
         // Troca só o dígito do ano: 201 -> 301
         turmaDestino = turmaAtual.replace(/[123]/, anoDestino);
         
-        const totalAlunos = this.alunosDaTurma?.length || 0;
+        // Com alunos marcados, só eles progridem; os desmarcados ficam retidos. Sem marcação, vai a turma toda.
+        const todos = this.alunosDaTurma || [];
+        const marcados = todos.filter(a => this.alunosSelecionados.has(a._id));
+        const alunosParaProgredir = marcados.length > 0 ? marcados : [...todos];
+        const retidos = todos.length - alunosParaProgredir.length;
+        const totalAlunos = alunosParaProgredir.length;
         
         if (totalAlunos === 0) {
             this.showToast('❌ Nenhum aluno nesta turma', 'error');
@@ -4910,13 +4915,17 @@
             console.warn('Não foi possível consultar o ano letivo:', error);
         }
         
+        const avisoRetidos = retidos > 0
+            ? `<br><br><strong style="color: #b45309;">⏸️ ${retidos} aluno(s) desmarcado(s) ficam na ${turmaAtual} (retidos).</strong>`
+            : `<br><br>Nenhum aluno ficará retido. Para reter alguém, cancele, clique em "Selecionar todos" e desmarque quem fica.`;
+        
         const confirmar = await this.confirmar(
             '🎓 Progressão de Ano',
             `Confirmar progressão de ano letivo?<br><br>
             <strong>${totalAlunos} alunos</strong> serão movidos de<br>
             <strong style="color: #10b981;">${turmaAtual}</strong> para <strong style="color: #3b82f6;">${turmaDestino}</strong><br><br>
             <span style="color: #f59e0b;">📅 O histórico continua guardado no ano letivo em que foi registrado e não passa para o ano novo.</span><br>
-            <span style="color: #10b981;">✅ Os alunos podem ser movidos novamente depois.</span>${avisoDestino}${avisoAno}`
+            <span style="color: #10b981;">✅ Os alunos podem ser movidos novamente depois.</span>${avisoRetidos}${avisoDestino}${avisoAno}`
         );
         
         if (!confirmar) return;
@@ -4924,9 +4933,9 @@
         // Mover todos os alunos para a nova turma
         let sucessos = 0;
         
-        const progresso = this.criarProgresso('Progredindo de ano', this.alunosDaTurma.length);
+        const progresso = this.criarProgresso('Progredindo de ano', totalAlunos);
 
-        for (const aluno of this.alunosDaTurma) {
+        for (const aluno of alunosParaProgredir) {
             progresso.atualizar(aluno.nome, sucessos, 0);
             try {
                 const token = localStorage.getItem('auth_token');
