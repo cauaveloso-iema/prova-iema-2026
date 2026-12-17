@@ -4914,8 +4914,8 @@
             '🎓 Progressão de Ano',
             `Confirmar progressão de ano letivo?<br><br>
             <strong>${totalAlunos} alunos</strong> serão movidos de<br>
-            <strong style="color: #10b981;">${turmaOrigem}</strong> para <strong style="color: #3b82f6;">${turmaDestino}</strong><br><br>
-            <span style="color: #f59e0b;">⚠️ Todos os dados e histórico serão mantidos.</span><br>
+            <strong style="color: #10b981;">${turmaAtual}</strong> para <strong style="color: #3b82f6;">${turmaDestino}</strong><br><br>
+            <span style="color: #f59e0b;">📅 O histórico continua guardado no ano letivo em que foi registrado e não passa para o ano novo.</span><br>
             <span style="color: #10b981;">✅ Os alunos podem ser movidos novamente depois.</span>${avisoDestino}${avisoAno}`
         );
         
