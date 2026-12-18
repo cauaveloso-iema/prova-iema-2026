@@ -777,10 +777,13 @@ input[type="radio"] {
         padding: 11px;
     }
 
+    /* "Lembrar de mim" e "Esqueci minha senha" na mesma linha (quebra só se faltar espaço) */
     .form-options {
-        flex-direction: column;
-        gap: 8px;
-        align-items: flex-start;
+        flex-direction: row;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px 12px;
     }
 
     .whatsapp-link {

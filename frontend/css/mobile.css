@@ -1160,7 +1160,8 @@
         flex-direction: row !important;
         align-items: center !important;
         justify-content: space-between !important;
-        gap: 12px !important;
+        flex-wrap: wrap !important;
+        gap: 8px 12px !important;
         margin-bottom: 18px !important;
     }
 
@@ -1216,10 +1217,13 @@
         max-width: 100% !important;
     }
 
+    /* mantém "Lembrar de mim" e "Esqueci minha senha" lado a lado; quebra só se faltar espaço */
     .login-container .form-options {
-        flex-direction: column !important;
-        align-items: flex-start !important;
-        gap: 10px !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 8px 12px !important;
     }
 }
 
