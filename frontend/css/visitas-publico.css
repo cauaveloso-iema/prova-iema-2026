@@ -1740,3 +1740,266 @@ body {
     letter-spacing: 0.5px;
     box-shadow: 0 4px 12px rgba(102,126,234,0.3);
 }
+
+/* ==========================================================
+   REDESIGN PROFISSIONAL — Autorização de Visitas (portal das famílias)
+   Conceito: documento oficial. Faixa azul-marinho no topo, folhas
+   brancas sobre ela, etapas fixas no topo e ações claras.
+   ========================================================== */
+:root {
+  --primary: #4f46e5;
+  --primary-dark: #4338ca;
+  --secondary: #312e81;
+  --navy: #0f1535;
+  --navy-2: #1a2250;
+  --ink: #0f172a;
+  --text: #334155;
+  --muted: #64748b;
+  --line: #e2e8f0;
+  --paper: #ffffff;
+  --page: #eef1f8;
+  --brand-soft: #eef0ff;
+  --ok: #059669;
+  --ok-soft: #d1fae5;
+  --amber: #d97706;
+  --r: 12px;
+  --r-lg: 18px;
+  --sh-1: 0 1px 2px rgba(15,23,42,.06), 0 1px 3px rgba(15,23,42,.05);
+  --sh-2: 0 18px 40px -14px rgba(15,23,42,.35);
+  --ring: 0 0 0 3px rgba(79,70,229,.22);
+}
+
+body { background: var(--page); color: var(--text); -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* Faixa superior no lugar das bolhas animadas */
+.animated-bg {
+  position: absolute; bottom: auto; height: 380px;
+  background: linear-gradient(165deg, var(--navy-2) 0%, var(--navy) 75%);
+  border-radius: 0 0 36px 36px;
+}
+.animated-bg::after {
+  content: ''; position: absolute; inset: 0;
+  background: radial-gradient(rgba(255,255,255,.08) 1px, transparent 1px) 0 0 / 22px 22px;
+}
+.blob { display: none; }
+
+.container-public { padding: 28px 20px 110px; }
+.container-public::before {
+  content: 'EducaPleno  |  Autorização de Visitas';
+  display: block; margin: 0 4px 18px;
+  color: #c3c9ec; font-weight: 600; font-size: .92rem; letter-spacing: .01em; white-space: pre;
+}
+
+/* ---------- Folha principal ---------- */
+.hero-section {
+  background: var(--paper);
+  border: 1px solid rgba(255,255,255,.6);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-2);
+  padding: 44px 36px 36px;
+}
+.hero-icon {
+  width: 76px; height: 76px; border-radius: 20px;
+  background: var(--secondary);
+  box-shadow: 0 0 0 7px var(--brand-soft);
+  font-size: 32px; margin-bottom: 24px;
+}
+.hero-section h1 {
+  background: none; -webkit-text-fill-color: currentColor;
+  color: var(--navy); font-size: 2rem; font-weight: 800; letter-spacing: -.025em;
+}
+.hero-section p, .hero-subtitle { color: var(--muted); }
+.status-pill { background: #f1f5f9; color: var(--muted); border: 1px solid var(--line); }
+.status-pill.ativo { background: var(--ok-soft); color: #065f46; border-color: #a7f3d0; }
+.aviso-card {
+  background: #fff7e6; border: 1px solid #fcd9a0; border-left: 4px solid var(--amber);
+  color: #7a4a05; border-radius: var(--r); box-shadow: var(--sh-1);
+}
+.aviso-card i { color: var(--amber); }
+
+/* Os 3 passos */
+.intro-cards { gap: 16px; margin: 30px 0 24px; }
+.intro-card {
+  --c: #4f46e5; --s: #eef0ff;
+  background: #fff; border: 1px solid var(--line); border-top: 3px solid var(--c);
+  border-radius: var(--r); padding: 20px 18px; text-align: left; box-shadow: var(--sh-1);
+}
+.intro-card:nth-child(2) { --c: #0369a1; --s: #e0f2fe; }
+.intro-card:nth-child(3) { --c: #047857; --s: #d1fae5; }
+.intro-card:hover { transform: none; border-color: var(--c); border-top-color: var(--c); box-shadow: var(--sh-2); }
+.intro-card-icon {
+  background: var(--s) !important; color: var(--c); box-shadow: none;
+  width: 46px; height: 46px; border-radius: 12px; font-size: 20px; margin: 0 0 14px;
+}
+.intro-card h3 { color: var(--ink); font-size: 1rem; font-weight: 700; }
+.intro-card p { color: var(--muted); }
+.intro-aviso {
+  background: var(--brand-soft); border: 0; border-left: 4px solid var(--primary);
+  color: #312e81; border-radius: var(--r);
+}
+.intro-aviso i { color: var(--primary); }
+
+/* Botões */
+.btn-continuar-grande, .btn-submit {
+  background: var(--primary); border-radius: var(--r); box-shadow: 0 1px 2px rgba(15,23,42,.2);
+  font-weight: 700; letter-spacing: .005em; min-height: 52px;
+}
+.btn-continuar-grande:hover, .btn-submit:hover { background: var(--primary-dark); transform: none; box-shadow: 0 8px 20px -6px rgba(79,70,229,.55); }
+.btn-continuar-grande:disabled, .btn-submit:disabled { background: #cbd5e1; color: #fff; box-shadow: none; opacity: 1; }
+.btn-continuar-grande { padding: 16px 44px; }
+.btn-autorizar-grande {
+  background: var(--ok); border-radius: var(--r); box-shadow: 0 1px 2px rgba(15,23,42,.2);
+  min-height: 52px; font-weight: 700;
+}
+.btn-autorizar-grande:hover { background: #047857; transform: none; box-shadow: 0 8px 20px -6px rgba(5,150,105,.55); }
+.btn-recusar-compacto {
+  background: #fff; color: #b91c1c; border: 1px solid #fca5a5; border-radius: var(--r);
+  box-shadow: none; min-height: 52px;
+}
+.btn-recusar-compacto:hover { background: #fef2f2; transform: none; box-shadow: none; }
+.btn-voltar { border-radius: 10px; }
+
+/* Consulta rápida vira o "canhoto" do documento */
+.consulta-rapida {
+  margin: 34px -36px -36px; padding: 24px 36px 28px;
+  background: #f6f8fc; border-top: 1px dashed #b6c0d6;
+  border-radius: 0 0 var(--r-lg) var(--r-lg);
+}
+.consulta-rapida-header > i { color: var(--primary); background: var(--brand-soft); width: 42px; height: 42px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+.consulta-rapida-header strong { color: var(--ink); }
+.consulta-rapida-form .form-input { flex: 1; letter-spacing: .06em; font-weight: 600; }
+
+/* ---------- Etapas (fixas no topo ao rolar) ---------- */
+.stepper-global {
+  position: sticky; top: 12px; z-index: 50;
+  background: rgba(255,255,255,.97); backdrop-filter: blur(8px);
+  border: 1px solid var(--line); border-radius: var(--r-lg);
+  box-shadow: var(--sh-2); padding: 18px 24px 16px;
+}
+.stepper-dot { width: 40px; height: 40px; border: 0; background: #eef1f6; color: #94a3b8; box-shadow: none; font-size: 16px; }
+.stepper-item.active .stepper-dot { background: var(--navy); color: #fff; transform: none; animation: none; box-shadow: 0 0 0 5px var(--brand-soft); }
+.stepper-item.done .stepper-dot { background: var(--ok); color: #fff; box-shadow: none; }
+.stepper-label { color: #94a3b8; font-weight: 600; }
+.stepper-item.active .stepper-label { color: var(--navy); }
+.stepper-item.done .stepper-label { color: var(--ok); }
+.stepper-line { background: #e2e8f0; height: 2px; }
+.stepper-progress-bar { height: 4px; background: #eef1f6; }
+.stepper-progress-fill { background: linear-gradient(90deg, var(--primary), var(--ok)); }
+
+.etapa-badge {
+  background: var(--brand-soft); color: var(--primary-dark); box-shadow: none;
+  border: 1px solid #dfe3ff; font-size: 12px; font-weight: 700; letter-spacing: .01em;
+  padding: 5px 12px; border-radius: 8px; margin: 4px 0 14px;
+}
+.etapa-fluxo { animation-duration: .25s; }
+
+/* Dica de cada etapa */
+.tutorial-box {
+  background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--amber);
+  border-radius: var(--r); box-shadow: var(--sh-1);
+}
+.tutorial-media { box-shadow: none; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; }
+.tutorial-fallback .tutorial-fallback-content { color: var(--primary); }
+.tutorial-text h4 { color: var(--ink); font-weight: 700; }
+.tutorial-text h4 i { color: var(--amber); }
+
+/* ---------- Formulários ---------- */
+.form-public {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: var(--r-lg); box-shadow: var(--sh-1); padding: 28px;
+}
+.form-header h3, .section-header h2 { color: var(--navy); font-weight: 700; letter-spacing: -.01em; }
+.form-group label { color: var(--ink); font-weight: 600; }
+.form-group label i { color: var(--primary); }
+.form-input, .modal-ajuda-body input, .modal-ajuda-body textarea {
+  border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: var(--ink);
+  padding: 13px 14px;
+}
+.form-input:focus { border-color: var(--primary); box-shadow: var(--ring); }
+.form-input::placeholder { color: #94a3b8; }
+
+/* Cartões de aluno e de termo */
+.termo-publico-card {
+  position: relative; background: #fff; border: 1px solid var(--line);
+  border-left: 5px solid #c7d2fe; border-radius: var(--r); padding: 18px 20px;
+  box-shadow: var(--sh-1);
+}
+.termo-publico-card:hover { transform: none; border-color: #a5b4fc; border-left-color: var(--primary); box-shadow: var(--sh-2); }
+.termo-publico-card.selected { background: var(--brand-soft); border-color: var(--primary); border-left-color: var(--primary); }
+.termo-publico-card h4 { color: var(--ink); font-weight: 700; }
+.termo-publico-card .info i { color: var(--primary); }
+
+/* LGPD */
+.lgpd-box { background: #f6f8fc; border: 1px solid var(--line); border-left: 4px solid var(--navy); color: var(--text); border-radius: var(--r); }
+.lgpd-box h4 { color: var(--navy); }
+.lgpd-checkbox { border: 1px solid #cbd5e1; border-radius: var(--r); transition: background .15s, border-color .15s; }
+.lgpd-checkbox:hover { border-color: var(--primary); }
+.lgpd-checkbox:has(input:checked) { background: var(--brand-soft); border-color: var(--primary); }
+.lgpd-checkbox input { accent-color: var(--primary); }
+
+/* Autenticação e assinatura */
+.etapa-numero { background: var(--navy) !important; box-shadow: none !important; }
+.auth-etapa { border-radius: var(--r); }
+.assinatura-container-public { border: 1.5px dashed #94a3b8; border-radius: var(--r); background: #fbfcfe; }
+
+/* Sucesso: carimbo de confirmação */
+.sucesso-icon, .modal-icon.sucesso { background: var(--ok); box-shadow: 0 0 0 9px var(--ok-soft); }
+.modal-icon.erro { background: #dc2626; box-shadow: 0 0 0 9px #fee2e2; }
+.badge-termo { border-radius: 8px; }
+
+/* Modais */
+.modal-public { background: rgba(15,21,53,.62); }
+.modal-content-public { border-radius: var(--r-lg); box-shadow: var(--sh-2); }
+.modal-ajuda-overlay { background: rgba(15,21,53,.62); }
+.modal-ajuda-content { border-radius: var(--r-lg); }
+
+/* Ajuda flutuante: discreta e sem animação */
+.btn-ajuda-flutuante {
+  animation: none; background: #168a4a; border-radius: 14px; padding: 13px 18px;
+  font-size: 14px; box-shadow: 0 10px 24px -8px rgba(15,23,42,.45);
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+}
+.btn-ajuda-flutuante:hover { transform: none; background: #127a40; box-shadow: 0 12px 28px -8px rgba(15,23,42,.55); }
+
+/* Rodapé (antes em branco sobre fundo roxo) */
+.container-public footer { color: var(--muted) !important; }
+.container-public footer a { color: var(--muted) !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+/* ---------- Mobile ---------- */
+@media (max-width: 600px) {
+  .animated-bg { height: 300px; border-radius: 0 0 24px 24px; }
+  .container-public { padding: 16px 14px 100px; }
+  .container-public::before { margin-bottom: 12px; font-size: .85rem; }
+
+  .hero-section { padding: 30px 20px 26px; border-radius: 16px; }
+  .hero-section h1 { font-size: 1.5rem; }
+  .hero-icon { width: 64px; height: 64px; font-size: 28px; margin-bottom: 20px; }
+  .intro-cards { grid-template-columns: 1fr; gap: 10px; margin: 24px 0 20px; }
+  .intro-card { display: grid; grid-template-columns: 46px 1fr; column-gap: 14px; align-items: center; padding: 14px 16px; }
+  .intro-card-icon { grid-row: span 2; margin: 0; }
+  .intro-card h3 { margin: 0 0 2px; }
+  .btn-continuar-grande { width: 100%; padding: 16px 20px; }
+  .consulta-rapida { margin: 28px -20px -26px; padding: 20px; }
+  .consulta-rapida-form { flex-direction: column; }
+  .consulta-rapida-form .btn-submit { width: 100% !important; }
+
+  .stepper-global { top: 8px; padding: 12px 12px 12px; border-radius: 14px; }
+  .stepper-dot { width: 34px; height: 34px; font-size: 13px; }
+  .stepper-item:not(.active) .stepper-label { display: none; }
+  .stepper-item.active .stepper-label { font-size: 11px; }
+
+  .form-public { padding: 18px 16px; border-radius: 16px; }
+  .tutorial-box { padding: 14px; }
+  .tutorial-media { display: none; }
+  .termo-publico-card { padding: 16px; }
+  .botoes-acao-final { gap: 10px; }
+
+  .btn-ajuda-flutuante { width: 52px; height: 52px; padding: 0; justify-content: center; border-radius: 16px; right: 14px; }
+  .btn-ajuda-flutuante span { display: none; }
+  .modal-ajuda-content { border-radius: 18px 18px 0 0; }
+}

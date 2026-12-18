@@ -1087,10 +1087,16 @@
         max-height: 46px !important;
         height: 46px !important;
         font-size: 14px !important;
-        padding: 10px 14px !important;
+        padding: 10px 14px 10px 42px !important; /* 42px à esquerda: espaço do ícone (e-mail/cadeado) */
         margin: 0 !important;
         border-radius: 12px !important;
         box-sizing: border-box !important;
+    }
+
+    /* Campo de senha: espaço à direita para o olhinho */
+    .login-container .password-wrapper .form-control,
+    .login-container .password-wrapper input {
+        padding-right: 46px !important;
     }
 
     .login-container .btn-login {

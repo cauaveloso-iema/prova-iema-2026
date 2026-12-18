@@ -39,6 +39,10 @@
 <body>
     <div class="recovery-container">
         <div class="recovery-header">
+            <div class="brand">
+                <span class="brand-mark" aria-hidden="true"><i class="fas fa-graduation-cap"></i></span>
+                <span class="brand-name">Educa<span class="brand-accent">Pleno</span></span>
+            </div>
             <h1><i class="fas fa-key"></i> Recuperar Senha</h1>
             <p>Siga os passos para redefinir sua senha</p>
         </div>
@@ -133,8 +137,8 @@
             <form id="passwordForm">
                 <div class="form-group">
                     <label for="newPassword"><i class="fas fa-lock"></i> Nova Senha</label>
-                    <input type="password" id="newPassword" class="form-control" required 
-                           placeholder="Mínimo 6 caracteres" minlength="6">
+                    <div class="input-wrap"><input type="password" id="newPassword" class="form-control" required 
+                           placeholder="Mínimo 6 caracteres" minlength="6"><button type="button" class="toggle-pass" aria-label="Mostrar ou ocultar senha" onclick="var i=this.previousElementSibling;var s=i.type==='password';i.type=s?'text':'password';this.firstElementChild.className=s?'fas fa-eye-slash':'fas fa-eye';"><i class="fas fa-eye"></i></button></div>
                     <small style="display: block; margin-top: 5px; color: #6b7280;">
                         Digite uma senha forte que você não use em outros sites
                     </small>
@@ -142,8 +146,8 @@
                 
                 <div class="form-group">
                     <label for="confirmPassword"><i class="fas fa-lock"></i> Confirmar Nova Senha</label>
-                    <input type="password" id="confirmPassword" class="form-control" required 
-                           placeholder="Digite a senha novamente" minlength="6">
+                    <div class="input-wrap"><input type="password" id="confirmPassword" class="form-control" required 
+                           placeholder="Digite a senha novamente" minlength="6"><button type="button" class="toggle-pass" aria-label="Mostrar ou ocultar senha" onclick="var i=this.previousElementSibling;var s=i.type==='password';i.type=s?'text':'password';this.firstElementChild.className=s?'fas fa-eye-slash':'fas fa-eye';"><i class="fas fa-eye"></i></button></div>
                 </div>
                 
                 <button type="submit" class="btn-recovery" id="btnResetPassword">
@@ -152,24 +156,10 @@
             </form>
         </div>
 
-        <!-- COLE AQUI O LINK DO APP (antes do voltar para login) -->
-        <div style="text-align: center; margin-bottom: 15px;">
-            <a href="https://drive.google.com/file/d/1q1V6K4EVN3R3cINpP8iZfWqHx_U4q45Y/view?usp=sharing" target="_blank" style="
-                background: linear-gradient(135deg, #10b981, #059669);
-                color: white;
-                padding: 10px 20px;
-                border-radius: 30px;
-                text-decoration: none;
-                font-size: 0.9rem;
-                font-weight: 600;
-                display: inline-flex;
-                align-items: center;
-                gap: 8px;
-                border: 1px solid #059669;
-                box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3);
-                transition: all 0.3s;
-            ">
-                <i class="fas fa-download"></i> Baixar aplicativo oficial
+        <!-- Link do app -->
+        <div class="download-app">
+            <a href="https://drive.google.com/file/d/1q1V6K4EVN3R3cINpP8iZfWqHx_U4q45Y/view?usp=sharing" target="_blank" rel="noopener" class="link-app">
+                <i class="fas fa-download"></i> Baixar aplicativo
             </a>
         </div>
         

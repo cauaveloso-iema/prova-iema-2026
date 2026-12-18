@@ -1,17 +1,34 @@
-/* ===== ESTILOS ESPECÍFICOS DA PÁGINA DE PERFIL ===== */
+/* ============================================================
+   EDITAR PERFIL — EducaPleno
+   Mesma linguagem das demais telas: azul-marinho, folha branca,
+   índigo como ação principal. Sem transições nos campos, de
+   propósito (evita sensação de movimento ao digitar).
+   Desktop: cabeçalho horizontal e formulário em 3 colunas.
+   Mobile: cartão esticado, uma coluna.
+   ============================================================ */
 :root {
+    --navy: #0f1535;
+    --navy-2: #1a2250;
+    --indigo-deep: #312e81;
     --primary: #4f46e5;
-    --primary-dark: #3730a3;
+    --primary-dark: #4338ca;
     --primary-light: #818cf8;
+    --primary-50: #eef0ff;
     --secondary: #10b981;
-    --gray-50: #f9fafb;
-    --gray-100: #f3f4f6;
-    --gray-200: #e5e7eb;
-    --gray-300: #d1d5db;
-    --gray-600: #4b5563;
-    --gray-700: #374151;
-    --gray-800: #1f2937;
-    --gray-900: #111827;
+    --gray-50: #f8fafc;
+    --gray-100: #f1f5f9;
+    --gray-200: #e2e8f0;
+    --gray-300: #cbd5e1;
+    --gray-400: #94a3b8;
+    --gray-500: #64748b;
+    --gray-600: #475569;
+    --gray-700: #334155;
+    --gray-800: #1e293b;
+    --gray-900: #0f172a;
+    --success: #059669;
+    --danger: #dc2626;
+    --radius: 10px;
+    --radius-lg: 18px;
 }
 
 * {
@@ -21,11 +38,20 @@
 }
 
 body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     min-height: 100vh;
+    background:
+        radial-gradient(ellipse 60% 40% at 50% 20%, rgba(79, 70, 229, 0.28), transparent 70%),
+        radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px) 0 0 / 22px 22px,
+        linear-gradient(165deg, var(--navy-2) 0%, var(--navy) 80%);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
 }
 
+/* ============================================================
+   CARTÃO
+   ============================================================ */
 .perfil-container {
     max-width: 900px;
     margin: 2rem auto;
@@ -33,42 +59,80 @@ body {
 }
 
 .perfil-card {
-    background: white;
-    border-radius: 32px;
-    box-shadow: 0 20px 40px rgba(0,0,0,0.15);
+    background: #fff;
+    border-radius: var(--radius-lg);
+    box-shadow: 0 28px 56px -18px rgba(0, 0, 0, 0.6);
     overflow: hidden;
 }
 
+/* ============================================================
+   CABEÇALHO
+   ============================================================ */
 .perfil-header {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    padding: 2rem;
+    background: linear-gradient(120deg, var(--indigo-deep) 0%, var(--primary-dark) 100%);
+    padding: 4.75rem 2rem 1.75rem;
     text-align: center;
     position: relative;
+    color: #fff;
 }
 
 .btn-voltar {
     position: absolute;
-    top: 1.5rem;
-    left: 1.5rem;
-    background: rgba(255,255,255,0.2);
-    border: none;
-    border-radius: 12px;
+    top: 1.25rem;
+    left: 1.25rem;
+    min-height: 40px;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    border-radius: var(--radius);
     padding: 0.5rem 1rem;
-    color: white;
+    color: #fff;
     cursor: pointer;
     display: flex;
     align-items: center;
     gap: 0.5rem;
     font-size: 0.9rem;
-    transition: all 0.2s;
+    font-weight: 600;
     text-decoration: none;
 }
 
 .btn-voltar:hover {
-    background: rgba(255,255,255,0.3);
-    transform: translateX(-3px);
+    background: rgba(255, 255, 255, 0.26);
 }
 
+/* Marca (mesmo estilo do validar-2fa / trocar-senha) */
+.perfil-header .brand {
+    position: absolute;
+    top: 1.25rem;
+    right: 1.25rem;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.perfil-header .brand-mark {
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 17px;
+    color: #fff;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #3b82f6, #6366f1);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .28), 0 10px 22px rgba(37, 99, 235, .4);
+}
+
+.perfil-header .brand-name {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -.3px;
+    color: #fff;
+}
+
+.perfil-header .brand-accent { color: #93c5fd; }
+
+/* Foto */
 .foto-perfil-container {
     position: relative;
     display: inline-block;
@@ -76,33 +140,33 @@ body {
 }
 
 .foto-perfil {
-    width: 140px;
-    height: 140px;
+    width: 128px;
+    height: 128px;
     border-radius: 50%;
     object-fit: cover;
-    border: 4px solid white;
-    box-shadow: 0 8px 25px rgba(0,0,0,0.2);
-    background: #f3f4f6;
+    border: 4px solid #fff;
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.3);
+    background: var(--gray-100);
 }
 
 .foto-perfil-placeholder {
-    width: 140px;
-    height: 140px;
+    width: 128px;
+    height: 128px;
     border-radius: 50%;
-    background: rgba(255,255,255,0.2);
+    background: rgba(255, 255, 255, 0.16);
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 3rem;
-    color: white;
-    border: 4px solid white;
+    font-size: 2.8rem;
+    color: #fff;
+    border: 4px solid #fff;
 }
 
 .btn-edit-foto {
     position: absolute;
-    bottom: 5px;
-    right: 5px;
-    background: white;
+    bottom: 2px;
+    right: 2px;
+    background: #fff;
     border: none;
     border-radius: 50%;
     width: 40px;
@@ -111,60 +175,63 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #4f46e5;
-    box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-    transition: all 0.2s;
+    color: var(--primary);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
 .btn-edit-foto:hover {
-    transform: scale(1.1);
-    background: #f3f4f6;
+    background: var(--primary-50);
 }
 
 .btn-remove-foto {
     position: absolute;
-    bottom: 5px;
-    left: 5px;
-    background: #ef4444;
-    border: none;
+    bottom: 2px;
+    left: 2px;
+    background: var(--danger);
+    border: 2px solid #fff;
     border-radius: 50%;
-    width: 32px;
-    height: 32px;
+    width: 34px;
+    height: 34px;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: white;
-    box-shadow: 0 2px 5px rgba(0,0,0,0.2);
-    transition: all 0.2s;
+    color: #fff;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
 }
 
 .btn-remove-foto:hover {
-    background: #dc2626;
-    transform: scale(1.05);
+    background: #b91c1c;
 }
 
 .perfil-header h1 {
-    margin: 0.5rem 0 0;
+    margin: 0.25rem 0 0;
     font-size: 1.5rem;
-    color: white;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: #fff;
 }
 
 .perfil-header .role-badge {
     display: inline-block;
-    background: rgba(255,255,255,0.2);
-    padding: 0.25rem 1rem;
-    border-radius: 20px;
-    font-size: 0.8rem;
-    margin-top: 0.5rem;
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    padding: 4px 14px;
+    border-radius: 8px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    margin-top: 0.6rem;
 }
 
+/* ============================================================
+   CORPO / SEÇÕES
+   ============================================================ */
 .perfil-body {
-    padding: 2rem;
+    padding: 1.75rem 2rem 2rem;
 }
 
 .form-section {
-    margin-bottom: 2rem;
+    margin-bottom: 1.75rem;
     padding-bottom: 1.5rem;
     border-bottom: 1px solid var(--gray-200);
 }
@@ -179,61 +246,101 @@ body {
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    margin-bottom: 1.5rem;
-    font-size: 1.1rem;
-    font-weight: 600;
-    color: var(--gray-800);
+    margin-bottom: 1.25rem;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--gray-900);
 }
 
 .form-section-title i {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: var(--primary-50);
     color: var(--primary);
-    font-size: 1.2rem;
+    font-size: 0.95rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
 }
 
 .form-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 1.25rem;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1.1rem 1.25rem;
 }
 
 .form-group {
     margin-bottom: 0;
+    min-width: 0;
 }
 
 .form-label {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    margin-bottom: 0.5rem;
-    font-weight: 500;
-    font-size: 0.85rem;
-    color: var(--gray-700);
+    margin-bottom: 0.45rem;
+    font-weight: 600;
+    font-size: 0.82rem;
+    color: var(--gray-800);
 }
 
+.form-label i {
+    color: var(--primary);
+    font-size: 0.85rem;
+}
+
+.form-group small {
+    display: block;
+    margin-top: 5px;
+    line-height: 1.4;
+}
+
+/* ============================================================
+   CAMPOS
+   ============================================================ */
 .form-control {
     width: 100%;
-    padding: 0.75rem 1rem;
-    border: 2px solid var(--gray-200);
-    border-radius: 12px;
-    font-size: 0.95rem;
-    transition: all 0.2s;
-    background: white;
+    min-width: 0;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--gray-300);
+    border-radius: var(--radius);
+    font-size: 16px;            /* 16px evita o zoom automático do iOS */
+    font-family: inherit;
+    color: var(--gray-900);
+    background: #fff;
+    outline: none;
+    /* sem transition */
+}
+
+.form-control::placeholder {
+    color: var(--gray-400);
 }
 
 .form-control:focus {
-    outline: none;
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.1);
+    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.22);
+}
+
+.form-control:disabled {
+    background: var(--gray-100);
+    color: var(--gray-500);
+    cursor: not-allowed;
+    opacity: 1;
+    -webkit-text-fill-color: var(--gray-500);
 }
 
 textarea.form-control {
     resize: vertical;
-    min-height: 80px;
+    min-height: 90px;
+    line-height: 1.5;
 }
 
 select.form-control {
     appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%236b7280' viewBox='0 0 16 16'%3E%3Cpath d='M7.247 11.14 2.451 5.658C1.885 5.013 2.345 4 3.204 4h9.592a1 1 0 0 1 .753 1.659l-4.796 5.48a1 1 0 0 1-1.506 0z'/%3E%3C/svg%3E");
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='%2364748b' viewBox='0 0 16 16'%3E%3Cpath d='M7.247 11.14 2.451 5.658C1.885 5.013 2.345 4 3.204 4h9.592a1 1 0 0 1 .753 1.659l-4.796 5.48a1 1 0 0 1-1.506 0z'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 1rem center;
     background-size: 12px;
@@ -248,71 +355,85 @@ select.form-control {
 
 .form-row .form-group {
     flex: 1;
-    min-width: 120px;
+    min-width: 100px;
 }
 
+/* Autofill do Chrome: evita o "flash" de mudança de estilo */
+.form-control:-webkit-autofill,
+.form-control:-webkit-autofill:hover,
+.form-control:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--gray-900);
+    -webkit-box-shadow: 0 0 0 1000px #fff inset;
+    transition: background-color 5000s ease-in-out 0s;
+}
+
+:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+/* ============================================================
+   BOTÕES
+   ============================================================ */
 .btn-salvar {
     width: 100%;
-    padding: 1rem;
-    background: linear-gradient(135deg, var(--primary), var(--primary-dark));
-    color: white;
+    min-height: 50px;
+    padding: 0.9rem;
+    background: var(--primary);
+    color: #fff;
     border: none;
-    border-radius: 16px;
-    font-weight: 600;
-    font-size: 1rem;
+    border-radius: var(--radius);
+    font-weight: 700;
+    font-size: 0.95rem;
+    font-family: inherit;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 0.75rem;
-    transition: all 0.2s;
+    gap: 0.6rem;
     margin-top: 1.5rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
 }
 
-.btn-salvar:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 8px 20px rgba(79, 70, 229, 0.3);
+.btn-salvar:hover:not(:disabled) {
+    background: var(--primary-dark);
+    box-shadow: 0 10px 22px -8px rgba(79, 70, 229, 0.6);
+}
+
+.btn-salvar:active:not(:disabled) {
+    transform: scale(0.98);
 }
 
 .btn-salvar:disabled {
-    opacity: 0.6;
-    transform: none;
+    background: var(--gray-300);
+    box-shadow: none;
     cursor: not-allowed;
 }
 
+/* ============================================================
+   ALERTAS
+   ============================================================ */
 .alert {
-    padding: 1rem;
-    border-radius: 12px;
-    margin-bottom: 1.5rem;
+    padding: 12px 14px;
+    border-radius: var(--radius);
+    font-size: 0.88rem;
+    font-weight: 500;
+    line-height: 1.5;
+    margin-bottom: 1.25rem;
     display: none;
 }
 
-.alert-success {
-    background: #d1fae5;
-    color: #065f46;
-    border-left: 4px solid #10b981;
-}
+.alert-success { background: #ecfdf5; border: 1px solid #a7f3d0; border-left: 4px solid var(--success); color: #065f46; }
+.alert-error   { background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid var(--danger);  color: #991b1b; }
+.alert-info    { background: var(--primary-50); border: 1px solid #dfe3ff; border-left: 4px solid var(--primary); color: #312e81; }
 
-.alert-error {
-    background: #fee2e2;
-    color: #7f1d1d;
-    border-left: 4px solid #ef4444;
-}
-
-.alert-info {
-    background: #dbeafe;
-    color: #1e40af;
-    border-left: 4px solid #3b82f6;
-}
-
+/* ============================================================
+   CARREGANDO
+   ============================================================ */
 .loading-overlay {
     position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0,0,0,0.5);
-    display: flex;
+    inset: 0;
+    background: rgba(15, 21, 53, 0.6);
     align-items: center;
     justify-content: center;
     z-index: 1000;
@@ -320,10 +441,12 @@ select.form-control {
 }
 
 .loading-spinner {
-    background: white;
-    padding: 2rem;
-    border-radius: 24px;
+    background: #fff;
+    padding: 2rem 2.5rem;
+    border-radius: var(--radius-lg);
     text-align: center;
+    color: var(--gray-700);
+    font-weight: 600;
 }
 
 .loading-spinner i {
@@ -333,115 +456,299 @@ select.form-control {
 }
 
 @keyframes spin {
-    0% { transform: rotate(0deg); }
+    0%   { transform: rotate(0deg); }
     100% { transform: rotate(360deg); }
 }
 
-/* Estilo para tags de interesse */
+/* ============================================================
+   INTERESSES
+   ============================================================ */
 .interesse-tag {
-    background: #e0e7ff;
-    color: #4f46e5;
-    padding: 0.25rem 0.75rem;
-    border-radius: 20px;
+    background: var(--primary-50);
+    border: 1px solid #dfe3ff;
+    color: var(--primary-dark);
+    padding: 0.3rem 0.4rem 0.3rem 0.8rem;
+    border-radius: 8px;
     font-size: 0.85rem;
+    font-weight: 600;
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.35rem;
 }
 
 .interesse-tag button {
     background: none;
     border: none;
     cursor: pointer;
-    color: #4f46e5;
-    font-size: 1rem;
+    color: var(--primary-dark);
+    font-size: 1.1rem;
+    line-height: 1;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
     display: flex;
     align-items: center;
+    justify-content: center;
 }
 
 .interesse-tag button:hover {
-    color: #ef4444;
+    color: var(--danger);
+    background: #fff;
 }
 
-/* ===== ESTILOS PARA QR CODE ===== */
+/* ============================================================
+   QR CODE
+   ============================================================ */
 .loading {
     display: inline-block;
     width: 40px;
     height: 40px;
-    border: 3px solid #e5e7eb;
-    border-top-color: #4f46e5;
+    border: 3px solid var(--gray-200);
+    border-top-color: var(--primary);
     border-radius: 50%;
     animation: spin 1s linear infinite;
 }
 
-#qrCodeSection {
-    transition: all 0.3s ease;
+/* separa do botão "Salvar Alterações" */
+.qr-section {
+    margin-top: 2rem;
+    padding-top: 1.75rem;
+    border-top: 1px solid var(--gray-200);
 }
 
-#qrCodeSection img {
-    transition: transform 0.3s ease;
+.qr-card {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 1.75rem;
+    align-items: center;
+    padding: 1.5rem;
+    background: var(--gray-50);
+    border: 1px solid var(--gray-200);
+    border-radius: var(--radius-lg);
 }
 
-#qrCodeSection img:hover {
-    transform: scale(1.05);
+.qr-visual {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 160px;
 }
 
-/* Estilos para o card de preferências alimentares */
-.alerta-info-card {
-    background: #e0f2fe;
-    border-left: 4px solid #0284c7;
-    padding: 12px 15px;
-    border-radius: 12px;
-    margin-bottom: 20px;
+.qr-img {
+    display: block;
+    width: 200px;
+    height: 200px;
+    padding: 10px;
+    background: #fff;
+    border: 1px solid var(--gray-200);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 8px 20px -10px rgba(15, 23, 42, 0.25);
+}
+
+.qr-meta p { margin: 0; }
+
+.qr-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    margin-bottom: 10px !important;
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+    border-radius: 8px;
+    color: #065f46;
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.qr-user {
+    font-size: 1.1rem;
+    font-weight: 700;
+    color: var(--gray-900);
+    word-break: break-word;
+}
+
+.qr-dest {
+    margin-top: 2px !important;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: var(--primary);
+}
+
+.qr-note,
+.qr-destino {
     font-size: 0.85rem;
-    color: #0c4a6e;
+    line-height: 1.5;
+    color: var(--gray-600);
 }
+
+.qr-note { margin: 14px 0 2px; }
+.qr-note i { color: var(--primary); margin-right: 4px; }
+.qr-destino { margin: 0; }
+.qr-destino strong { color: var(--gray-800); }
+
+.qr-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 18px;
+}
+
+.btn-qr,
+.btn-qr-sec {
+    min-height: 46px;
+    padding: 0 18px;
+    border-radius: var(--radius);
+    font-family: inherit;
+    font-weight: 700;
+    font-size: 0.9rem;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+
+.btn-qr {
+    background: var(--primary);
+    border: none;
+    color: #fff;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+}
+
+.btn-qr:hover { background: var(--primary-dark); }
+
+.btn-qr-sec {
+    background: #fff;
+    border: 1px solid var(--gray-300);
+    color: var(--gray-700);
+}
+
+.btn-qr-sec:hover {
+    background: var(--gray-50);
+    border-color: var(--gray-400);
+}
+
+@media (max-width: 700px) {
+    .qr-card {
+        grid-template-columns: 1fr;
+        gap: 1.25rem;
+        padding: 1.25rem 1rem;
+        text-align: center;
+    }
+
+    .qr-img { width: 180px; height: 180px; }
+    .qr-status { margin-bottom: 8px !important; }
+    .qr-actions { flex-direction: column; }
+    .btn-qr, .btn-qr-sec { width: 100%; }
+}
+
+/* ============================================================
+   PREFERÊNCIAS ALIMENTARES
+   ============================================================ */
+.alerta-info-card {
+    background: var(--primary-50);
+    border: 1px solid #dfe3ff;
+    border-left: 4px solid var(--primary);
+    padding: 12px 14px;
+    border-radius: var(--radius);
+    margin-bottom: 1.25rem;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: #312e81;
+}
+
+.alerta-info-card i { color: var(--primary); margin-right: 4px; }
+
 .checkbox-group {
     display: flex;
     flex-direction: column;
     gap: 10px;
     margin-top: 10px;
-    padding-left: 10px;
+    padding-left: 4px;
 }
+
 .checkbox-group label {
     display: flex;
     align-items: center;
     gap: 10px;
-    font-weight: normal;
+    font-weight: 500;
+    font-size: 0.92rem;
+    color: var(--gray-700);
     cursor: pointer;
+    min-height: 32px;
 }
 
-/* 🔥 ESPAÇAMENTO ADICIONAL PARA PREFERÊNCIAS ALIMENTARES */
+.checkbox-group input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--primary);
+    flex-shrink: 0;
+}
+
 .preferencias-alimentares-section {
-    margin-bottom: 2.5rem;
+    margin-bottom: 1.75rem;
     padding-bottom: 1.5rem;
     border-bottom: 1px solid var(--gray-200);
 }
 
-.preferencias-alimentares-section .form-section-title {
-    margin-top: 0.5rem;
+/* ============================================================
+   DESKTOP — cabeçalho horizontal (foto à esquerda, nome ao lado)
+   ============================================================ */
+@media (min-width: 700px) {
+    .perfil-header {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        column-gap: 1.75rem;
+        align-items: center;
+        text-align: left;
+        padding: 5rem 2rem 1.75rem;
+    }
+
+    .foto-perfil-container { grid-column: 1; grid-row: 1 / span 2; margin-bottom: 0; }
+    .perfil-header h1 { grid-column: 2; align-self: end; margin: 0; font-size: 1.7rem; }
+    .perfil-header .role-badge { grid-column: 2; align-self: start; justify-self: start; }
 }
 
+/* ============================================================
+   RESPONSIVO
+   ============================================================ */
 @media (max-width: 768px) {
     .perfil-container {
-        margin: 1rem auto;
+        margin: 0.75rem auto;
+        padding: 0 0.75rem;
     }
-    
+
+    .perfil-card { border-radius: 16px; }
+
     .foto-perfil, .foto-perfil-placeholder {
-        width: 100px;
-        height: 100px;
+        width: 104px;
+        height: 104px;
     }
-    
+
     .btn-edit-foto {
-        width: 32px;
-        height: 32px;
+        width: 34px;
+        height: 34px;
     }
-    
-    .perfil-body {
-        padding: 1.5rem;
-    }
-    
+
+    .perfil-header { padding: 4.5rem 1.25rem 1.5rem; }
+    .perfil-header h1 { font-size: 1.3rem; }
+
+    .perfil-body { padding: 1.4rem 1.1rem 1.6rem; }
+
     .form-grid {
         grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 380px) {
+    .perfil-header .brand-name { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
     }
 }

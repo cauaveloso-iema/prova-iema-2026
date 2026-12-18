@@ -42,6 +42,8 @@
     <title>Editar Perfil | EducaPleno</title>
     <link rel="stylesheet" href="css/styles.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/editar-perfil.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 
@@ -50,6 +52,11 @@
     <div class="perfil-container">
         <div class="perfil-card">
             <div class="perfil-header">
+                <div class="brand">
+                    <span class="brand-mark" aria-hidden="true"><i class="fas fa-graduation-cap"></i></span>
+                    <span class="brand-name">Educa<span class="brand-accent">Pleno</span></span>
+                </div>
+
                 <a href="javascript:history.back()" class="btn-voltar">
                     <i class="fas fa-arrow-left"></i> Voltar
                 </a>
@@ -255,25 +262,28 @@
                 </form>
 
                 <!-- QR CODE -->
-                <div class="form-section" id="qrCodeSection" style="display: none;">
+                <div class="form-section qr-section" id="qrCodeSection" style="display: none;">
                     <div class="form-section-title">
                         <i class="fas fa-qrcode"></i>
                         <span>Meu QR Code de Identificação</span>
                     </div>
-                    <div style="text-align: center; padding: 20px; background: #f8fafc; border-radius: 16px;">
-                        <div id="qrCodeContainer" style="margin-bottom: 15px;">
+                    <div class="qr-card">
+                        <div id="qrCodeContainer" class="qr-visual">
                             <div class="loading" style="width: 30px; height: 30px;"></div>
                         </div>
-                        <p style="color: #6b7280; font-size: 0.85rem; margin-bottom: 10px;">
-                            <i class="fas fa-info-circle"></i> Este QR Code é único e identifica você no sistema.
-                        </p>
-                        <p id="qrCodeInfo" style="color: #6b7280; font-size: 0.85rem;"></p>
-                        <button onclick="baixarCartaoCompleto()" class="btn-salvar" style="margin-top: 15px; width: auto; padding: 10px 20px;">
-                            <i class="fas fa-download"></i> Baixar Cartão Completo (Imprimir)
-                        </button>
-                        <button onclick="baixarQRCode()" class="btn-salvar" style="margin-top: 15px; width: auto; padding: 10px 20px; background: #6b7280;">
-                            <i class="fas fa-qrcode"></i> Apenas QR Code
-                        </button>
+                        <div class="qr-details">
+                            <div id="qrCodeMeta" class="qr-meta"></div>
+                            <p class="qr-note"><i class="fas fa-info-circle"></i> Este QR Code é único e identifica você no sistema.</p>
+                            <p id="qrCodeInfo" class="qr-destino"></p>
+                            <div class="qr-actions">
+                                <button type="button" onclick="baixarCartaoCompleto()" class="btn-qr">
+                                    <i class="fas fa-download"></i> Baixar cartão (imprimir)
+                                </button>
+                                <button type="button" onclick="baixarQRCode()" class="btn-qr-sec">
+                                    <i class="fas fa-qrcode"></i> Apenas QR Code
+                                </button>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
@@ -1123,20 +1133,12 @@
                     qrCodeImageData = data.qrCode;
 
                     if (container && section) {
-                        container.innerHTML = `
-                            <img src="${data.qrCode}" alt="QR Code"
-                                 style="width: 180px; height: 180px; margin: 0 auto; border: 2px solid #e5e7eb; border-radius: 16px; padding: 10px; background: white;">
-                            <div style="margin-top: 10px;">
-                                <p style="font-size: 0.8rem; color: #10b981;">
-                                    <i class="fas fa-check-circle"></i> QR Code gerado em ${new Date(data.geradoEm).toLocaleDateString('pt-BR')}
-                                </p>
-                                <p style="font-size: 0.75rem; color: #6b7280;">
-                                    <i class="fas fa-user"></i> ${data.usuario.nome}
-                                </p>
-                                <p style="font-size: 0.7rem; color: #8b5cf6;">
-                                    <i class="fas fa-arrow-right"></i> ${data.usuario.tituloDestino}
-                                </p>
-                            </div>
+                        container.innerHTML = `<img src="${data.qrCode}" alt="QR Code" class="qr-img">`;
+                        const meta = document.getElementById('qrCodeMeta');
+                        if (meta) meta.innerHTML = `
+                            <p class="qr-status"><i class="fas fa-check-circle"></i> QR Code gerado em ${new Date(data.geradoEm).toLocaleDateString('pt-BR')}</p>
+                            <p class="qr-user">${data.usuario.nome}</p>
+                            <p class="qr-dest"><i class="fas fa-arrow-right"></i> ${data.usuario.tituloDestino}</p>
                         `;
                         if (info) info.innerHTML = `Escaneie para acessar: <strong>${data.usuario.tituloDestino}</strong>`;
                         section.style.display = 'block';

@@ -50,7 +50,7 @@
     <link rel="stylesheet" href="css/login.css">
     <link rel="stylesheet" href="css/mobile.css">
 </head>
-<body>
+<body class="login-page">
 
     <!-- ============================================================
     FUNDO ANIMADO
@@ -78,15 +78,59 @@
     <!-- ============================================================
     CONTAINER PRINCIPAL
     ============================================================ -->
+    <div class="login-shell">
+
+    <!-- PAINEL DA MARCA (somente em telas grandes) -->
+    <aside class="login-brand" aria-hidden="true">
+        <div class="brand-logo">
+            <span class="brand-mark"><i class="fas fa-graduation-cap"></i></span>
+            <span class="brand-name">Educa<span>Pleno</span></span>
+        </div>
+
+        <!-- Cena animada: chapéu pulsando com ícones em órbita -->
+        <div class="orbit">
+            <div class="orbit-ring ring-1">
+                <span class="orbit-node" style="--x:0px;--y:-95px"><b><i class="fas fa-book-open"></i></b></span>
+                <span class="orbit-node" style="--x:82px;--y:47px"><b><i class="fas fa-chart-line"></i></b></span>
+                <span class="orbit-node" style="--x:-82px;--y:47px"><b><i class="fas fa-users"></i></b></span>
+            </div>
+            <div class="orbit-ring ring-2">
+                <span class="orbit-node" style="--x:121px;--y:-70px"><b><i class="fas fa-shield-alt"></i></b></span>
+                <span class="orbit-node" style="--x:0px;--y:140px"><b><i class="fas fa-universal-access"></i></b></span>
+                <span class="orbit-node" style="--x:-121px;--y:-70px"><b><i class="fas fa-clipboard-check"></i></b></span>
+            </div>
+            <div class="orbit-core"><i class="fas fa-graduation-cap"></i></div>
+        </div>
+
+        <div class="brand-copy">
+            <div class="rotator">
+                <h2>Gestão escolar <span class="hl">integrada</span> em um só lugar</h2>
+                <h2>Cada aluno <span class="hl">acompanhado</span> de perto</h2>
+                <h2>Tecnologia <span class="hl">acessível</span> para todos</h2>
+            </div>
+            <p>Alunos, turmas e registros escolares com segurança e praticidade.</p>
+            <div class="brand-chips">
+                <span><i class="fas fa-layer-group"></i> Setores conectados</span>
+                <span><i class="fas fa-school"></i> Para toda a escola</span>
+                <span><i class="fas fa-hands"></i> Libras</span>
+            </div>
+        </div>
+    </aside>
+
     <div class="login-container">
 
-        <!-- HEADER -->
+        <!-- HEADER (compacto no celular) -->
         <div class="login-header">
             <div class="icon-wrapper">
                 <i class="fas fa-graduation-cap"></i>
             </div>
             <h1>Educa<span>Pleno</span></h1>
             <p>Plataforma Inteligente de Gestão Educacional</p>
+        </div>
+
+        <div class="login-welcome">
+            <h2>Bem-vindo de volta</h2>
+            <p>Entre com seu email ou CPF para acessar o sistema.</p>
         </div>
 
         <!-- ALERTA -->
@@ -101,9 +145,12 @@
                     <label for="loginIdentifier">
                         <i class="fas fa-user-circle"></i> Email ou CPF
                     </label>
-                    <input type="text" id="loginIdentifier" class="form-control"
-                           placeholder="Digite seu email ou CPF" required
-                           autocomplete="username" />
+                    <div class="field-wrap">
+                        <i class="fas fa-envelope field-icon" aria-hidden="true"></i>
+                        <input type="text" id="loginIdentifier" class="form-control"
+                               placeholder="Digite seu email ou CPF" required
+                               autocomplete="username" />
+                    </div>
                 </div>
 
                 <div class="form-group">
@@ -112,6 +159,7 @@
                     </label>
                     <!-- 🔥 CAMPO DE SENHA COM BOTÃO DE MOSTRAR/OCULTAR (DISCRETO) -->
                     <div class="password-wrapper" id="passwordWrapper">
+                        <i class="fas fa-lock field-icon" aria-hidden="true"></i>
                         <input type="password" id="loginPassword" class="form-control"
                                placeholder="Digite sua senha" required
                                autocomplete="current-password" />
@@ -134,13 +182,14 @@
                 </div>
 
                 <button type="submit" class="btn-login" id="btnLogin">
-                    <i class="fas fa-sign-in-alt"></i> Entrar
+                    <span>Entrar</span> <i class="fas fa-arrow-right"></i>
                 </button>
+                <p class="secure-note"><i class="fas fa-lock"></i> Conexão protegida</p>
             </form>
 
             <!-- DIVISOR -->
             <div class="divider">
-                <span>ou</span>
+                <span>ou continue com</span>
             </div>
 
             <!-- 🔥 LOGIN SOCIAL -->
@@ -152,7 +201,7 @@
                         <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
                         <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.3-2.3 4.3-4.1 5.6l6.2 5.2C41.5 35.1 44 30 44 24c0-1.3-.1-2.3-.4-3.5z"/>
                     </svg>
-                    <span>Continuar com Google</span>
+                    <span>Google</span>
                 </button>
 
                 <button type="button" class="btn-social btn-microsoft" id="btnMicrosoftLogin">
@@ -162,7 +211,7 @@
                         <path fill="#05a6f0" d="M1 12h10v10H1z"/>
                         <path fill="#ffba08" d="M12 12h10v10H12z"/>
                     </svg>
-                    <span>Continuar com Microsoft</span>
+                    <span>Microsoft</span>
                 </button>
             </div>
 
@@ -182,6 +231,7 @@
         <div class="footer">
             &copy; 2026 EducaPleno &mdash; Todos os direitos reservados
         </div>
+    </div>
     </div>
 
     <!-- ================================================================

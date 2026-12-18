@@ -1,14 +1,20 @@
 // ============================================================================
 // frontend/js/validar-2fa.js
-// 2FA com biometria separada por ambiente:
-//   - NAVEGADOR → passkey WebAuthn (/api/biometria, tipo 'webauthn')
-//   - APP KODULAR → biometria nativa (Biometric_Prompt, tipo 'app')
-// O botão só aparece se houver credencial ativa DO AMBIENTE ATUAL.
+// 2FA do EducaPleno — o usuário ESCOLHE o método antes de qualquer envio:
+//   - Biometria  → NAVEGADOR: passkey WebAuthn (/api/biometria, tipo 'webauthn')
+//                  APP KODULAR: biometria nativa (Biometric_Prompt, tipo 'app')
+//   - SMS        → o código só é enviado quando o usuário escolhe SMS
+//   - Aplicativo autenticador (QR Code / TOTP)
+//   - Código de backup
+// O botão de biometria só aparece se houver credencial ativa DO AMBIENTE ATUAL.
 // Nenhuma mudança é necessária nos blocos do Kodular.
 // ============================================================================
 'use strict';
 
 (function () {
+
+    const SMS_VALIDADE_PADRAO_SEG = 300;   // validade do código se o servidor não informar
+    const SMS_COOLDOWN_SEG = 60;           // intervalo mínimo entre envios
 
     // ---------------------------------------------------------------------
     // 🔙 RETORNO PARA A PÁGINA DE ORIGEM (ex.: corrigir-prova)
@@ -32,6 +38,7 @@
             return destinoPadrao;
         }
     }
+
     // ---------------------------------------------------------------------
     // Detecção de ambiente
     // ---------------------------------------------------------------------
@@ -42,6 +49,11 @@
             || (typeof window.Kodular !== 'undefined')
             || (typeof window.AppInventor !== 'undefined');
     })();
+
+    // ---------------------------------------------------------------------
+    // Utilitários
+    // ---------------------------------------------------------------------
+    const $ = (id) => document.getElementById(id);
 
     function escapeHtml(str) {
         if (str === null || str === undefined) return '';
@@ -84,6 +96,63 @@
         for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
         return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
+
+    function limparSessao2fa() {
+        ['2fa_token', '2fa_userId', '2fa_message', '2fa_from_social', '2fa_user_nome', '2fa_user_role']
+            .forEach(k => sessionStorage.removeItem(k));
+    }
+
+    function destinoPorRole(role) {
+        if (role === 'super_admin') return '/admin.html';
+        if (role === 'admin') return '/admin-simples.html';
+        if (role === 'professor') return '/index.html';
+        if (role === 'aluno') return '/aluno.html';
+        return '/login.html';
+    }
+
+    // "(98) •••••-1234" — aceita com ou sem DDI/máscara, com 10 ou 11 dígitos
+    function mascararTelefone(phone) {
+        let d = String(phone || '').replace(/\D/g, '');
+        if (d.length > 11 && d.startsWith('55')) d = d.slice(2);
+        if (d.length < 8) return '';
+        const final = d.slice(-4);
+        return d.length >= 10 ? `(${d.slice(0, 2)}) •••••-${final}` : `•••••-${final}`;
+    }
+
+    function formatarTempo(totalSeg) {
+        const s = Math.max(0, totalSeg);
+        return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    }
+
+    // Erros de rede/JSON viram mensagem amigável; erros do servidor são mantidos
+    function mensagemErro(err, padrao) {
+        if (!err || err instanceof TypeError || err.name === 'SyntaxError') return padrao;
+        return err.message || padrao;
+    }
+
+    async function copiarTexto(texto) {
+        try {
+            await navigator.clipboard.writeText(texto);
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    const TEXTOS_ETAPA = {
+        metodos: {
+            titulo: 'Como deseja confirmar?',
+            sub: 'Escolha uma das opções abaixo.'
+        },
+        qr: {
+            titulo: 'Código do aplicativo',
+            sub: 'Abra o aplicativo autenticador e digite o código de 6 dígitos.'
+        },
+        backup: {
+            titulo: 'Código de backup',
+            sub: 'Digite um dos códigos de 8 caracteres. Cada código vale para um único acesso.'
+        }
+    };
 
     // ---------------------------------------------------------------------
     // Função global que o Kodular chama via EvaluateJavascript.
@@ -141,7 +210,7 @@
         .then(r => r.json())
         .then(data => {
             if (data.success) {
-                instancia.showAlert('✅ Biometria validada!', 'success');
+                instancia.showAlert('Biometria validada.', 'success');
                 instancia._finalizarLogin(data.token, data.user, data.redirectTo);
             } else {
                 instancia.showAlert(data.error || 'Falha na autenticação nativa.', 'error');
@@ -159,13 +228,25 @@
         constructor() {
             this.token = sessionStorage.getItem('2fa_token');
             this.userId = sessionStorage.getItem('2fa_userId');
-            this.timerInterval = null;
-            this.resendCooldown = false;
+            this.metodoAtual = null;          // null = tela de escolha
+            this.verificando = false;
             this.backupCodes = [];
+            this.backupTotal = null;          // null = não foi possível consultar
+            this.backupPrimeiraVez = false;
             this.qrData = null;
             this.qrSecretHideTimer = null;
             this.biometriaDisponivel = false;
             this.userRoleDestino = null;
+            this.telefoneMascarado = '';
+
+            // Estado do SMS — nada é enviado até o usuário escolher SMS
+            this.estadoSms = 'inicial';       // inicial | enviando | pronto | falha
+            this.smsEnviando = false;
+            this.smsExpiresAt = 0;
+            this.cooldownUntil = 0;
+            this.avisouExpiracao = false;
+            this.relogio = null;
+            this._alertTimer = null;
 
             // Estado WebAuthn do fluxo de autenticação (navegador)
             this._bioChallenge = null;
@@ -185,6 +266,7 @@
                 setTimeout(() => window.location.href = '/login.html', 2000);
                 return;
             }
+
             const payload = decodeJwtPayload(this.token);
             if (!payload) {
                 this.showAlert('Token inválido. Faça login novamente.', 'error');
@@ -202,23 +284,128 @@
 
         async init() {
             this.setupEventListeners();
-            await this.loadUserData();
-            await this.loadBackupCodes();
-            this.startTimer(300);
-            await this.requestCode();
-            await this.verificarBiometriaDisponivel();
+            this.mostrarEtapa('metodos');
+            this.exibirSaudacao(sessionStorage.getItem('2fa_user_nome'));
+
+            // IMPORTANTE: aqui NÃO se envia SMS. O envio só acontece em selecionarSms().
+            await Promise.all([
+                this.loadUserData(),
+                this.loadBackupCodes(),
+                this.verificarBiometriaDisponivel()
+            ]);
+        }
+
+        // =================================================================
+        // INTERFACE — etapas, cabeçalho e progresso
+        // =================================================================
+        mostrarEtapa(etapa) {
+            const emMetodos = etapa === 'metodos';
+            this.metodoAtual = emMetodos ? null : etapa;
+
+            $('stepMethods')?.classList.toggle('hidden', !emMetodos);
+            $('stepVerify')?.classList.toggle('hidden', emMetodos);
+            [['sms', 'smsForm'], ['qr', 'qrForm'], ['backup', 'backupForm']].forEach(([metodo, id]) => {
+                $(id)?.classList.toggle('hidden', etapa !== metodo);
+            });
+
+            this.setStepper(emMetodos ? 1 : 2);
+
+            const alertas = $('alertContainer');
+            if (alertas) alertas.innerHTML = '';
+
+            if (etapa === 'sms') {
+                this.atualizarTextoSms();
+            } else {
+                const t = TEXTOS_ETAPA[etapa];
+                if (t) this.setFlowHeader(t.titulo, t.sub);
+            }
+        }
+
+        setFlowHeader(titulo, subtitulo, opcoes = {}) {
+            const t = $('flowTitle');
+            const s = $('flowSubtitle');
+            if (t) t.textContent = titulo;
+            if (s) s.textContent = subtitulo;
+            $('flowBadge')?.classList.toggle('hidden', !opcoes.badge);
+        }
+
+        // 1 = escolhendo · 2 = confirmando · 3 = concluído
+        setStepper(passo) {
+            const escolher = $('stepperChoose');
+            const confirmar = $('stepperConfirm');
+            const estado = (el, numero, atual) => {
+                if (!el) return;
+                const concluido = passo > atual;
+                el.classList.toggle('is-current', passo === atual);
+                el.classList.toggle('is-done', concluido);
+                const dot = el.querySelector('.stepper-dot');
+                if (dot) dot.innerHTML = concluido ? '<i class="fas fa-check"></i>' : String(numero);
+            };
+            estado(escolher, 1, 1);
+            estado(confirmar, 2, 2);
+            if (passo === 3) {
+                confirmar?.classList.remove('is-current');
+                confirmar?.classList.add('is-done');
+                const dot = confirmar?.querySelector('.stepper-dot');
+                if (dot) dot.innerHTML = '<i class="fas fa-check"></i>';
+            }
+        }
+
+        exibirSaudacao(nomeCompleto) {
+            const nome = String(nomeCompleto || '').trim().split(/\s+/)[0];
+            if (!nome) return;
+            const alvo = $('userName');
+            if (alvo) alvo.textContent = nome;
+            $('userGreeting')?.classList.remove('hidden');
+        }
+
+        // =================================================================
+        // ESCOLHA DO MÉTODO
+        // =================================================================
+        async selecionarSms() {
+            const aindaValido = this.smsExpiresAt > Date.now();
+            if (!aindaValido && !this.smsEnviando) this.estadoSms = 'enviando';
+
+            this.mostrarEtapa('sms');
+            this.atualizarControlesSms();
+
+            if (aindaValido) {
+                // Já existe um código válido: não dispara outro SMS ao voltar para esta opção
+                $('smsCode')?.focus();
+                return;
+            }
+            await this.enviarSms();
+        }
+
+        selecionarApp() {
+            this.mostrarEtapa('qr');
+            if (!this.qrData) this.gerarQRCode();
+            else $('qrCode')?.focus();
+        }
+
+        selecionarBackup() {
+            this.mostrarEtapa('backup');
+            $('backupCode')?.focus();
         }
 
         // =================================================================
         // BIOMETRIA — verificar disponibilidade (Kodular ou Navegador)
         // =================================================================
+        mostrarBiometria(classeIcone, rotulo) {
+            this.biometriaDisponivel = true;
+            const icon = $('biometricIcon');
+            const txt = $('biometricBtnText');
+            if (icon) icon.className = classeIcone;
+            if (txt) txt.textContent = rotulo;
+            $('biometricSection')?.classList.remove('hidden');
+        }
+
         async verificarBiometriaDisponivel() {
             // =============================================================
             // 1. AMBIENTE KODULAR — biometria nativa (tipo 'app')
             // =============================================================
             if (isKodularWebView) {
                 console.log('ℹ️ Kodular detectado — verificando biometria do app.');
-
                 try {
                     const resp = await fetch('/api/biometria/autenticar/iniciar', {
                         method: 'POST',
@@ -232,29 +419,13 @@
 
                     if (!data.success) {
                         if (data.codigo === 'NO_CREDENTIALS') {
-                            console.log('ℹ️ Biometria do app não cadastrada — botão oculto');
+                            console.log('ℹ️ Biometria do app não cadastrada — opção oculta');
                         }
                         return;
                     }
 
-                    this.biometriaDisponivel = true;
-
-                    const secao = document.getElementById('biometricSection');
-                    const btnText = document.getElementById('biometricBtnText');
-                    const icon = document.getElementById('biometricIcon');
-
-                    if (icon) icon.className = 'fas fa-fingerprint';
-                    if (btnText) btnText.textContent = 'Entrar com biometria';
-                    if (secao) secao.classList.remove('hidden');
-
-                    const btn = document.getElementById('biometricBtn');
-                    if (btn) {
-                        // Clona para remover ouvintes antigos e evitar duplicação
-                        const novoBtn = btn.cloneNode(true);
-                        btn.parentNode.replaceChild(novoBtn, btn);
-                        novoBtn.addEventListener('click', () => this.loginComBiometriaNativa());
-                    }
-                    console.log('✅ Botão de biometria (nativa Kodular) exibido');
+                    this.mostrarBiometria('fas fa-fingerprint', 'Entrar com biometria');
+                    console.log('✅ Biometria nativa (Kodular) disponível');
                 } catch (err) {
                     console.warn('⚠️ Falha ao checar biometria no Kodular:', err);
                 }
@@ -291,37 +462,22 @@
 
                 if (!data.success) {
                     if (data.codigo === 'NO_CREDENTIALS') {
-                        console.log('ℹ️ Nenhuma passkey do navegador cadastrada — botão oculto');
+                        console.log('ℹ️ Nenhuma passkey do navegador cadastrada — opção oculta');
                     }
                     return;
                 }
 
-                this.biometriaDisponivel = true;
                 this._bioChallenge = data._challenge;
                 this._bioOptions = data.opcoes;
 
-                const secao = document.getElementById('biometricSection');
-                const icon = document.getElementById('biometricIcon');
-                const btnText = document.getElementById('biometricBtnText');
-
                 if (/iPhone|iPad|Mac/i.test(navigator.userAgent)) {
-                    if (icon) icon.className = 'fas fa-face-smile';
-                    if (btnText) btnText.textContent = 'Entrar com Face ID / Touch ID';
+                    this.mostrarBiometria('fas fa-face-smile', 'Entrar com Face ID / Touch ID');
                 } else if (/Android/i.test(navigator.userAgent)) {
-                    if (icon) icon.className = 'fas fa-fingerprint';
-                    if (btnText) btnText.textContent = 'Entrar com digital';
+                    this.mostrarBiometria('fas fa-fingerprint', 'Entrar com digital');
                 } else {
-                    if (icon) icon.className = 'fas fa-fingerprint';
-                    if (btnText) btnText.textContent = 'Entrar com Windows Hello';
+                    this.mostrarBiometria('fas fa-fingerprint', 'Entrar com Windows Hello');
                 }
-
-                if (secao) secao.classList.remove('hidden');
-
-                const btn = document.getElementById('biometricBtn');
-                if (btn) {
-                    btn.addEventListener('click', () => this.loginComBiometria());
-                }
-                console.log('✅ Botão de biometria (WebAuthn) exibido');
+                console.log('✅ Biometria (WebAuthn) disponível');
             } catch (err) {
                 console.warn('⚠️ Falha ao checar biometria:', err);
             }
@@ -359,14 +515,14 @@
         async loginComBiometria() {
             if (this._bioLoading) return;
             if (!this._bioOptions || !this._bioChallenge) {
-                this.showAlert('Biometria indisponível. Use um código abaixo.', 'info');
+                this.showAlert('Biometria indisponível. Escolha outra forma de confirmar.', 'info');
                 return;
             }
 
             this._bioLoading = true;
-            const btn = document.getElementById('biometricBtn');
-            const btnText = document.getElementById('biometricBtnText');
-            const icon = document.getElementById('biometricIcon');
+            const btn = $('biometricBtn');
+            const btnText = $('biometricBtnText');
+            const icon = $('biometricIcon');
             const originalHTML = btn.innerHTML;
 
             btn.disabled = true;
@@ -393,10 +549,10 @@
                 } catch (err) {
                     console.error('WebAuthn erro:', err.name, err.message);
                     if (err.name === 'NotAllowedError' || err.name === 'AbortError') {
-                        throw new Error('Biometria cancelada. Use um código abaixo.');
+                        throw new Error('Biometria cancelada. Você pode escolher outra forma de confirmar.');
                     }
                     if (err.name === 'SecurityError') {
-                        throw new Error(`Biometria bloqueada pelo navegador (${err.message}). Use um código abaixo.`);
+                        throw new Error(`Biometria bloqueada pelo navegador (${err.message}). Escolha outra forma de confirmar.`);
                     }
                     throw new Error(err.message || 'Falha na biometria.');
                 }
@@ -431,14 +587,16 @@
                 const data = await resp.json();
                 if (!data.success) {
                     if (data.codigo === 'NO_CREDENTIALS') {
-                        this.showAlert('Nenhuma biometria registrada. Use um código abaixo.', 'info');
-                        document.getElementById('biometricSection')?.classList.add('hidden');
+                        this.showAlert('Nenhuma biometria registrada. Escolha outra forma de confirmar.', 'info');
+                        $('biometricSection')?.classList.add('hidden');
+                        btn.innerHTML = originalHTML;
+                        btn.disabled = false;
                         return;
                     }
                     throw new Error(data.error || 'Falha na autenticação.');
                 }
 
-                this.showAlert('✅ Biometria validada!', 'success');
+                this.showAlert('Biometria validada.', 'success');
                 this._finalizarLogin(data.token, data.user, data.redirectTo);
             } catch (err) {
                 console.error('❌ Biometria:', err);
@@ -484,50 +642,40 @@
                 }
             } catch (_) {}
 
-            const content = document.querySelector('.content');
-            if (!content) { this.redirecionarFinal(); return; }
+            const header = $('mainHeader');
+            if (!header) { this.redirecionarFinal(); return; }
+
+            // O título já diz "Acesso autorizado": remove o aviso repetido
+            clearTimeout(this._alertTimer);
+            const alertas = $('alertContainer');
+            if (alertas) alertas.innerHTML = '';
 
             // Esconde tudo da tela de 2FA
-            ['phoneInfo', 'timer', 'firstTimeBadge', 'biometricSection',
-             'appDownloadLink', 'resendBtn', 'backBtn'].forEach(id => {
-                const el = document.getElementById(id);
-                if (el) el.classList.add('hidden');
-            });
-            document.querySelector('.tabs')?.classList.add('hidden');
-            document.querySelectorAll('form').forEach(f => f.classList.add('hidden'));
-            document.querySelector('.backup-section')?.classList.add('hidden');
-            document.querySelector('.footer')?.classList.add('hidden');
+            ['stepMethods', 'stepVerify', 'backupCodesPanel', 'flowFooter']
+                .forEach(id => $(id)?.classList.add('hidden'));
 
-            const header = document.getElementById('mainHeader');
-            if (header) {
-                header.innerHTML = `
-                    <i class="fas fa-check-circle" style="color: #16a34a;"></i>
-                    <h1>Acesso Autorizado</h1>
-                    <p>Você entrou com sucesso</p>
-                `;
-            }
+            this.setStepper(3);
+            this.setFlowHeader('Acesso autorizado', 'Você entrou com sucesso.', { badge: true });
 
             const box = document.createElement('div');
-            box.className = 'ativar-biometria-box';
+            box.className = 'bio-offer';
             box.innerHTML = `
-                <strong><i class="fas fa-fingerprint"></i> Ativar acesso rápido?</strong>
-                <p style="margin-bottom: 20px; color: #166534;">
-                    ${tipo === 'app'
-                        ? 'Da próxima vez, entre neste aplicativo com a biometria do aparelho em vez de digitar o código SMS.'
-                        : 'Da próxima vez, entre com biometria em vez de digitar o código SMS.'}
-                </p>
+                <h3><i class="fas fa-fingerprint"></i> Ativar acesso rápido?</h3>
+                <p>${tipo === 'app'
+                    ? 'Da próxima vez, entre neste aplicativo com a biometria do aparelho em vez de digitar um código.'
+                    : 'Da próxima vez, entre com biometria em vez de digitar um código.'}</p>
                 <button type="button" class="btn-ativar" id="btnAtivarBio">
                     <i class="fas fa-fingerprint"></i> Ativar biometria
                 </button>
-                <button type="button" class="btn-pular" id="btnPularBio" style="margin-top: 10px;">
+                <button type="button" class="btn-pular" id="btnPularBio">
                     Pular e ir para o painel
                 </button>
             `;
-            content.insertBefore(box, content.firstChild);
+            header.insertAdjacentElement('afterend', box);
 
-            document.getElementById('btnAtivarBio').addEventListener('click', async (e) => {
+            $('btnAtivarBio').addEventListener('click', async (e) => {
                 const b = e.currentTarget;
-                const pularBtn = document.getElementById('btnPularBio');
+                const pularBtn = $('btnPularBio');
                 const orig = b.innerHTML;
                 b.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Ativando...';
                 b.disabled = true;
@@ -537,8 +685,8 @@
                     if (tipo === 'app') await this._registrarBiometriaApp(authToken);
                     else await this._registrarPasskey(authToken);
 
-                    this.showAlert('✅ Biometria ativada!', 'success');
-                    box.innerHTML = '<strong style="color:#166534;text-align:center;display:block;padding:10px;"><i class="fas fa-check-circle"></i> Biometria ativada com sucesso!</strong>';
+                    this.showAlert('Biometria ativada.', 'success');
+                    box.innerHTML = '<p class="bio-offer-done"><i class="fas fa-check-circle"></i> Biometria ativada com sucesso!</p>';
                     setTimeout(() => this.redirecionarFinal(), 1500);
                 } catch (err) {
                     console.error('❌ Erro ao registrar biometria:', err);
@@ -549,7 +697,7 @@
                 }
             });
 
-            document.getElementById('btnPularBio').addEventListener('click', () => {
+            $('btnPularBio').addEventListener('click', () => {
                 this._modoBio = null;
                 this.redirecionarFinal();
             });
@@ -640,95 +788,235 @@
             localStorage.setItem('auth_token', token);
             if (user) localStorage.setItem('user_data', JSON.stringify(user));
 
-            sessionStorage.removeItem('2fa_token');
-            sessionStorage.removeItem('2fa_userId');
-            sessionStorage.removeItem('2fa_message');
-            sessionStorage.removeItem('2fa_from_social');
-            sessionStorage.removeItem('2fa_user_nome');
-            sessionStorage.removeItem('2fa_user_role');
+            limparSessao2fa();
 
             const role = user?.role || this.userRoleDestino;
-            let destino = redirectTo;
-            if (!destino) {
-                if (role === 'super_admin') destino = '/admin.html';
-                else if (role === 'admin') destino = '/admin-simples.html';
-                else if (role === 'professor') destino = '/index.html';
-                else if (role === 'aluno') destino = '/aluno.html';
-                else destino = '/login.html';
-            }
-            destino = obterDestinoFinal(destino, role);
+            const destino = obterDestinoFinal(redirectTo || destinoPorRole(role), role);
             setTimeout(() => { window.location.href = destino; }, 1000);
         }
 
         redirecionarFinal() {
             const role = this.userRoleDestino;
-            let destino;
-            if (role === 'super_admin') destino = '/admin.html';
-            else if (role === 'admin') destino = '/admin-simples.html';
-            else if (role === 'professor') destino = '/index.html';
-            else if (role === 'aluno') destino = '/aluno.html';
-            else destino = '/login.html';
-            window.location.href = obterDestinoFinal(destino, role);
+            window.location.href = obterDestinoFinal(destinoPorRole(role), role);
         }
 
         // =================================================================
-        // EVENTOS / CÓDIGOS / BACKUP / QR / TIMER
+        // EVENTOS
         // =================================================================
         setupEventListeners() {
-            const addListener = (id, event, handler) => {
-                const el = document.getElementById(id);
-                if (el) el.addEventListener(event, handler);
+            const on = (id, evento, handler) => {
+                const el = $(id);
+                if (el) el.addEventListener(evento, handler);
             };
 
-            addListener('tabSms', 'click', () => {
-                document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-                document.getElementById('tabSms')?.classList.add('active');
-                document.getElementById('smsForm')?.classList.remove('hidden');
-                document.getElementById('backupForm')?.classList.add('hidden');
-                document.getElementById('qrForm')?.classList.add('hidden');
+            // Escolha do método
+            on('methodSms', 'click', () => this.selecionarSms());
+            on('methodQr', 'click', () => this.selecionarApp());
+            on('methodBackup', 'click', () => this.selecionarBackup());
+            on('biometricBtn', 'click', () => {
+                if (isKodularWebView) this.loginComBiometriaNativa();
+                else this.loginComBiometria();
             });
-            addListener('tabBackup', 'click', () => {
-                document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-                document.getElementById('tabBackup')?.classList.add('active');
-                document.getElementById('smsForm')?.classList.add('hidden');
-                document.getElementById('backupForm')?.classList.remove('hidden');
-                document.getElementById('qrForm')?.classList.add('hidden');
-            });
-            addListener('tabQrCode', 'click', () => {
-                document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-                document.getElementById('tabQrCode')?.classList.add('active');
-                document.getElementById('smsForm')?.classList.add('hidden');
-                document.getElementById('backupForm')?.classList.add('hidden');
-                document.getElementById('qrForm')?.classList.remove('hidden');
-                if (typeof this.gerarQRCode === 'function') this.gerarQRCode();
-            });
+            on('changeMethodBtn', 'click', () => this.mostrarEtapa('metodos'));
 
-            addListener('smsForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('sms'); });
-            addListener('backupForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('backup'); });
-            addListener('qrForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('qr'); });
-            addListener('resendBtn', 'click', () => this.resendCode());
-            addListener('backBtn', 'click', () => {
-                sessionStorage.removeItem('2fa_token');
-                sessionStorage.removeItem('2fa_userId');
-                sessionStorage.removeItem('2fa_message');
-                sessionStorage.removeItem('2fa_from_social');
-                sessionStorage.removeItem('2fa_user_nome');
-                sessionStorage.removeItem('2fa_user_role');
+            // Envio dos formulários
+            on('smsForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('sms'); });
+            on('backupForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('backup'); });
+            on('qrForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('qr'); });
+            on('resendBtn', 'click', () => this.enviarSms());
+
+            on('backBtn', 'click', () => {
+                limparSessao2fa();
                 window.location.href = '/login.html';
             });
 
-            addListener('smsCode', 'input', (e) => {
+            // Máscaras dos campos
+            on('smsCode', 'input', (e) => {
                 e.target.value = e.target.value.replace(/\D/g, '').substring(0, 6);
             });
-            addListener('backupCode', 'input', (e) => {
+            on('qrCode', 'input', (e) => {
+                e.target.value = e.target.value.replace(/\D/g, '').substring(0, 6);
+            });
+            on('backupCode', 'input', (e) => {
                 e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').substring(0, 8);
             });
-            addListener('qrCode', 'input', (e) => {
-                e.target.value = e.target.value.replace(/\D/g, '').substring(0, 6);
-            });
-            addListener('secretKeyDisplay', 'click', () => this.copiarChave());
+
+            on('secretKeyDisplay', 'click', () => this.copiarChave());
         }
 
+        // =================================================================
+        // SMS — só é enviado quando o usuário escolhe esta opção
+        // =================================================================
+        smsExpirado() {
+            return this.smsExpiresAt > 0 && Date.now() >= this.smsExpiresAt;
+        }
+
+        setEstadoSms(estado) {
+            this.estadoSms = estado;
+            this.atualizarTextoSms();
+            this.atualizarControlesSms();
+        }
+
+        atualizarTextoSms() {
+            if (this.metodoAtual !== 'sms') return;
+            const alvo = this.telefoneMascarado || 'o seu celular cadastrado';
+            if (this.estadoSms === 'enviando') {
+                this.setFlowHeader('Enviando o código...', `Estamos enviando um SMS para ${alvo}.`);
+            } else if (this.estadoSms === 'falha') {
+                this.setFlowHeader('Não foi possível enviar', 'Verifique sua conexão e tente novamente.');
+            } else {
+                this.setFlowHeader('Digite o código recebido', `Enviamos um SMS para ${alvo}. Digite o código de 6 dígitos.`);
+            }
+        }
+
+        atualizarControlesSms() {
+            const pronto = this.estadoSms === 'pronto';
+            const input = $('smsCode');
+            const btn = $('smsBtn');
+            if (input) input.disabled = !pronto;
+            if (btn && !this.verificando) btn.disabled = !pronto;
+            this.atualizarTimer();
+            this.atualizarReenvio();
+        }
+
+        atualizarTimer() {
+            const timer = $('timer');
+            const display = $('timerDisplay');
+            if (!timer || !display) return;
+
+            const ativo = this.estadoSms === 'pronto';
+            timer.classList.toggle('hidden', !ativo);
+            if (!ativo) return;
+
+            const restante = Math.max(0, Math.ceil((this.smsExpiresAt - Date.now()) / 1000));
+            display.textContent = formatarTempo(restante);
+            timer.classList.toggle('is-warning', restante > 0 && restante <= 60);
+            timer.classList.toggle('is-expired', restante === 0);
+
+            if (restante === 0 && !this.avisouExpiracao) {
+                this.avisouExpiracao = true;
+                if (this.metodoAtual === 'sms') {
+                    this.showAlert('O código expirou. Solicite um novo.', 'info');
+                }
+            }
+        }
+
+        atualizarReenvio() {
+            const btn = $('resendBtn');
+            if (!btn) return;
+
+            if (this.estadoSms === 'enviando') {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Enviando...';
+                return;
+            }
+            if (this.estadoSms === 'falha') {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-sync-alt"></i> Tentar novamente';
+                return;
+            }
+
+            const restante = Math.ceil((this.cooldownUntil - Date.now()) / 1000);
+            if (restante > 0) {
+                btn.disabled = true;
+                btn.innerHTML = `<i class="fas fa-clock"></i> Reenviar em ${formatarTempo(restante)}`;
+            } else {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fas fa-sync-alt"></i> Reenviar código';
+            }
+        }
+
+        iniciarRelogio() {
+            if (this.relogio) clearInterval(this.relogio);
+            this.atualizarTimer();
+            this.atualizarReenvio();
+            this.relogio = setInterval(() => {
+                this.atualizarTimer();
+                this.atualizarReenvio();
+                if (this.smsExpirado() && Date.now() >= this.cooldownUntil) {
+                    clearInterval(this.relogio);
+                    this.relogio = null;
+                }
+            }, 1000);
+        }
+
+        async enviarSms() {
+            if (this.smsEnviando) return;
+            if (this.estadoSms === 'pronto' && Date.now() < this.cooldownUntil) return;
+
+            const tinhaCodigoValido = this.smsExpiresAt > Date.now();
+            this.smsEnviando = true;
+            this.setEstadoSms('enviando');
+
+            try {
+                const response = await fetch('/api/auth/2fa/resend', {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${this.token}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ userId: this.userId })
+                });
+                const data = await response.json();
+                if (!data.success) throw new Error(data.error || 'Não foi possível enviar o código.');
+
+                const agora = Date.now();
+                this.smsExpiresAt = agora + (Number(data.expiresIn) || SMS_VALIDADE_PADRAO_SEG) * 1000;
+                this.cooldownUntil = agora + SMS_COOLDOWN_SEG * 1000;
+                this.avisouExpiracao = false;
+
+                const input = $('smsCode');
+                if (input) input.value = '';
+
+                this.setEstadoSms('pronto');
+                this.iniciarRelogio();
+                this.showAlert('Código enviado por SMS.', 'success');
+                if (this.metodoAtual === 'sms') $('smsCode')?.focus();
+            } catch (err) {
+                if (tinhaCodigoValido) {
+                    // O reenvio falhou, mas o código anterior ainda vale
+                    this.setEstadoSms('pronto');
+                } else {
+                    this.smsExpiresAt = 0;
+                    this.setEstadoSms('falha');
+                }
+                this.showAlert(
+                    mensagemErro(err, 'Erro de conexão ao enviar o código. Tente novamente.'),
+                    'error'
+                );
+            } finally {
+                this.smsEnviando = false;
+                this.atualizarReenvio();
+            }
+        }
+
+        // =================================================================
+        // DADOS DO USUÁRIO
+        // =================================================================
+        async loadUserData() {
+            try {
+                const response = await fetch('/api/auth/me', {
+                    headers: { 'Authorization': `Bearer ${this.token}` }
+                });
+                const data = await response.json();
+                if (!data.success || !data.user) return;
+
+                if (data.user.telefone) {
+                    this.telefoneMascarado = mascararTelefone(data.user.telefone);
+                    const sub = $('smsMethodSub');
+                    if (sub && this.telefoneMascarado) {
+                        sub.textContent = `Enviar um código para ${this.telefoneMascarado}`;
+                    }
+                }
+                if (!sessionStorage.getItem('2fa_user_nome') && data.user.nome) {
+                    this.exibirSaudacao(data.user.nome);
+                }
+            } catch (error) {}
+        }
+
+        // =================================================================
+        // VERIFICAÇÃO DO CÓDIGO (SMS, aplicativo ou backup)
+        // =================================================================
         async get2FAStatus() {
             try {
                 const response = await fetch('/api/auth/2fa/status', {
@@ -741,34 +1029,37 @@
         }
 
         async verifyCode(type) {
-            let code, btnId, endpoint;
+            if (this.verificando) return;
 
-            if (type === 'sms') {
-                code = document.getElementById('smsCode')?.value;
-                btnId = 'smsBtn';
-                endpoint = '/api/auth/login';
-            } else if (type === 'backup') {
-                code = document.getElementById('backupCode')?.value;
-                btnId = 'backupBtn';
-                endpoint = '/api/auth/login';
-            } else if (type === 'qr') {
-                code = document.getElementById('qrCode')?.value;
-                btnId = 'qrBtn';
-                const status = await this.get2FAStatus();
-                endpoint = status.twoFactorEnabled ? '/api/auth/login' : '/api/auth/2fa/verify-totp';
-            }
+            const cfg = {
+                sms:    { input: 'smsCode',    btn: 'smsBtn',    tamanho: 6, unidade: 'dígitos' },
+                qr:     { input: 'qrCode',     btn: 'qrBtn',     tamanho: 6, unidade: 'dígitos' },
+                backup: { input: 'backupCode', btn: 'backupBtn', tamanho: 8, unidade: 'caracteres' }
+            }[type];
+            if (!cfg) return;
 
-            if (!code || (type !== 'backup' && code.length < 6) || (type === 'backup' && code.length < 8)) {
-                this.showAlert('Código inválido', 'error');
+            const inputEl = $(cfg.input);
+            const btn = $(cfg.btn);
+            const code = inputEl?.value || '';
+
+            if (code.length < cfg.tamanho) {
+                this.showAlert(`Digite o código completo, com ${cfg.tamanho} ${cfg.unidade}.`, 'error');
+                inputEl?.focus();
                 return;
             }
 
-            const btn = document.getElementById(btnId);
             const originalText = btn.innerHTML;
             btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Verificando...';
             btn.disabled = true;
+            this.verificando = true;
 
             try {
+                let endpoint = '/api/auth/login';
+                if (type === 'qr') {
+                    const status = await this.get2FAStatus();
+                    endpoint = status.twoFactorEnabled ? '/api/auth/login' : '/api/auth/2fa/verify-totp';
+                }
+
                 const response = await fetch(endpoint, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
@@ -776,297 +1067,203 @@
                 });
                 const data = await response.json();
 
-                if (data.success) {
-                    this.showAlert('✅ Acesso autorizado!', 'success');
-                    localStorage.setItem('auth_token', data.token);
+                if (!data.success) throw new Error(data.error || 'Código inválido');
 
-                    try {
-                        const userRes = await fetch('/api/auth/me', {
-                            headers: { 'Authorization': `Bearer ${data.token}` }
-                        });
-                        const userData = await userRes.json();
-                        if (userData.success) {
-                            localStorage.setItem('user_data', JSON.stringify(userData.user));
-                        }
-                    } catch (e) {
-                        const payload = decodeJwtPayload(data.token);
-                        if (payload) {
-                            localStorage.setItem('user_data', JSON.stringify({
-                                id: payload.id,
-                                nome: payload.nome || 'Usuário',
-                                role: payload.role || 'aluno'
-                            }));
-                        }
+                this.showAlert('Acesso autorizado.', 'success');
+                localStorage.setItem('auth_token', data.token);
+
+                try {
+                    const userRes = await fetch('/api/auth/me', {
+                        headers: { 'Authorization': `Bearer ${data.token}` }
+                    });
+                    const userData = await userRes.json();
+                    if (userData.success) {
+                        localStorage.setItem('user_data', JSON.stringify(userData.user));
                     }
-
-                    sessionStorage.removeItem('2fa_token');
-                    sessionStorage.removeItem('2fa_userId');
-                    sessionStorage.removeItem('2fa_message');
-                    sessionStorage.removeItem('2fa_from_social');
-                    sessionStorage.removeItem('2fa_user_nome');
-                    sessionStorage.removeItem('2fa_user_role');
-
-                    await this.oferecerCadastroBiometria(data.token, data.user?.role);
-                } else {
-                    throw new Error(data.error || 'Código inválido');
+                } catch (e) {
+                    const payload = decodeJwtPayload(data.token);
+                    if (payload) {
+                        localStorage.setItem('user_data', JSON.stringify({
+                            id: payload.id,
+                            nome: payload.nome || 'Usuário',
+                            role: payload.role || 'aluno'
+                        }));
+                    }
                 }
+
+                limparSessao2fa();
+                await this.oferecerCadastroBiometria(data.token, data.user?.role);
             } catch (error) {
-                this.showAlert(error.message, 'error');
+                this.showAlert(mensagemErro(error, 'Erro de conexão. Tente novamente.'), 'error');
                 btn.innerHTML = originalText;
                 btn.disabled = false;
+                this.verificando = false;
+                inputEl?.select();
             }
         }
 
+        // =================================================================
+        // APLICATIVO AUTENTICADOR (QR Code)
+        // =================================================================
         async gerarQRCode() {
-            try {
-                const qrDisplay = document.getElementById('qrCodeDisplay');
-                const secretDisplay = document.getElementById('secretKeyDisplay');
-                if (!qrDisplay) return;
+            const qrDisplay = $('qrCodeDisplay');
+            const secretDisplay = $('secretKeyDisplay');
+            if (!qrDisplay) return;
 
-                qrDisplay.innerHTML = '<i class="fas fa-spinner fa-spin" style="font-size: 40px; color: #1e2b4f;"></i>';
+            try {
+                qrDisplay.innerHTML = '<i class="fas fa-spinner fa-spin qr-loading"></i>';
 
                 const response = await fetch('/api/auth/2fa/generate-qr', {
                     method: 'POST',
                     headers: { 'Authorization': `Bearer ${this.token}` }
                 });
                 const data = await response.json();
+                if (!data.success) throw new Error(data.error || 'Erro ao gerar QR Code');
 
-                if (data.success) {
-                    this.qrData = data;
-                    qrDisplay.innerHTML = `<img src="${escapeHtml(data.qrCode)}" style="width: 100%; height: 100%;" alt="QR Code">`;
+                this.qrData = data;
+                qrDisplay.innerHTML = `<img src="${escapeHtml(data.qrCode)}" alt="QR Code para configurar o aplicativo autenticador">`;
 
-                    if (secretDisplay) {
-                        secretDisplay.textContent = data.secret;
-                        secretDisplay.style.display = 'block';
-                        if (this.qrSecretHideTimer) clearTimeout(this.qrSecretHideTimer);
-                        this.qrSecretHideTimer = setTimeout(() => {
-                            if (secretDisplay && this.qrData?.secret) {
-                                secretDisplay.textContent = '🔒 Chave oculta — clique para copiar (se necessário)';
-                                secretDisplay.style.opacity = '0.6';
-                            }
-                        }, 30000);
-                    }
-                } else {
-                    throw new Error(data.error || 'Erro ao gerar QR Code');
+                if (secretDisplay) {
+                    secretDisplay.textContent = data.secret;
+                    secretDisplay.style.display = 'block';
+                    secretDisplay.style.opacity = '1';
+                    if (this.qrSecretHideTimer) clearTimeout(this.qrSecretHideTimer);
+                    this.qrSecretHideTimer = setTimeout(() => {
+                        if (this.qrData?.secret) {
+                            secretDisplay.textContent = 'Chave oculta. Clique para copiar.';
+                            secretDisplay.style.opacity = '0.6';
+                        }
+                    }, 30000);
                 }
+                if (this.metodoAtual === 'qr') $('qrCode')?.focus();
             } catch (error) {
                 console.error('❌ Erro ao gerar QR Code:', error);
-                const qrDisplay = document.getElementById('qrCodeDisplay');
-                if (qrDisplay) {
-                    qrDisplay.innerHTML = `
-                        <div style="color: #ef4444; text-align: center;">
-                            <i class="fas fa-exclamation-triangle" style="font-size: 40px;"></i>
-                            <p style="font-size: 0.8rem; margin-top: 10px;">Erro ao gerar QR Code</p>
-                            <button id="qrRetryBtn" style="margin-top:10px;padding:8px 16px;background:#3b82f6;color:white;border:none;border-radius:6px;cursor:pointer;">
-                                <i class="fas fa-sync-alt"></i> Tentar novamente
-                            </button>
-                        </div>`;
-                    document.getElementById('qrRetryBtn')?.addEventListener('click', () => this.gerarQRCode());
-                }
+                this.qrData = null;
+                qrDisplay.innerHTML = `
+                    <div class="qr-error">
+                        <i class="fas fa-exclamation-triangle"></i>
+                        <p>Erro ao gerar o QR Code</p>
+                        <button type="button" class="qr-retry" id="qrRetryBtn">
+                            <i class="fas fa-sync-alt"></i> Tentar novamente
+                        </button>
+                    </div>`;
+                $('qrRetryBtn')?.addEventListener('click', () => this.gerarQRCode());
             }
         }
 
-        copiarChave() {
-            if (this.qrData?.secret) {
-                navigator.clipboard.writeText(this.qrData.secret);
-                this.showAlert('✅ Chave copiada!', 'success');
-                const secretDisplay = document.getElementById('secretKeyDisplay');
-                if (secretDisplay) {
-                    secretDisplay.textContent = this.qrData.secret;
-                    secretDisplay.style.opacity = '1';
-                }
+        async copiarChave() {
+            if (!this.qrData?.secret) return;
+            const ok = await copiarTexto(this.qrData.secret);
+            this.showAlert(ok ? 'Chave copiada.' : 'Não foi possível copiar. Selecione a chave e copie manualmente.', ok ? 'success' : 'error');
+            const secretDisplay = $('secretKeyDisplay');
+            if (secretDisplay) {
+                secretDisplay.textContent = this.qrData.secret;
+                secretDisplay.style.opacity = '1';
             }
         }
 
+        // =================================================================
+        // CÓDIGOS DE BACKUP
+        // =================================================================
         async loadBackupCodes() {
             try {
-                const container = document.getElementById('backupCodesGrid');
-                if (!container) return;
-                container.innerHTML = '<div class="loading-codes"><i class="fas fa-spinner fa-spin"></i> Carregando...</div>';
-
                 const response = await fetch('/api/auth/2fa/backup-codes', {
                     headers: { 'Authorization': `Bearer ${this.token}` }
                 });
                 const data = await response.json();
 
-                if (data.success) {
-                    if (data.firstTime && data.backupCodes?.length > 0) {
-                        this.backupCodes = data.backupCodes;
-                        this.renderBackupCodes();
-                        document.getElementById('firstTimeBadge')?.classList.remove('hidden');
-                        const descText = document.getElementById('backupDescriptionText');
-                        if (descText) {
-                            descText.innerHTML = `🔐 <strong>PRIMEIRA ATIVAÇÃO!</strong> Guarde estes ${this.backupCodes.length} códigos em local seguro.`;
-                        }
-                    } else if (data.total > 0) {
-                        this.mostrarMensagemJaExibido(data.total);
-                    } else {
-                        this.mostrarMensagemJaExibido(0);
-                    }
+                if (data.success && data.firstTime && data.backupCodes?.length > 0) {
+                    this.backupCodes = data.backupCodes;
+                    this.backupPrimeiraVez = true;
+                    this.backupTotal = this.backupCodes.length;
+                    this.renderBackupCodes();
                 } else {
-                    this.mostrarMensagemJaExibido(data.total || 0);
+                    this.backupTotal = parseInt(data.total, 10) || 0;
                 }
             } catch (error) {
-                const el = document.getElementById('backupCodesGrid');
-                if (el) el.innerHTML = '<div class="loading-codes" style="color:#dc3545;"><i class="fas fa-exclamation-triangle"></i> Erro ao carregar</div>';
+                this.backupTotal = null;
             }
+            this.renderBackupStatus();
         }
 
-        mostrarMensagemJaExibido(quantidade) {
-            const container = document.getElementById('backupCodesGrid');
-            if (!container) return;
-            const qtd = parseInt(quantidade) || 0;
-            const qtdStatus = qtd === 10 ? 'Completo' : qtd > 5 ? 'Bom' : 'Atenção';
-            container.innerHTML = `
-                <div class="message-card">
-                    <div class="message-header">
-                        <i class="fas fa-shield-alt"></i>
-                        <h2>Códigos já exibidos</h2>
-                        <p>Por segurança, eles só podem ser mostrados uma vez</p>
-                    </div>
-                    <div class="stats-grid">
-                        <div class="stat-card highlight">
-                            <div class="stat-value">${escapeHtml(qtd)}</div>
-                            <div class="stat-label">códigos restantes</div>
-                        </div>
-                        <div class="stat-card">
-                            <div class="stat-value">${qtdStatus}</div>
-                            <div class="stat-label">status</div>
-                        </div>
-                    </div>
-                    ${qtd === 0 ? `
-                        <div class="empty-state">
-                            <i class="fas fa-exclamation-circle"></i>
-                            <h3>Sem códigos disponíveis</h3>
-                            <p>Entre em contato com o administrador</p>
-                            <button class="btn-contact" id="contactAdminBtn">
-                                <i class="fas fa-envelope"></i> Solicitar novos códigos
-                            </button>
-                        </div>` : ''}
-                </div>`;
-            if (qtd === 0) {
-                document.getElementById('contactAdminBtn')?.addEventListener('click', () => this.contactAdmin());
-            }
-        }
-
+        // Painel visível em todas as etapas: os códigos só aparecem nesta vez
         renderBackupCodes() {
-            const container = document.getElementById('backupCodesGrid');
-            if (!container) return;
+            const painel = $('backupCodesPanel');
+            const container = $('backupCodesGrid');
+            if (!painel || !container) return;
+
+            const desc = $('backupDescriptionText');
+            if (desc) {
+                desc.textContent = `Eles aparecem só desta vez. Guarde os ${this.backupCodes.length} códigos em local seguro; cada um vale para um único acesso.`;
+            }
+
             let html = '<div class="codes-grid">';
             this.backupCodes.forEach(code => {
-                html += `<div class="code-item" data-code="${escapeHtml(code)}">${escapeHtml(code)}</div>`;
+                html += `<button type="button" class="code-item" data-code="${escapeHtml(code)}" title="Clique para copiar">${escapeHtml(code)}</button>`;
             });
-            html += '</div><button class="btn-outline" id="downloadBackupBtn"><i class="fas fa-download"></i> Baixar Códigos</button>';
+            html += '</div><button type="button" class="action-secondary" id="downloadBackupBtn"><i class="fas fa-download"></i> Baixar códigos</button>';
             container.innerHTML = html;
+            painel.classList.remove('hidden');
 
-            document.querySelectorAll('.code-item').forEach(el => {
-                el.addEventListener('click', (e) => {
-                    const code = e.currentTarget.dataset.code;
-                    navigator.clipboard.writeText(code);
-                    e.currentTarget.classList.add('copied');
-                    e.currentTarget.textContent = '✓ COPIADO!';
+            container.querySelectorAll('.code-item').forEach(el => {
+                el.addEventListener('click', async (e) => {
+                    const item = e.currentTarget;
+                    const code = item.dataset.code;
+                    const ok = await copiarTexto(code);
+                    if (!ok) {
+                        this.showAlert('Não foi possível copiar. Anote o código manualmente.', 'error');
+                        return;
+                    }
+                    item.classList.add('copied');
+                    item.textContent = 'Copiado';
                     setTimeout(() => {
-                        e.currentTarget.classList.remove('copied');
-                        e.currentTarget.textContent = code;
+                        item.classList.remove('copied');
+                        item.textContent = code;
                     }, 1500);
-                    this.showAlert('✅ Código copiado!', 'success');
                 });
             });
-            document.getElementById('downloadBackupBtn')?.addEventListener('click', () => this.downloadBackupCodes());
+            $('downloadBackupBtn')?.addEventListener('click', () => this.downloadBackupCodes());
         }
 
-        async loadUserData() {
-            try {
-                const response = await fetch('/api/auth/me', {
-                    headers: { 'Authorization': `Bearer ${this.token}` }
-                });
-                const data = await response.json();
-                if (data.success && data.user.telefone) {
-                    const phone = data.user.telefone;
-                    const masked = phone.replace(/(\d{2})(\d{4})(\d{4})/, '($1) ****-$3');
-                    const phoneEl = document.getElementById('phoneDisplay');
-                    if (phoneEl) phoneEl.textContent = masked;
-                    const infoEl = document.getElementById('phoneInfo');
-                    if (infoEl) infoEl.style.display = 'flex';
-                }
-            } catch (error) {}
-        }
+        // Resumo mostrado na etapa "Código de backup"
+        renderBackupStatus() {
+            const el = $('backupStatus');
+            if (!el) return;
+            const n = this.backupTotal;
 
-        startTimer(seconds) {
-            if (this.timerInterval) clearInterval(this.timerInterval);
-            const display = document.getElementById('timerDisplay');
-            if (!display) return;
-            let remaining = seconds;
-            this.timerInterval = setInterval(() => {
-                remaining--;
-                if (remaining <= 0) {
-                    clearInterval(this.timerInterval);
-                    display.textContent = '00:00';
-                    const timerEl = document.getElementById('timer');
-                    if (timerEl) timerEl.style.color = '#dc3545';
-                    return;
-                }
-                const mins = Math.floor(remaining / 60);
-                const secs = remaining % 60;
-                display.textContent = `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-                const timerEl = document.getElementById('timer');
-                if (timerEl) timerEl.style.color = remaining <= 60 ? '#dc3545' : '';
-            }, 1000);
-        }
-
-        async requestCode() {
-            try {
-                await fetch('/api/auth/2fa/resend', {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${this.token}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ userId: this.userId })
-                });
-            } catch (error) {}
-        }
-
-        async resendCode() {
-            if (this.resendCooldown) {
-                this.showAlert('Aguarde 60 segundos', 'error');
+            if (n === null) {
+                el.innerHTML = '<div class="status-line is-low">Não foi possível consultar seus códigos de backup. Se você tiver um, pode digitá-lo abaixo.</div>';
                 return;
             }
-            this.resendCooldown = true;
-            setTimeout(() => { this.resendCooldown = false; }, 60000);
-
-            const btn = document.getElementById('resendBtn');
-            const originalText = btn.innerHTML;
-            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Enviando...';
-            btn.disabled = true;
-
-            try {
-                const response = await fetch('/api/auth/2fa/resend', {
-                    method: 'POST',
-                    headers: {
-                        'Authorization': `Bearer ${this.token}`,
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ userId: this.userId })
-                });
-                const data = await response.json();
-                if (data.success) {
-                    this.showAlert('✅ Código reenviado!', 'success');
-                    this.startTimer(data.expiresIn || 300);
-                } else {
-                    throw new Error(data.error || 'Erro ao reenviar');
-                }
-            } catch (error) {
-                this.showAlert(error.message || 'Erro ao reenviar', 'error');
-            } finally {
-                btn.innerHTML = originalText;
-                btn.disabled = false;
+            if (this.backupPrimeiraVez) {
+                el.innerHTML = `<div class="status-line">Seus <strong>${escapeHtml(n)}</strong> códigos estão no quadro ao final da página. Use um deles aqui.</div>`;
+                return;
             }
+            if (n === 0) {
+                el.innerHTML = `
+                    <div class="empty-state">
+                        <i class="fas fa-exclamation-circle"></i>
+                        <h3>Sem códigos disponíveis</h3>
+                        <p>Peça novos códigos ao administrador.</p>
+                        <button type="button" class="btn-contact" id="contactAdminBtn">
+                            <i class="fas fa-envelope"></i> Solicitar novos códigos
+                        </button>
+                    </div>`;
+                $('contactAdminBtn')?.addEventListener('click', () => this.contactAdmin());
+                return;
+            }
+
+            const poucos = n <= 5;
+            el.innerHTML = `
+                <div class="status-line${poucos ? ' is-low' : ''}">
+                    Você tem <strong>${escapeHtml(n)}</strong> ${n === 1 ? 'código disponível' : 'códigos disponíveis'}.
+                    ${poucos ? 'Restam poucos: peça novos ao administrador antes que acabem.' : 'Cada código vale para um único acesso.'}
+                </div>`;
         }
 
         downloadBackupCodes() {
             if (this.backupCodes.length === 0) {
-                this.showAlert('Nenhum código disponível', 'error');
+                this.showAlert('Nenhum código disponível.', 'error');
                 return;
             }
             if (!window.confirm('Baixar os códigos de backup? Guarde o arquivo em local seguro.')) return;
@@ -1076,13 +1273,13 @@
                 'CÓDIGOS DE BACKUP - EDUCAPLENO',
                 '='.repeat(50),
                 '',
-                '⚠️ Guarde estes códigos em local seguro!',
+                'ATENÇÃO: guarde estes códigos em local seguro.',
                 'Cada código pode ser usado apenas UMA vez.',
                 '',
-                ...this.backupCodes.map(c => `📌 ${c}`),
+                ...this.backupCodes,
                 '',
                 '='.repeat(50),
-                `Gerado: ${new Date().toLocaleString('pt-BR')}`,
+                `Gerado em: ${new Date().toLocaleString('pt-BR')}`,
                 '='.repeat(50)
             ].join('\n');
 
@@ -1090,15 +1287,16 @@
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = 'iema-backup-codes.txt';
+            a.download = 'educapleno-codigos-backup.txt';
             a.click();
             window.URL.revokeObjectURL(url);
-            this.showAlert('📥 Download iniciado!', 'success');
+            this.showAlert('Download iniciado.', 'success');
         }
 
         async contactAdmin() {
+            const btn = $('contactAdminBtn');
+            const textoOriginal = '<i class="fas fa-envelope"></i> Solicitar novos códigos';
             try {
-                const btn = document.getElementById('contactAdminBtn');
                 if (btn) {
                     btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Enviando...';
                     btn.disabled = true;
@@ -1111,38 +1309,47 @@
                     }
                 });
                 const data = await response.json();
-                if (data.success) {
-                    this.showAlert('✅ Solicitação enviada!', 'success');
-                    setTimeout(() => {
-                        if (btn) {
-                            btn.innerHTML = '<i class="fas fa-envelope"></i> Solicitar novos códigos';
-                            btn.disabled = false;
-                        }
-                    }, 30000);
-                } else {
-                    throw new Error(data.error || 'Erro ao enviar solicitação');
-                }
+                if (!data.success) throw new Error(data.error || 'Erro ao enviar solicitação');
+
+                this.showAlert('Solicitação enviada ao administrador.', 'success');
+                setTimeout(() => {
+                    if (btn) {
+                        btn.innerHTML = textoOriginal;
+                        btn.disabled = false;
+                    }
+                }, 30000);
             } catch (error) {
-                this.showAlert(`❌ ${error.message}`, 'error');
-                const btn = document.getElementById('contactAdminBtn');
+                this.showAlert(mensagemErro(error, 'Erro de conexão. Tente novamente.'), 'error');
                 if (btn) {
-                    btn.innerHTML = '<i class="fas fa-envelope"></i> Solicitar novos códigos';
+                    btn.innerHTML = textoOriginal;
                     btn.disabled = false;
                 }
             }
         }
 
+        // =================================================================
+        // AVISOS
+        // =================================================================
         showAlert(message, type) {
-            const container = document.getElementById('alertContainer');
+            const container = $('alertContainer');
             if (!container) return;
+
+            const tipo = (type === 'success' || type === 'error') ? type : 'info';
+            const icone = tipo === 'success' ? 'fa-check-circle'
+                        : tipo === 'error' ? 'fa-exclamation-circle'
+                        : 'fa-info-circle';
+
             container.innerHTML = `
-                <div class="alert alert-${type}">
-                    <i class="fas ${type === 'success' ? 'fa-check-circle' : type === 'error' ? 'fa-exclamation-circle' : 'fa-info-circle'}"></i>
+                <div class="notice notice-${tipo}">
+                    <i class="fas ${icone}" aria-hidden="true"></i>
                     <span id="alertMessageText"></span>
                 </div>`;
-            const msgEl = document.getElementById('alertMessageText');
+            const msgEl = $('alertMessageText');
             if (msgEl) msgEl.textContent = String(message);
-            setTimeout(() => { container.innerHTML = ''; }, 6000);
+
+            // Um único temporizador: o aviso antigo não apaga o novo
+            clearTimeout(this._alertTimer);
+            this._alertTimer = setTimeout(() => { container.innerHTML = ''; }, 6000);
         }
     }
 

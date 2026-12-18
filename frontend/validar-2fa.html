@@ -5,7 +5,7 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://vlibras.gov.br https://accounts.google.com https://alcdn.msauth.net blob:; script-src-elem 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com https://vlibras.gov.br https://accounts.google.com https://alcdn.msauth.net blob:; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com https://cdn.jsdelivr.net https://accounts.google.com; font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; img-src 'self' data: blob: https://cdn-icons-png.flaticon.com https://cdn.jsdelivr.net https://vlibras.gov.br https://lh3.googleusercontent.com; connect-src 'self' https://vlibras.gov.br https://cdn.jsdelivr.net https://api.dicionario-aberto.net https://servicos2.dicionario-aberto.net ws: wss:; media-src 'self' blob: data:; frame-src 'self' https://vlibras.gov.br; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests;">
 
     <link rel="manifest" href="/manifest.json">
-    <meta name="theme-color" content="#0d6efd">
+    <meta name="theme-color" content="#0b1f4d">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="EducaPleno">
@@ -16,8 +16,9 @@
 
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>Validar 2FA - Sistemas de Provas</title>
+    <title>Verificação em duas etapas - EducaPleno</title>
 
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="css/validar-2fa.css">
     <link rel="stylesheet" href="css/mobile.css">
 
@@ -28,126 +29,172 @@
           referrerpolicy="no-referrer" />
 </head>
 <body>
-    <div class="container">
-        <div class="card">
-            <div class="header" id="mainHeader">
-                <i class="fas fa-shield-alt"></i>
-                <h1>Verificação em Duas Etapas</h1>
-                <p>Proteção adicional para sua conta</p>
+    <main class="auth-shell">
+
+        <!-- ===================== PAINEL DA MARCA ===================== -->
+        <aside class="brand-panel">
+            <div class="brand">
+                <span class="brand-mark" aria-hidden="true"><i class="fas fa-graduation-cap"></i></span>
+                <span class="brand-name">Educa<span class="brand-accent">Pleno</span></span>
             </div>
 
-            <div class="content">
-                <div id="alertContainer"></div>
+            <div class="brand-copy">
+                <p class="greeting hidden" id="userGreeting">Olá, <strong id="userName"></strong></p>
+                <h1>Verificação em duas etapas</h1>
+                <p class="brand-lead">Confirme sua identidade para entrar na sua conta com segurança.</p>
+            </div>
 
-                <div class="phone-info" id="phoneInfo" style="display: none;">
-                    <i class="fas fa-phone-alt"></i>
-                    <span>Código enviado para <strong id="phoneDisplay"></strong></span>
-                </div>
+            <ol class="stepper" aria-label="Progresso da verificação">
+                <li class="stepper-item is-current" id="stepperChoose">
+                    <span class="stepper-dot">1</span>
+                    <span class="stepper-label">Escolher o método</span>
+                </li>
+                <li class="stepper-item" id="stepperConfirm">
+                    <span class="stepper-dot">2</span>
+                    <span class="stepper-label">Confirmar a identidade</span>
+                </li>
+            </ol>
+        </aside>
 
-                <div class="timer" id="timer">
-                    <i class="fas fa-hourglass-half"></i>
-                    <span id="timerDisplay">05:00</span>
-                </div>
+        <!-- ===================== PAINEL DO FLUXO ===================== -->
+        <section class="flow-panel" aria-labelledby="flowTitle">
+            <div id="alertContainer" role="status" aria-live="polite"></div>
 
-                <div id="firstTimeBadge" class="first-time-badge hidden">
-                    <i class="fas fa-star"></i> PRIMEIRA ATIVAÇÃO
-                </div>
+            <header class="flow-header" id="mainHeader">
+                <span class="flow-badge hidden" id="flowBadge" aria-hidden="true"><i class="fas fa-check"></i></span>
+                <h2 id="flowTitle">Como deseja confirmar?</h2>
+                <p id="flowSubtitle">Escolha uma das opções abaixo.</p>
+            </header>
 
-                <div id="biometricSection" class="biometric-section hidden">
-                    <button type="button" id="biometricBtn" class="btn-biometric">
-                        <i class="fas fa-fingerprint" id="biometricIcon"></i>
-                        <span id="biometricBtnText">Entrar com biometria</span>
-                    </button>
-                    <p class="biometric-hint">
-                        Use a digital, o rosto ou o PIN do seu dispositivo
-                    </p>
-                    <div class="biometric-divider">ou use um código</div>
-                </div>
+            <div class="flow-body">
 
-                <div class="tabs">
-                    <button class="tab active" id="tabSms">
-                        <i class="fas fa-sms"></i> SMS
-                    </button>
-                    <button class="tab" id="tabQrCode">
-                        <i class="fas fa-qrcode"></i> QR Code
-                    </button>
-                    <button class="tab" id="tabBackup">
-                        <i class="fas fa-key"></i> Backup
-                    </button>
-                </div>
+                <!-- ETAPA 1 · ESCOLHA DO MÉTODO (nada é enviado aqui) -->
+                <div id="stepMethods">
+                    <div class="method-list">
 
-                <form id="smsForm">
-                    <div class="form-group">
-                        <input type="text" id="smsCode" placeholder="Digite o código de 6 dígitos"
-                               maxlength="6" inputmode="numeric" autocomplete="one-time-code" required>
-                    </div>
-                    <button type="submit" class="btn-primary" id="smsBtn">
-                        <i class="fas fa-check-circle"></i> Verificar com SMS
-                    </button>
-                </form>
-
-                <form id="backupForm" class="hidden">
-                    <div class="form-group">
-                        <input type="text" id="backupCode" placeholder="Digite o código de backup (8 caracteres)"
-                               maxlength="8" autocomplete="off" required>
-                    </div>
-                    <button type="submit" class="btn-primary" id="backupBtn">
-                        <i class="fas fa-check-circle"></i> Verificar com Backup
-                    </button>
-                </form>
-
-                <form id="qrForm" class="hidden">
-                    <div class="qr-container">
-                        <div id="qrCodeDisplay">
-                            <i class="fas fa-qrcode"></i>
+                        <div id="biometricSection" class="hidden">
+                            <button type="button" class="method method-featured" id="biometricBtn">
+                                <span class="method-icon"><i class="fas fa-fingerprint" id="biometricIcon"></i></span>
+                                <span class="method-text">
+                                    <span class="method-title" id="biometricBtnText">Entrar com biometria</span>
+                                    <span class="method-sub">Digital, rosto ou PIN do aparelho</span>
+                                </span>
+                                <span class="method-tag">Mais rápido</span>
+                            </button>
+                            <p class="method-divider">ou escolha outra forma</p>
                         </div>
-                        <p class="qr-hint">
-                            Escaneie com Google Authenticator ou Microsoft Authenticator
-                        </p>
-                        <div class="secret-box" id="secretKeyDisplay"
-                             title="Clique para copiar a chave"></div>
+
+                        <button type="button" class="method" id="methodSms">
+                            <span class="method-icon"><i class="fas fa-sms"></i></span>
+                            <span class="method-text">
+                                <span class="method-title">Código por SMS</span>
+                                <span class="method-sub" id="smsMethodSub">Receber um código por mensagem de texto</span>
+                            </span>
+                            <i class="fas fa-chevron-right method-chevron" aria-hidden="true"></i>
+                        </button>
+
+                        <button type="button" class="method" id="methodQr">
+                            <span class="method-icon"><i class="fas fa-mobile-screen-button"></i></span>
+                            <span class="method-text">
+                                <span class="method-title">Aplicativo autenticador</span>
+                                <span class="method-sub">Google Authenticator ou Microsoft Authenticator</span>
+                            </span>
+                            <i class="fas fa-chevron-right method-chevron" aria-hidden="true"></i>
+                        </button>
+
+                        <button type="button" class="method" id="methodBackup">
+                            <span class="method-icon"><i class="fas fa-key"></i></span>
+                            <span class="method-text">
+                                <span class="method-title">Código de backup</span>
+                                <span class="method-sub">Use um código de uso único</span>
+                            </span>
+                            <i class="fas fa-chevron-right method-chevron" aria-hidden="true"></i>
+                        </button>
                     </div>
-                    <div class="form-group">
-                        <input type="text" id="qrCode" placeholder="Digite o código de 6 dígitos"
-                               maxlength="6" inputmode="numeric" autocomplete="one-time-code" required>
-                    </div>
-                    <button type="submit" class="btn-primary" id="qrBtn">
-                        <i class="fas fa-qrcode"></i> Verificar com App
+                </div>
+
+                <!-- ETAPA 2 · CONFIRMAÇÃO -->
+                <div id="stepVerify" class="hidden">
+                    <button type="button" class="link-action" id="changeMethodBtn">
+                        <i class="fas fa-arrow-left"></i> Trocar método
                     </button>
-                </form>
 
-                <div class="backup-section">
-                    <div class="backup-title">
-                        <i class="fas fa-exclamation-triangle"></i>
-                        <span>Códigos de Backup</span>
-                    </div>
+                    <!-- SMS -->
+                    <form id="smsForm" class="verify-form hidden" novalidate>
+                        <div class="verify-meta">
+                            <div class="timer hidden" id="timer">
+                                <i class="fas fa-hourglass-half"></i>
+                                <span>Expira em <strong id="timerDisplay">05:00</strong></span>
+                            </div>
+                        </div>
+                        <label class="sr-only" for="smsCode">Código de 6 dígitos recebido por SMS</label>
+                        <input type="text" class="code-input" id="smsCode" placeholder="Código de 6 dígitos"
+                               maxlength="6" inputmode="numeric" autocomplete="one-time-code" disabled>
+                        <button type="submit" class="action-primary" id="smsBtn" disabled>
+                            <i class="fas fa-check-circle"></i> Confirmar código
+                        </button>
+                        <button type="button" class="action-secondary" id="resendBtn" disabled>
+                            <i class="fas fa-sync-alt"></i> Reenviar código
+                        </button>
+                    </form>
 
-                    <div class="backup-description" id="backupDescription">
-                        <i class="fas fa-info-circle"></i>
-                        <span id="backupDescriptionText">Caso não receba o SMS, use um dos códigos abaixo. Cada código pode ser usado apenas uma vez.</span>
-                    </div>
+                    <!-- APLICATIVO AUTENTICADOR -->
+                    <form id="qrForm" class="verify-form hidden" novalidate>
+                        <div class="qr-container">
+                            <div id="qrCodeDisplay"><i class="fas fa-qrcode"></i></div>
+                            <p class="qr-hint">
+                                Escaneie com o Google Authenticator ou o Microsoft Authenticator.
+                            </p>
+                            <button type="button" class="secret-box" id="secretKeyDisplay"
+                                    title="Clique para copiar a chave"></button>
+                        </div>
+                        <label class="sr-only" for="qrCode">Código de 6 dígitos do aplicativo</label>
+                        <input type="text" class="code-input" id="qrCode" placeholder="Código de 6 dígitos"
+                               maxlength="6" inputmode="numeric" autocomplete="one-time-code">
+                        <button type="submit" class="action-primary" id="qrBtn">
+                            <i class="fas fa-check-circle"></i> Confirmar código
+                        </button>
+                    </form>
 
-                    <div id="backupCodesGrid">
-                        <div class="loading-codes">
-                            <i class="fas fa-spinner fa-spin"></i> Carregando...
+                    <!-- CÓDIGO DE BACKUP -->
+                    <form id="backupForm" class="verify-form hidden" novalidate>
+                        <div id="backupStatus"></div>
+                        <label class="sr-only" for="backupCode">Código de backup de 8 caracteres</label>
+                        <input type="text" class="code-input code-input-alnum" id="backupCode"
+                               placeholder="Código de 8 caracteres" maxlength="8" autocomplete="off"
+                               autocapitalize="characters" spellcheck="false">
+                        <button type="submit" class="action-primary" id="backupBtn">
+                            <i class="fas fa-check-circle"></i> Confirmar código
+                        </button>
+                    </form>
+                </div>
+
+                <!-- CÓDIGOS DE BACKUP (primeira ativação) — visível em todas as etapas -->
+                <section id="backupCodesPanel" class="codes-panel hidden" aria-labelledby="codesPanelTitle">
+                    <div class="codes-panel-head">
+                        <span class="codes-panel-icon" aria-hidden="true"><i class="fas fa-key"></i></span>
+                        <div>
+                            <h3 id="codesPanelTitle">Guarde seus códigos de backup</h3>
+                            <p id="backupDescriptionText"></p>
                         </div>
                     </div>
-                </div>
+                    <div id="backupCodesGrid"></div>
+                </section>
+            </div>
 
-                <div class="footer">
-                    <button id="resendBtn"><i class="fas fa-sync-alt"></i> Reenviar SMS</button>
-                    <button id="backBtn"><i class="fas fa-arrow-left"></i> Voltar</button>
-                </div>
-
-                <div id="appDownloadLink">
+            <footer class="flow-footer" id="flowFooter">
+                <button type="button" class="link-action" id="backBtn">
+                    <i class="fas fa-arrow-left"></i> Voltar ao login
+                </button>
+                <span id="appDownloadLink">
                     <a href="https://drive.google.com/file/d/1q1V6K4EVN3R3cINpP8iZfWqHx_U4q45Y/view?usp=sharing"
                        target="_blank" rel="noopener noreferrer">
-                        <i class="fas fa-download"></i> Baixar aplicativo oficial
+                        <i class="fas fa-download"></i> Baixar o aplicativo oficial
                     </a>
-                </div>
-            </div>
-        </div>
-    </div>
+                </span>
+            </footer>
+        </section>
+    </main>
 
     <!-- Scripts externos -->
     <script src="js/validar-2fa.js"></script>
