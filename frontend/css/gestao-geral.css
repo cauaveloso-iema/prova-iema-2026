@@ -2512,3 +2512,97 @@ td div[style*="font-size: 12px"] small {
     0%, 100% { box-shadow: 0 2px 8px rgba(16, 185, 129, 0.35); }
     50% { box-shadow: 0 2px 14px rgba(16, 185, 129, 0.6); }
 }
+
+/* =====================================================================
+   FIX MOBILE — CABEÇALHO COM SELETOR DE ANO (campo injetado pelo ano-letivo.js)
+   Evita que o card do usuário estoure a tela quando o seletor de ano
+   aparece ao lado do perfil. No mobile: ano em cima, perfil embaixo.
+   ===================================================================== */
+@media (max-width: 768px) {
+    .header-top {
+        box-sizing: border-box;
+        max-width: 100%;
+        padding: 14px;
+        overflow: visible;
+    }
+
+    /* contêiner da direita (ano + sino + perfil) */
+    .header-top > .d-flex {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        flex-wrap: wrap !important;
+        justify-content: center;
+        gap: 10px !important;
+    }
+
+    /* sino fica oculto: não ocupa espaço */
+    .header-top > .d-flex > .notificacoes-container {
+        flex: 0 0 0;
+        width: 0;
+        margin: 0;
+        padding: 0;
+    }
+
+    /* seletor de ano (qualquer elemento injetado que não seja sino/perfil) */
+    .header-top > .d-flex > *:not(.notificacoes-container):not(.user-menu-container) {
+        flex: 0 1 auto;
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+        order: 1;
+    }
+
+    /* seletor de ano (classe criada pelo ano-letivo.js) */
+    .header-top .ano-letivo-container {
+        order: 1;
+        flex: 0 0 auto;
+        margin: 0 auto;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    /* perfil ocupa a linha inteira, sem estourar */
+    .header-top .user-menu-container {
+        order: 2;
+        flex: 1 1 100%;
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+    }
+
+    .header-top .user-trigger {
+        box-sizing: border-box;
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        gap: 10px;
+        padding: 8px 12px;
+        justify-content: flex-start;
+    }
+
+    .header-top .user-trigger .user-details {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .header-top .user-trigger .user-name {
+        font-size: 0.95rem;
+        line-height: 1.2;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .header-top .user-trigger .user-role {
+        font-size: 0.75rem;
+    }
+
+    .header-top .user-trigger #userChevron {
+        flex: 0 0 auto;
+        margin-left: auto !important;
+    }
+
+    .header-top .user-avatar-wrapper {
+        flex: 0 0 auto;
+    }
+}

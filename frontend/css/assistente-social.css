@@ -1417,3 +1417,95 @@ body {
         gap: 5px !important;
     }
 }
+
+/* =====================================================================
+   FIX MOBILE — CABEÇALHO COMPACTO COM SELETOR DE ANO (ano-letivo.js)
+   Mantém o layout compacto do perfil: [ relógio ] [ ano ] [ avatar ]
+   tudo na mesma linha, sem estourar a tela.
+   ===================================================================== */
+@media (max-width: 768px) {
+    .header-top {
+        box-sizing: border-box;
+        max-width: 100%;
+        gap: 8px !important;
+        padding: 10px !important;
+    }
+
+    /* relógio encolhe se faltar espaço */
+    .header-top .relogio-card {
+        min-width: 0;
+        padding: 8px 12px !important;
+    }
+    .header-top .relogio-card > i { flex: 0 0 auto; }
+
+    /* grupo da direita: ano + (sino oculto) + avatar, em uma linha */
+    .header-top > .d-flex {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        min-width: 0;
+        flex-wrap: nowrap !important;
+        justify-content: flex-end;
+        gap: 8px !important;
+    }
+
+    /* sino oculto não ocupa espaço nem gera folga extra */
+    .header-top > .d-flex > .notificacoes-container {
+        flex: 0 0 0;
+        width: 0;
+        margin: 0 -4px 0 -4px;
+        padding: 0;
+    }
+
+    /* seletor de ano compacto */
+    .header-top .ano-letivo-container {
+        flex: 0 0 auto;
+        margin: 0;
+        padding: 6px 10px;
+        gap: 6px;
+        box-sizing: border-box;
+    }
+    .header-top .ano-letivo-container select {
+        font-size: 0.85rem;
+        min-height: 0;
+    }
+
+    /* avatar: só a bolinha */
+    .header-top .user-menu-container {
+        flex: 0 0 auto;
+        width: auto;
+    }
+    .header-top .user-trigger {
+        width: auto;
+    }
+}
+
+/* telas bem estreitas: esconde o ícone do calendário para sobrar espaço */
+@media (max-width: 360px) {
+    .header-top .ano-letivo-container > i { display: none; }
+    .header-top .relogio-card { padding: 8px 10px !important; }
+    .header-top .relogio-tempo { font-size: 1rem !important; }
+}
+
+
+/* avatar centralizado na bolinha (remove a margem do wrapper) e badge no canto */
+@media (max-width: 768px) {
+    .header-top .user-trigger {
+        padding: 3px !important;
+        gap: 0 !important;
+        justify-content: center !important;
+        align-items: center !important;
+    }
+    .header-top .user-avatar-wrapper {
+        margin: 0 !important;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .header-top .user-avatar {
+        margin: 0 !important;
+    }
+    .header-top .user-notification-badge {
+        top: -6px;
+        right: -6px;
+    }
+}
