@@ -102,8 +102,24 @@ function gerarBaixarCSV(opts) {
 // RELATÓRIOS
 // ============================================
 async function carregarTurmasParaRelatorio() {
-    const turmas = await obterTurmasComAlunosAtivos();
-    preencherSelectTurmas('filtroTurma', 'Selecione uma turma...', turmas);
+    try {
+        const response = await fetch('/api/enfermaria/relatorio/geral', {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        const data = await response.json();
+        
+        if (data.success && data.turmasDisponiveis) {
+            const turmaSelect = safeGet('filtroTurma');
+            if (turmaSelect) {
+                turmaSelect.innerHTML = '<option value="">Selecione uma turma...</option>';
+                data.turmasDisponiveis.forEach(turma => {
+                    turmaSelect.innerHTML += `<option value="${escapeHTML(turma)}">${escapeHTML(turma)}</option>`;
+                });
+            }
+        }
+    } catch (error) {
+        console.error('Erro ao carregar turmas:', error);
+    }
 }
 
 function toggleRelatorioFiltros() {

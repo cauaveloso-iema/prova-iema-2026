@@ -24,73 +24,28 @@ async function setModo(modo) {
     }
 }
 
-// ============================================
-// TURMAS: só turmas que têm ALUNOS ATIVOS
-// (turma cadastrada mas sem aluno ativo não aparece em nenhum filtro)
-// Fonte única para: modo manual, atendimentos recentes e relatórios.
-// ============================================
-let __turmasPromise = null;
-
-async function obterTurmasComAlunosAtivos(forcar = false) {
-    if (!forcar && __turmasCache.dados && (Date.now() - __turmasCache.timestamp < __TURMAS_CACHE_MS)) {
-        return __turmasCache.dados;
-    }
-    if (__turmasPromise) return __turmasPromise;
-
-    __turmasPromise = (async () => {
-        const headers = { 'Authorization': `Bearer ${token}` };
-        try {
-            const response = await fetch('/api/enfermaria/turmas', { headers });
-            const data = await response.json();
-            if (!data.success || !Array.isArray(data.turmas)) throw new Error('Lista de turmas indisponível');
-
-            const candidatas = [...new Set(data.turmas.filter(Boolean))];
-
-            // Confere cada turma: precisa ter pelo menos 1 aluno ativo (em lotes, para não sobrecarregar)
-            const comAlunos = [];
-            const TAMANHO_LOTE = 6;
-            for (let i = 0; i < candidatas.length; i += TAMANHO_LOTE) {
-                const lote = candidatas.slice(i, i + TAMANHO_LOTE);
-                const resultados = await Promise.all(lote.map(async (turma) => {
-                    try {
-                        const r = await fetch(`/api/enfermaria/alunos-por-turma?turma=${encodeURIComponent(turma)}`, { headers });
-                        const d = await r.json();
-                        if (!d.success || !Array.isArray(d.alunos)) return null;
-                        return d.alunos.some(a => a && a.ativo !== false) ? turma : null;
-                    } catch (e) {
-                        return turma; // falha de rede pontual: não esconde a turma
-                    }
-                }));
-                resultados.forEach(t => { if (t) comAlunos.push(t); });
-            }
-
-            comAlunos.sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
-            turmasDisponiveis = comAlunos;
-            __turmasCache = { dados: comAlunos, timestamp: Date.now() };
-            return comAlunos;
-        } catch (error) {
-            console.error('Erro ao carregar turmas:', error);
-            return __turmasCache.dados || [];
-        } finally {
-            __turmasPromise = null;
-        }
-    })();
-
-    return __turmasPromise;
-}
-
-function preencherSelectTurmas(selectId, textoPadrao, turmas) {
-    const select = safeGet(selectId);
-    if (!select) return;
-    const valorAtual = select.value;
-    select.innerHTML = `<option value="">${textoPadrao}</option>` +
-        turmas.map(t => `<option value="${escapeHTML(t)}">${escapeHTML(t)}</option>`).join('');
-    if (valorAtual && turmas.includes(valorAtual)) select.value = valorAtual;
-}
-
 async function carregarTurmasParaManual() {
-    const turmas = await obterTurmasComAlunosAtivos();
-    preencherSelectTurmas('filtroTurmaManual', 'Selecione uma turma...', turmas);
+    try {
+        if (__turmasCache.dados && (Date.now() - __turmasCache.timestamp < __TURMAS_CACHE_MS)) {
+            const select = safeGet('filtroTurmaManual');
+            if (select && select.options.length <= 1) {
+                select.innerHTML = '<option value="">Selecione uma turma...</option>';
+                __turmasCache.dados.forEach(turma => { select.innerHTML += `<option value="${escapeHTML(turma)}">${escapeHTML(turma)}</option>`; });
+            }
+            return;
+        }
+        const response = await fetch('/api/enfermaria/turmas', { headers: { 'Authorization': `Bearer ${token}` } });
+        const data = await response.json();
+        if (data.success && Array.isArray(data.turmas)) {
+            turmasDisponiveis = data.turmas;
+            __turmasCache = { dados: data.turmas, timestamp: Date.now() };
+            const select = safeGet('filtroTurmaManual');
+            if (select) {
+                select.innerHTML = '<option value="">Selecione uma turma...</option>';
+                data.turmas.forEach(turma => { select.innerHTML += `<option value="${escapeHTML(turma)}">${escapeHTML(turma)}</option>`; });
+            }
+        }
+    } catch (error) {}
 }
 
 async function carregarAlunosPorTurma() {
