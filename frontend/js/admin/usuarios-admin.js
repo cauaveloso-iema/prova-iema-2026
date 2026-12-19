@@ -11,12 +11,19 @@
     // ============ USUÁRIOS ============
 
     // ============================================================================
-    // ✅ Helper: invalida cache de estatísticas (turmas NÃO são invalidadas — mudam raramente)
-    // Use depois de criar/editar/excluir usuário
+    // ✅ Helper: invalida cache de estatísticas e de turmas do filtro
+    // Use depois de criar/editar/excluir/inativar usuário
     // ============================================================================
     invalidarCacheUsuarios() {
         this._statsCache = null;
+        this.invalidarCacheTurmasFiltro();
         console.log('🔄 Cache de estatísticas invalidado');
+    },
+
+    // Força o filtro de turmas a ser recalculado na próxima carga da lista
+    invalidarCacheTurmasFiltro() {
+        this._turmasCache = null;
+        this._turmasCacheTs = 0;
     },
 
     // ============================================================================
@@ -58,15 +65,11 @@
             if (turma && turma !== 'todas' && turma !== '') url += `&turma=${encodeURIComponent(turma)}`;
 
             // ============ 2) TURMAS + 3) DASHBOARD (só 1x → cache) ============
-            const precisaTurmas = !this._turmasCache;
             const precisaStats = !this._statsCache;
 
             const promises = [
                 fetch(url, { headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } })
             ];
-            if (precisaTurmas) {
-                promises.push(fetch(`${this.apiBase}/turmas`, { headers: { 'Authorization': `Bearer ${token}` } }));
-            }
             if (precisaStats) {
                 promises.push(fetch(`${this.apiBase}/dashboard`, { headers: { 'Authorization': `Bearer ${token}` } }));
             }
@@ -74,49 +77,46 @@
             const results = await Promise.all(promises);
             let idx = 0;
             const responseUsuarios = results[idx++];
-            const responseTurmas = precisaTurmas ? results[idx++] : null;
             const responseStats = precisaStats ? results[idx++] : null;
 
             if (!responseUsuarios.ok) throw new Error(`Erro HTTP: ${responseUsuarios.status}`);
             const data = await responseUsuarios.json();
             if (!data.success) throw new Error(data.error || 'Erro ao carregar usuários');
 
-            // ============ TURMAS DO FILTRO: só turmas ATIVAS do banco que TÊM usuários ============
-            // (antes juntava todas as turmas do banco + qualquer texto de turma gravado nos alunos,
-            //  o que mostrava turmas que não existem mais / inativas / vazias)
-            if (responseTurmas) {
-                const turmasData = await responseTurmas.json().catch(() => ({ success: false }));
-                this._turmasAtivasBanco = (turmasData.success ? (turmasData.turmas || []) : [])
-                    .filter(t => t && t.nome && t.ativa !== false)
-                    .map(t => String(t.nome).trim());
-                console.log(`✅ [Cache] ${this._turmasAtivasBanco.length} turmas ativas no banco`);
-            }
-
-            // Turmas em uso pelos usuários (alunos) — só roda 1x
-            let turmasDosAlunos = this._turmasDosAlunosCache || [];
-            if (!this._turmasDosAlunosCache) {
+            // ============ TURMAS DO FILTRO: turmas ATIVAS = com pelo menos 1 aluno ativo ============
+            // Não existe cadastro separado de turmas (a rota /turmas devolve vazio): a turma existe
+            // como texto no campo `turma` do aluno — é assim que "Gerenciar Turmas" também as lista.
+            // Cache de 60s; zera ao criar/editar/inativar/mover alunos (invalidarCacheUsuarios).
+            const TTL_TURMAS_MS = 60000;
+            const cacheTurmasValido = Array.isArray(this._turmasCache) &&
+                (Date.now() - (this._turmasCacheTs || 0) < TTL_TURMAS_MS);
+            if (!cacheTurmasValido) {
                 try {
                     const alunosRes = await fetch(`${this.apiBase}/usuarios?role=aluno&limit=2000`, {
                         headers: { 'Authorization': `Bearer ${token}` }
                     });
                     const alunosData = await alunosRes.json();
-                    turmasDosAlunos = [...new Set((alunosData.usuarios || []).map(a => a.turma).filter(Boolean))];
-                    this._turmasDosAlunosCache = turmasDosAlunos;
-                    console.log(`✅ [Cache] ${turmasDosAlunos.length} turmas em uso pelos alunos`);
+                    if (!alunosRes.ok || !alunosData.success) {
+                        throw new Error(alunosData.error || `HTTP ${alunosRes.status}`);
+                    }
+                    const porChave = new Map(); // sem diferenciar maiúsc./espaços
+                    (alunosData.usuarios || []).forEach(a => {
+                        if (a.ativo === false) return;               // aluno inativo não conta
+                        const nome = String(a.turma ?? '').trim();
+                        if (!nome) return;
+                        const chave = nome.toLowerCase();
+                        if (!porChave.has(chave)) porChave.set(chave, nome);
+                    });
+                    this._turmasCache = [...porChave.values()]
+                        .sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true }));
+                    this._turmasCacheTs = Date.now();
+                    console.log(`✅ [Cache] ${this._turmasCache.length} turmas ativas (com alunos ativos) no filtro`);
                 } catch (e) {
-                    console.warn('⚠️ Não foi possível buscar turmas dos alunos:', e.message);
+                    // Falhou: mantém o último filtro conhecido em vez de zerar (e tenta de novo na próxima carga)
+                    console.warn('⚠️ Não foi possível montar o filtro de turmas:', e.message);
                 }
             }
-
-            // Interseção: turma ativa no banco E com pelo menos 1 usuário (sem diferenciar maiúsc./espaços)
-            const normalizarTurma = (t) => String(t).trim().toLowerCase();
-            const turmasEmUso = new Set(turmasDosAlunos.map(normalizarTurma));
-            this._turmasCache = (this._turmasAtivasBanco || [])
-                .filter(nome => turmasEmUso.has(normalizarTurma(nome)))
-                .sort((x, y) => x.localeCompare(y, 'pt-BR'));
-            console.log(`✅ [Cache] ${this._turmasCache.length} turmas no filtro (ativas e com usuários)`);
-
-            const todasTurmas = this._turmasCache;
+            const todasTurmas = Array.isArray(this._turmasCache) ? this._turmasCache : [];
 
             // ============ ESTATÍSTICAS (cache via /dashboard) ============
             if (responseStats) {
@@ -1715,6 +1715,7 @@
             this.mostrarResultadoUploadAlunos(sucessos, jaExistentes, erros, resultados);
             
             if (sucessos > 0) {
+                this.invalidarCacheTurmasFiltro();
                 await this.loadUsuarios();
                 await this.carregarDadosReais();
             }
@@ -4444,6 +4445,7 @@
         this.showToast(`✅ ${sucessos} alunos inativados, ${erros} erros`, sucessos > 0 ? 'success' : 'error');
         
         if (sucessos > 0) {
+            this.invalidarCacheTurmasFiltro();
             await this.loadUsuarios();
             await this.carregarDadosReais();
         }
@@ -4528,6 +4530,7 @@
         this.showToast(mensagem, sucessos > 0 ? 'success' : 'error');
         
         if (sucessos > 0) {
+            this.invalidarCacheTurmasFiltro();
             await this.loadUsuarios();
             await this.carregarDadosReais();
         }
@@ -4590,6 +4593,7 @@
         this.showToast(`✅ ${sucessos} alunos inativados da turma ${turma}`, 'success');
         
         if (sucessos > 0) {
+            this.invalidarCacheTurmasFiltro();
             await this.loadUsuarios();
             await this.carregarDadosReais();
         }
@@ -4663,6 +4667,7 @@
         this.showToast(mensagem, sucessos > 0 ? 'success' : 'error');
         
         if (sucessos > 0) {
+            this.invalidarCacheTurmasFiltro();
             await this.loadUsuarios();
             await this.carregarDadosReais();
         }
@@ -4842,6 +4847,7 @@
         this.showToast(`✅ ${sucessos} alunos movidos para ${turmaDestino}${erros > 0 ? `, ${erros} erros` : ''}`, sucessos > 0 ? 'success' : 'error');
         
         if (sucessos > 0) {
+            this.invalidarCacheTurmasFiltro();
             await this.loadUsuarios();
             await this.carregarDadosReais();
         }
@@ -4974,6 +4980,7 @@
         
         this.showToast(`✅ ${sucessos} alunos progrediram de ${turmaOrigem} para ${turmaDestino}! 🎉`, 'success');
         
+        this.invalidarCacheTurmasFiltro();
         await this.loadUsuarios();
         await this.carregarDadosReais();
     },
