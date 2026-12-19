@@ -81,17 +81,18 @@
             const data = await responseUsuarios.json();
             if (!data.success) throw new Error(data.error || 'Erro ao carregar usuários');
 
-            // ============ TURMAS: unir banco + alunos (garante TODAS) ============
-            let turmasDoBanco = this._turmasCache || [];
+            // ============ TURMAS DO FILTRO: só turmas ATIVAS do banco que TÊM usuários ============
+            // (antes juntava todas as turmas do banco + qualquer texto de turma gravado nos alunos,
+            //  o que mostrava turmas que não existem mais / inativas / vazias)
             if (responseTurmas) {
                 const turmasData = await responseTurmas.json().catch(() => ({ success: false }));
-                turmasDoBanco = (turmasData.success ? (turmasData.turmas || []) : [])
-                    .map(t => t.nome)
-                    .filter(Boolean);
-                console.log(`✅ [Cache] ${turmasDoBanco.length} turmas do banco`);
+                this._turmasAtivasBanco = (turmasData.success ? (turmasData.turmas || []) : [])
+                    .filter(t => t && t.nome && t.ativa !== false)
+                    .map(t => String(t.nome).trim());
+                console.log(`✅ [Cache] ${this._turmasAtivasBanco.length} turmas ativas no banco`);
             }
 
-            // Buscar também turmas dos alunos (pega as órfãs — só roda 1x)
+            // Turmas em uso pelos usuários (alunos) — só roda 1x
             let turmasDosAlunos = this._turmasDosAlunosCache || [];
             if (!this._turmasDosAlunosCache) {
                 try {
@@ -101,16 +102,19 @@
                     const alunosData = await alunosRes.json();
                     turmasDosAlunos = [...new Set((alunosData.usuarios || []).map(a => a.turma).filter(Boolean))];
                     this._turmasDosAlunosCache = turmasDosAlunos;
-                    console.log(`✅ [Cache] ${turmasDosAlunos.length} turmas encontradas nos alunos`);
+                    console.log(`✅ [Cache] ${turmasDosAlunos.length} turmas em uso pelos alunos`);
                 } catch (e) {
                     console.warn('⚠️ Não foi possível buscar turmas dos alunos:', e.message);
                 }
             }
 
-            // Unir as duas fontes (sem duplicar)
-            const todasTurmasSet = new Set([...turmasDoBanco, ...turmasDosAlunos]);
-            this._turmasCache = Array.from(todasTurmasSet).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-            console.log(`✅ [Cache] ${this._turmasCache.length} turmas totais (banco + alunos)`);
+            // Interseção: turma ativa no banco E com pelo menos 1 usuário (sem diferenciar maiúsc./espaços)
+            const normalizarTurma = (t) => String(t).trim().toLowerCase();
+            const turmasEmUso = new Set(turmasDosAlunos.map(normalizarTurma));
+            this._turmasCache = (this._turmasAtivasBanco || [])
+                .filter(nome => turmasEmUso.has(normalizarTurma(nome)))
+                .sort((x, y) => x.localeCompare(y, 'pt-BR'));
+            console.log(`✅ [Cache] ${this._turmasCache.length} turmas no filtro (ativas e com usuários)`);
 
             const todasTurmas = this._turmasCache;
 
@@ -195,9 +199,8 @@
     renderUsuariosProfissional({ role, search, page, limit, status, turma, usuarios, pagination, total, todasTurmas, estatisticas }) {
 
         // ============ TURMAS (do endpoint /api/admin/turmas via cache) ============
-        const turmasUnicas = (todasTurmas && todasTurmas.length > 0)
-            ? todasTurmas
-            : [...new Set((usuarios || []).map(u => u.turma).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        // Só turmas ativas do banco com usuários (sem fallback para textos de turma soltos nos usuários)
+        const turmasUnicas = Array.isArray(todasTurmas) ? todasTurmas : [];
 
         // ============ CONTAGEM GLOBAL (do /dashboard via cache) ============
         const contagem = estatisticas?.contagemPorRole || {

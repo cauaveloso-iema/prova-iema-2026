@@ -2346,3 +2346,29 @@ body {
     .welcome-data { font-size: 0.78rem; padding: 6px 12px; }
     .welcome-relogio-hora { font-size: 1.9rem; }
 }
+
+
+/* =====================================================================
+   FIX DESKTOP — RODAPÉ "EducaPleno" DO MENU LATERAL
+   O rodapé estava com position:absolute/bottom:0 dentro de um menu que rola,
+   então ficava por cima de "Baixar Aplicativo" quando a lista passava da altura
+   da tela. Agora o menu é uma coluna: o rodapé fica no fim, abaixo do último item.
+   ===================================================================== */
+@media (min-width: 769px) {
+    .sidebar {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .sidebar > nav {
+        flex: 1 0 auto;
+    }
+
+    .sidebar > .position-absolute {
+        position: static !important;
+        flex-shrink: 0;
+        margin-top: auto;
+        padding: 16px 12px !important;
+        border-top: 1px solid rgba(255, 255, 255, 0.15);
+    }
+}

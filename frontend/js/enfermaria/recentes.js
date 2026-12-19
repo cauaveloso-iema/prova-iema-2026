@@ -1,32 +1,8 @@
 // frontend/js/enfermaria/recentes.js (extraído de enfermaria.js)
 
 async function carregarTurmasParaDashboardRecentes() {
-    try {
-        if (__turmasCache.dados && (Date.now() - __turmasCache.timestamp < __TURMAS_CACHE_MS)) {
-            const select = safeGet('filtroAtendimentosRecentesTurma');
-            if (select && select.options.length <= 1) {
-                select.innerHTML = '<option value="">Todas as turmas</option>';
-                __turmasCache.dados.forEach(turma => {
-                    select.innerHTML += `<option value="${escapeHTML(turma)}">${escapeHTML(turma)}</option>`;
-                });
-            }
-            return;
-        }
-        const response = await fetch('/api/enfermaria/turmas', { headers: { 'Authorization': `Bearer ${token}` } });
-        const data = await response.json();
-        if (data.success && Array.isArray(data.turmas)) {
-            __turmasCache = { dados: data.turmas, timestamp: Date.now() };
-            const select = safeGet('filtroAtendimentosRecentesTurma');
-            if (select) {
-                const valorAtual = select.value;
-                select.innerHTML = '<option value="">Todas as turmas</option>';
-                data.turmas.forEach(turma => {
-                    select.innerHTML += `<option value="${escapeHTML(turma)}">${escapeHTML(turma)}</option>`;
-                });
-                if (valorAtual) select.value = valorAtual;
-            }
-        }
-    } catch (error) {}
+    const turmas = await obterTurmasComAlunosAtivos();
+    preencherSelectTurmas('filtroAtendimentosRecentesTurma', 'Todas as turmas', turmas);
 }
 
 // ============================================
