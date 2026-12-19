@@ -136,28 +136,32 @@ function comAno(filtro, ano, opts) {
 // ---------- Conversão de turmas entre anos (101 em 2026 => 201 em 2027) ----------
 const REGEX_TURMA = /^(\d)(\d{2}.*)$/;
 
-// Turma do cadastro -> turma no ano escolhido. null = concluinte (passou da série máxima).
+// Turma do cadastro -> turma no ano escolhido (funciona para frente E para trás).
+//   anoBaseTurmas = 2027:  201 (cadastro) -> 2027: 201 | 2026: 101 | 2028: 301
+// null = nesse ano o aluno não tinha turma (ainda não existia / já tinha concluído).
 function turmaParaAno(turma, ano, cfg) {
   if (!turma || turma === 'Não informada') return turma || null;
   if (!ano || !cfg) return turma;
   const shift = ano - cfg.anoBaseTurmas;
-  if (shift <= 0) return turma;
+  if (shift === 0) return turma;
   const m = REGEX_TURMA.exec(String(turma).trim());
   if (!m) return turma; // formato diferente (ex.: "1A"): não converte
   const serie = parseInt(m[1], 10) + shift;
-  if (serie > cfg.serieMaxima) return null;
+  if (serie < 1 || serie > cfg.serieMaxima) return null;
   return `${serie}${m[2]}`;
 }
 
-// Turma escolhida no ano -> turma correspondente no cadastro (201 em 2027 => 101).
+// Turma escolhida no ano -> turma correspondente no cadastro (inverso do anterior).
+//   anoBaseTurmas = 2027:  2026: 101 => cadastro 201 | 2028: 301 => cadastro 201
+// null = não existe turma de origem no cadastro atual.
 function turmaOrigemParaAno(turma, ano, cfg) {
   if (!ano || !cfg) return turma;
   const shift = ano - cfg.anoBaseTurmas;
-  if (shift <= 0) return turma;
+  if (shift === 0) return turma;
   const m = REGEX_TURMA.exec(String(turma).trim());
   if (!m) return turma;
   const serie = parseInt(m[1], 10) - shift;
-  if (serie < 1) return null; // não existe turma de origem (alunos novos)
+  if (serie < 1 || serie > cfg.serieMaxima) return null;
   return `${serie}${m[2]}`;
 }
 

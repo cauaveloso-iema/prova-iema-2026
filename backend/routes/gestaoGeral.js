@@ -67,13 +67,12 @@ const comAno = (filtro, req) => anoSvc.comAno(filtro, req.anoLetivo, { campoData
 async function listarTurmasDoAno(req) {
   const ano = req.anoLetivo;
   const doAno = await Atraso.distinct('alunoTurma', filtroAnoReq(req));
-  let doCadastro = [];
-  if (!ano || ano >= req.anoLetivoConfig.anoBaseTurmas) {
-    const turmasUsuarios = await User.distinct('turma', {
-      role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] }
-    });
-    doCadastro = turmasUsuarios.map(t => turmaParaAno(t, req)).filter(Boolean);
-  }
+  // Turmas criadas no sistema (cadastro) convertidas para o ano escolhido, em QUALQUER ano:
+  // 2026 mostra as turmas antigas (101, 201...), 2027 as atuais (201, 301...). Quem ainda não existia vira null e sai.
+  const turmasUsuarios = await User.distinct('turma', {
+    role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] }
+  });
+  const doCadastro = turmasUsuarios.map(t => turmaParaAno(t, req)).filter(Boolean);
   // Ano das turmas do cadastro (ou recurso desligado): só as turmas que existem hoje
   if (!ano || ano === req.anoLetivoConfig.anoBaseTurmas) {
     return [...new Set(doCadastro.filter(t => t !== 'Não informada'))].sort();

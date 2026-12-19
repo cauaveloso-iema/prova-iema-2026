@@ -63,13 +63,12 @@ const comAno = (filtro, req) => anoSvc.comAno(filtro, req.anoLetivo);
 async function listarTurmasDoAno(req) {
   const ano = req.anoLetivo;
   const doAno = await AtendimentoPsicologia.distinct('alunoTurma', AtendimentoPsicologia.filtroAno(ano));
-  let doCadastro = [];
-  if (!ano || ano >= req.anoLetivoConfig.anoBaseTurmas) {
-    const turmasUsuarios = await User.distinct('turma', {
-      role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] }
-    });
-    doCadastro = turmasUsuarios.map(t => turmaParaAno(t, req)).filter(Boolean);
-  }
+  // Turmas criadas no sistema (cadastro) convertidas para o ano escolhido, em QUALQUER ano:
+  // 2026 mostra as turmas antigas (101, 201...), 2027 as atuais (201, 301...). Quem ainda não existia vira null e sai.
+  const turmasUsuarios = await User.distinct('turma', {
+    role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] }
+  });
+  const doCadastro = turmasUsuarios.map(t => turmaParaAno(t, req)).filter(Boolean);
   return [...new Set([
     ...doAno.filter(t => t && t !== 'Não informada'),
     ...doCadastro

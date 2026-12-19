@@ -22,6 +22,14 @@ function anoSomenteConsulta(req, res) {
     return false;
 }
 
+// 🆕 Conversão de turmas entre anos letivos (2026 => 101, 2027 => 201 quando o cadastro está em 2027)
+const turmaParaAno = (turma, req) => anoSvc.turmaParaAno(turma, req.anoLetivo, req.anoLetivoConfig);
+const turmaOrigemParaAno = (turma, req) => anoSvc.turmaOrigemParaAno(turma, req.anoLetivo, req.anoLetivoConfig);
+function exibirTurma(turma, req) {
+    const r = turmaParaAno(turma, req);
+    return r === null ? `Sem turma em ${req.anoLetivo}` : r;
+}
+
 // ============================================
 // 🆕 HELPERS DE FUSO HORÁRIO BRASÍLIA (UTC-3)
 // ============================================
@@ -371,10 +379,12 @@ router.get('/health', (req, res) => {
 router.get('/turmas', authenticateToken, verificarGestaoGeral, async (req, res) => {
     try {
         const User = getUser();
-        const turmas = await User.distinct('turma', {
+        const turmasCadastro = await User.distinct('turma', {
             role: 'aluno', ativo: true,
             turma: { $nin: [null, '', 'Não informada'] }
         });
+        // Turmas do cadastro convertidas para o ano letivo escolhido (sem ano letivo = como antes)
+        const turmas = [...new Set(turmasCadastro.map(t => turmaParaAno(t, req)).filter(Boolean))];
         res.json({ success: true, turmas: turmas.sort() });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
@@ -390,7 +400,11 @@ router.get('/alunos-por-turma', authenticateToken, verificarGestaoGeral, async (
         const { turma } = req.query;
         if (!turma) return res.status(400).json({ success: false, error: 'Turma é obrigatória' });
 
-        const alunos = await User.find({ role: 'aluno', ativo: true, turma })
+        // Turma escolhida no ano letivo -> turma correspondente no cadastro
+        const turmaOrigem = turmaOrigemParaAno(turma, req);
+        if (!turmaOrigem) return res.json({ success: true, total: 0, alunos: [] });
+
+        const alunos = await User.find({ role: 'aluno', ativo: true, turma: turmaOrigem })
             .select('nome matricula turma curso fotoPerfil').sort({ nome: 1 });
 
         res.json({
@@ -398,7 +412,7 @@ router.get('/alunos-por-turma', authenticateToken, verificarGestaoGeral, async (
             total: alunos.length,
             alunos: alunos.map(a => ({
                 id: a._id, nome: a.nome, matricula: a.matricula,
-                turma: a.turma, curso: a.curso, fotoPerfil: a.fotoPerfil
+                turma: exibirTurma(a.turma, req), curso: a.curso, fotoPerfil: a.fotoPerfil
             }))
         });
     } catch (error) {
@@ -920,7 +934,7 @@ router.get('/relatorio/aluno/:alunoId', authenticateToken, verificarGestaoGeral,
                 id: aluno._id,
                 nome: aluno.nome,
                 matricula: aluno.matricula,
-                turma: aluno.turma,
+                turma: exibirTurma(aluno.turma, req),
                 curso: aluno.curso,
                 fotoPerfil: aluno.fotoPerfil
             },
@@ -1120,7 +1134,7 @@ router.get('/aluno/:id', authenticateToken, verificarGestaoGeral, async (req, re
             success: true,
             aluno: {
                 id: aluno._id, nome: aluno.nome, matricula: aluno.matricula,
-                turma: aluno.turma, curso: aluno.curso, fotoPerfil: aluno.fotoPerfil || null
+                turma: exibirTurma(aluno.turma, req), curso: aluno.curso, fotoPerfil: aluno.fotoPerfil || null
             },
             ultimasAutorizacoes: ultimosRegistros.map(a => ({
                 id: a._id, tipo: a.tipo, motivo: a.motivo,
@@ -1384,7 +1398,7 @@ router.post('/registrar', authenticateToken, verificarGestaoGeral, async (req, r
             alunoId: aluno._id,
             alunoNome: aluno.nome,
             alunoMatricula: aluno.matricula,
-            alunoTurma: aluno.turma || 'Não informada',
+            alunoTurma: turmaParaAno(aluno.turma, req) || 'Não informada',
             alunoCurso: aluno.curso || 'Não informado',
             alunoFoto: aluno.fotoPerfil,
             
