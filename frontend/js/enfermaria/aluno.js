@@ -1,6 +1,79 @@
 // frontend/js/enfermaria/aluno.js (extraído de enfermaria.js)
 
+// ============================================
+// 📅 ANO LETIVO: anos diferentes do vigente são SOMENTE CONSULTA
+// Registrar atendimento (QR Code ou modo manual) só no ano vigente.
+// ============================================
+async function registroBloqueadoPorAno() {
+    try { if (window.AnoLetivo && window.AnoLetivo.pronto) await window.AnoLetivo.pronto; } catch (e) {}
+    const al = window.AnoLetivo;
+    if (!al || !al.habilitado) return null;               // recurso desligado: sem restrição
+    const selecionado = al.ano;
+    const vigente = al.config && al.config.anoVigente;
+    if (!selecionado || !vigente || selecionado === vigente) return null;
+    return { selecionado, vigente };
+}
+
+function voltarParaAnoVigente(vigente) {
+    const seletor = document.getElementById('anoLetivoSelect');
+    if (seletor) {
+        seletor.value = String(vigente);
+        seletor.dispatchEvent(new Event('change')); // o seletor grava o ano e recarrega a página
+    } else {
+        try { sessionStorage.setItem('ano_letivo_selecionado', String(vigente)); } catch (e) {}
+        window.location.reload();
+    }
+}
+
+// Retorna true quando o registro está bloqueado (e já mostra o aviso na tela)
+async function aplicarBloqueioAnoRegistro() {
+    const info = await registroBloqueadoPorAno();
+    if (!info) return false;
+
+    // Esconde tudo que serve para registrar atendimento
+    ['modoAutomatico', 'modoManual', 'alunoInfo', 'formEntrada', 'formSaida'].forEach(id => {
+        const el = safeGet(id);
+        if (el) el.style.display = 'none';
+    });
+    const botoesModo = safeGet('modoAutomaticoBtn')?.closest('.card') || safeGet('modoAutomaticoBtn')?.parentElement;
+    if (botoesModo) botoesModo.style.display = 'none';
+
+    // Para a câmera, se estiver ligada
+    try { await pararScannerAutomatico(); } catch (e) {}
+
+    const aba = safeGet('atendimento');
+    if (aba && !safeGet('avisoAnoSomenteConsulta')) {
+        const aviso = document.createElement('div');
+        aviso.id = 'avisoAnoSomenteConsulta';
+        aviso.className = 'alert alert-warning';
+        aviso.style.cssText = 'border-radius: 14px; border-left: 5px solid #f59e0b; padding: 20px;';
+        aviso.innerHTML = `
+            <h5 class="alert-heading mb-2">
+                <i class="fas fa-calendar-times me-2"></i> Ano letivo ${info.selecionado}: somente consulta
+            </h5>
+            <p class="mb-2">
+                Você está visualizando o ano letivo <strong>${info.selecionado}</strong>, mas o ano letivo vigente é
+                <strong>${info.vigente}</strong>. Por isso o registro de novos atendimentos
+                (<strong>QR Code</strong> e <strong>seleção manual de turma e aluno</strong>) está desativado.
+            </p>
+            <p class="mb-3">
+                Os atendimentos de ${info.selecionado} continuam disponíveis para consulta nas outras abas
+                (Dashboard, Relatórios, etc.).
+            </p>
+            <p class="mb-3">
+                <strong>Para registrar um atendimento:</strong> volte para o ano ${info.vigente}, no seletor de ano ao lado do seu perfil.
+            </p>
+            <button type="button" class="btn btn-warning" id="btnVoltarAnoVigente">
+                <i class="fas fa-undo me-1"></i> Voltar para ${info.vigente} e registrar atendimento
+            </button>`;
+        aba.insertBefore(aviso, aba.firstChild);
+        safeGet('btnVoltarAnoVigente')?.addEventListener('click', () => voltarParaAnoVigente(info.vigente));
+    }
+    return true;
+}
+
 async function setModo(modo) {
+    if (await aplicarBloqueioAnoRegistro()) return;
     modoAtual = modo;
     safeGet('alunoInfo').style.display = 'none';
     safeGet('formEntrada').style.display = 'none';
@@ -25,6 +98,7 @@ async function setModo(modo) {
 }
 
 async function carregarTurmasParaManual() {
+    if (await registroBloqueadoPorAno()) return; // ano só de consulta: seletor de turma não é usado
     try {
         if (__turmasCache.dados && (Date.now() - __turmasCache.timestamp < __TURMAS_CACHE_MS)) {
             const select = safeGet('filtroTurmaManual');
@@ -90,6 +164,11 @@ async function selecionarAluno(alunoId, alunoNome, itemEl) {
 }
 
 async function buscarAluno(alunoId) {
+    // Vale para QR Code e para clique no modo manual
+    if (await aplicarBloqueioAnoRegistro()) {
+        if (typeof window.mostrarToast === 'function') window.mostrarToast('📅 Ano letivo somente para consulta. Volte para o ano vigente para registrar atendimentos.');
+        return;
+    }
     try {
         await pararScannerAutomatico();
         const response = await fetchComRetry(`/api/enfermaria/aluno/${alunoId}`, { headers: { 'Authorization': `Bearer ${token}` } }, 15000);

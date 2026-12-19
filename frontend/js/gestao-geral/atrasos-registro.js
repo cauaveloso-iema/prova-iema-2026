@@ -4,9 +4,127 @@
 // =========================== MÓDULO ATRASOS =================================
 // ============================================================================
 
+// ============================================
+// 📅 ANO LETIVO: anos diferentes do vigente são SOMENTE CONSULTA
+// Registrar (QR Code ou modo manual) só no ano vigente. Vale para Atrasos,
+// Autorização, Justificativa, 2ª Chamada, Uniforme e Atendimentos.
+// ============================================
+const ESCOPOS_REGISTRO_ANO = {
+    atraso: {
+        pane: 'atraso-registrar', botao: 'modoAutomaticoBtn',
+        ocultar: ['modoAutomatico', 'modoManual', 'alunoInfo', 'formRegistro'],
+        parar: () => pararScannerAutomatico(), rotulo: 'o registro de novos atrasos'
+    },
+    autorizacao: {
+        pane: 'autorizacao-registrar', botao: 'modoAutomaticoAutorizacaoBtn',
+        ocultar: ['modoAutomaticoAutorizacao', 'modoManualAutorizacao', 'alunoInfoAutorizacao', 'formAutorizacao'],
+        parar: () => pararScannerModulo('autorizacao'), rotulo: 'o registro de novas autorizações'
+    },
+    justificativa: {
+        pane: 'justificativa-registrar', botao: 'modoAutomaticoJustificativaBtn',
+        ocultar: ['modoAutomaticoJustificativa', 'modoManualJustificativa', 'alunoInfoJustificativa', 'formJustificativa'],
+        parar: () => pararScannerModulo('justificativa'), rotulo: 'o registro de novas justificativas de faltas'
+    },
+    segundaChamada: {
+        pane: 'segundaChamada-registrar', botao: 'modoAutomaticoSegundaChamadaBtn',
+        ocultar: ['modoAutomaticoSegundaChamada', 'modoManualSegundaChamada', 'alunoInfoSegundaChamada', 'formSegundaChamada'],
+        parar: () => pararScannerModulo('segundaChamada'), rotulo: 'o registro de novas 2ª chamadas'
+    },
+    uniforme: {
+        pane: 'uniforme-registrar', botao: 'modoAutomaticoUniformeBtn',
+        ocultar: ['modoAutomaticoUniforme', 'modoManualUniforme', 'alunoInfoUniforme', 'formUniforme'],
+        parar: () => pararScannerModulo('uniforme'), rotulo: 'o registro de uniforme'
+    },
+    atendimento: {
+        pane: 'atendimento-registrar', botao: 'modoAutomaticoAtendimentoBtn',
+        ocultar: ['modoAutomaticoAtendimento', 'modoManualAtendimento', 'atendimentoAlunoInfo', 'formAtendimento'],
+        parar: () => pararScannerAtendimento(), rotulo: 'o registro de novos atendimentos'
+    }
+};
+
+async function registroBloqueadoPorAno() {
+    try { if (window.AnoLetivo && window.AnoLetivo.pronto) await window.AnoLetivo.pronto; } catch (e) {}
+    const al = window.AnoLetivo;
+    if (!al || !al.habilitado) return null;               // recurso desligado: sem restrição
+    const selecionado = al.ano;
+    const vigente = al.config && al.config.anoVigente;
+    if (!selecionado || !vigente || selecionado === vigente) return null;
+    return { selecionado, vigente };
+}
+
+function voltarParaAnoVigente(vigente) {
+    const seletor = document.getElementById('anoLetivoSelect');
+    if (seletor) {
+        seletor.value = String(vigente);
+        seletor.dispatchEvent(new Event('change')); // o seletor grava o ano e recarrega a página
+    } else {
+        try { sessionStorage.setItem('ano_letivo_selecionado', String(vigente)); } catch (e) {}
+        window.location.reload();
+    }
+}
+
+// Retorna true quando o registro está bloqueado (e já mostra o aviso na aba)
+async function aplicarBloqueioAnoRegistro(escopo) {
+    const info = await registroBloqueadoPorAno();
+    if (!info) return false;
+    const cfg = ESCOPOS_REGISTRO_ANO[escopo];
+    if (!cfg) return true;
+
+    // Esconde tudo que serve para registrar
+    cfg.ocultar.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+    });
+    const btn = document.getElementById(cfg.botao);
+    const cardModo = btn ? (btn.closest('.card') || btn.parentElement) : null;
+    if (cardModo) cardModo.style.display = 'none';
+
+    // Para a câmera, se estiver ligada
+    try { await cfg.parar(); } catch (e) {}
+
+    const pane = document.getElementById(cfg.pane);
+    const avisoId = `avisoAnoSomenteConsulta_${escopo}`;
+    if (pane && !document.getElementById(avisoId)) {
+        const aviso = document.createElement('div');
+        aviso.id = avisoId;
+        aviso.className = 'alert alert-warning';
+        aviso.style.cssText = 'border-radius: 14px; border-left: 5px solid #f59e0b; padding: 20px;';
+        aviso.innerHTML = `
+            <h5 class="alert-heading mb-2">
+                <i class="fas fa-calendar-times me-2"></i> Ano letivo ${info.selecionado}: somente consulta
+            </h5>
+            <p class="mb-2">
+                Você está visualizando o ano letivo <strong>${info.selecionado}</strong>, mas o ano letivo vigente é
+                <strong>${info.vigente}</strong>. Por isso ${cfg.rotulo}
+                (<strong>QR Code</strong> e <strong>seleção manual de turma e aluno</strong>) está desativado.
+            </p>
+            <p class="mb-3">
+                Os registros de ${info.selecionado} continuam disponíveis para consulta nas abas
+                Dashboard e Relatórios.
+            </p>
+            <p class="mb-3">
+                <strong>Para registrar:</strong> volte para o ano ${info.vigente}, no seletor de ano ao lado do seu perfil.
+            </p>
+            <button type="button" class="btn btn-warning" data-voltar-ano-vigente>
+                <i class="fas fa-undo me-1"></i> Voltar para ${info.vigente} e registrar
+            </button>`;
+        pane.insertBefore(aviso, pane.firstChild);
+        aviso.querySelector('[data-voltar-ano-vigente]')?.addEventListener('click', () => voltarParaAnoVigente(info.vigente));
+    }
+    return true;
+}
+
+function avisarAnoSomenteConsulta() {
+    const msg = '📅 Ano letivo somente para consulta. Volte para o ano vigente para registrar.';
+    if (typeof notificar === 'function') notificar(msg, 'error');
+    else if (typeof window.mostrarToast === 'function') window.mostrarToast(msg);
+}
+
 async function iniciarScannerAutomatico() {
     const qrContainer = safeGet('qr-reader-auto');
     if (!qrContainer) return;
+    // 📅 Ano letivo diferente do vigente: não liga a câmera, mostra o aviso
+    if (await aplicarBloqueioAnoRegistro('atraso')) return;
     if (scannerAutoAtivo) return;
     
     qrContainer.innerHTML = '<div id="qr-reader-auto-new" style="width: 100%;"></div>';
@@ -76,6 +194,7 @@ function extrairAlunoId(decodedText) {
 }
 
 async function setModo(modo) {
+    if (await aplicarBloqueioAnoRegistro('atraso')) return;
     modoAtual = modo;
 
     const hide = (id) => { const el = safeGet(id); if (el) el.style.display = 'none'; };
@@ -112,6 +231,7 @@ async function setModo(modo) {
 }
 
 async function carregarTurmasParaManual() {
+    if (await registroBloqueadoPorAno()) return; // ano só de consulta: seletor de turma não é usado
     try {
         const response = await fetch('/api/gestao-geral/atraso/turmas', {
             headers: { 'Authorization': `Bearer ${token}` }
@@ -202,6 +322,8 @@ async function selecionarAluno(alunoId, alunoNome, itemEl) {
 }
 
 async function buscarAluno(alunoId) {
+    // Vale para QR Code e para clique no modo manual
+    if (await aplicarBloqueioAnoRegistro('atraso')) { avisarAnoSomenteConsulta(); return; }
     try {
         await pararScannerAutomatico();
         const controller = new AbortController();
@@ -376,6 +498,7 @@ function selecionarMotivo(motivo) {
 }
 
 async function registrarAtraso() {
+    if (await aplicarBloqueioAnoRegistro('atraso')) return; // ano letivo somente consulta
     // 🆕 Valida multi-seleção
     if (!__motivosSelecionados || __motivosSelecionados.length === 0) { 
         notificar('Selecione pelo menos um motivo do atraso', 'error');

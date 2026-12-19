@@ -6,6 +6,8 @@
 async function iniciarScannerAutomatico() {
     const qrContainer = safeGet('qr-reader-auto');
     if (!qrContainer) return;
+    // 📅 Ano letivo diferente do vigente: não liga a câmera, mostra o aviso
+    if (await aplicarBloqueioAnoRegistro()) return;
     if (scannerAutoAtivo || __scannerIniciando) return;
     __scannerIniciando = true;
     

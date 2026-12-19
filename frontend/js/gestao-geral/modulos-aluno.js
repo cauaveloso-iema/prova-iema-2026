@@ -9,6 +9,8 @@ async function iniciarScannerModulo(modulo) {
     const idContainer = `qr-reader-${cfg.tipo.replace(/_/g, '-')}`;
     const container = safeGet(idContainer);
     if (!container) return;
+    // 📅 Ano letivo diferente do vigente: não liga a câmera, mostra o aviso
+    if (await aplicarBloqueioAnoRegistro(modulo)) return;
     if (est.scannerAtivo) return;
     
     const innerId = `qr-reader-${modulo}-new`;
@@ -74,6 +76,7 @@ async function onScanSuccessModulo(modulo, text) {
 // MODO (AUTO/MANUAL) DOS MÓDULOS
 // ============================================
 async function setModoModulo(modulo, modo) {
+    if (await aplicarBloqueioAnoRegistro(modulo)) return;
     const est = estados[modulo];
     const P = getPrefixo(modulo);
     est.modoAtual = modo;
@@ -109,6 +112,7 @@ async function setModoModulo(modulo, modo) {
 // LISTA DE ALUNOS POR TURMA (MODO MANUAL)
 // ============================================
 async function carregarTurmasManualModulo(modulo) {
+    if (await registroBloqueadoPorAno()) return; // ano só de consulta: seletor de turma não é usado
     const P = getPrefixo(modulo);
     try {
         const r = await fetch('/api/gestao-geral/autorizacao/turmas', {
@@ -215,6 +219,8 @@ async function selecionarAlunoModulo(modulo, alunoId, alunoNome, itemEl) {
 // ============================================
 async function buscarAlunoModulo(modulo, alunoId) {
     const est = estados[modulo];
+    // Vale para QR Code e para clique no modo manual
+    if (await aplicarBloqueioAnoRegistro(modulo)) { avisarAnoSomenteConsulta(); return; }
     try {
         await pararScannerModulo(modulo);
         const r = await fetch(`/api/gestao-geral/autorizacao/aluno/${alunoId}`, {

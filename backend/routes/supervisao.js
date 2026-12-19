@@ -351,6 +351,20 @@ PerfilParticipante.seedInicial().catch(err =>
 // ============================================
 // HEALTH CHECK
 // ============================================
+// 🆕 Ano letivo diferente do vigente = SOMENTE CONSULTA (não registra ocorrências novas)
+function anoSomenteConsulta(req, res) {
+  const vigente = Number(req.anoLetivoConfig && req.anoLetivoConfig.anoVigente);
+  const selecionado = Number(req.anoLetivo);
+  if (req.anoLetivo && vigente && selecionado !== vigente) {
+    res.status(403).json({
+      success: false,
+      error: `O ano letivo ${selecionado} é somente para consulta. Selecione o ano vigente (${vigente}) para registrar ocorrências.`
+    });
+    return true;
+  }
+  return false;
+}
+
 // 🆕 Define req.anoLetivo a partir de ?anoLetivo= (só se o admin habilitou o recurso)
 router.use(anoSvc.middleware);
 
@@ -670,6 +684,7 @@ router.get('/buscar-aluno', authenticateToken, verificarSupervisao, async (req, 
 // ============================================
 router.post('/registrar-coletivo', authenticateToken, verificarSupervisao, async (req, res) => {
   try {
+    if (anoSomenteConsulta(req, res)) return;
     const { 
       alunosIds = [],
       tiposTarefa = [],
@@ -841,6 +856,7 @@ router.post('/registrar-coletivo', authenticateToken, verificarSupervisao, async
 // ============================================
 router.post('/registrar', authenticateToken, verificarSupervisao, async (req, res) => {
   try {
+    if (anoSomenteConsulta(req, res)) return;
     const { 
       alunoId, 
       tiposTarefa = [],

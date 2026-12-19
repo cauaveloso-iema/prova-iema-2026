@@ -129,6 +129,20 @@ const verificarGestaoGeral = (req, res, next) => {
 // ============================================
 // HEALTH CHECK
 // ============================================
+// 🆕 Ano letivo diferente do vigente = SOMENTE CONSULTA (não registra atrasos novos)
+function anoSomenteConsulta(req, res) {
+  const vigente = Number(req.anoLetivoConfig && req.anoLetivoConfig.anoVigente);
+  const selecionado = Number(req.anoLetivo);
+  if (req.anoLetivo && vigente && selecionado !== vigente) {
+    res.status(403).json({
+      success: false,
+      error: `O ano letivo ${selecionado} é somente para consulta. Selecione o ano vigente (${vigente}) para registrar atrasos.`
+    });
+    return true;
+  }
+  return false;
+}
+
 // 🆕 Define req.anoLetivo a partir de ?anoLetivo= (só se o admin habilitou o recurso)
 router.use(anoSvc.middleware);
 
@@ -634,6 +648,7 @@ router.get('/atraso/buscar-aluno', authenticateToken, verificarGestaoGeral, asyn
 // ============================================
 router.post('/atraso/registrar', authenticateToken, verificarGestaoGeral, async (req, res) => {
   try {
+    if (anoSomenteConsulta(req, res)) return;
     const { 
       alunoId, 
       motivos, motivo,

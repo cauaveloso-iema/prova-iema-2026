@@ -202,6 +202,7 @@ function inicializarModuloAtendimentos() {
 // MODO DE BUSCA
 // ============================================
 async function setModoBuscaAtendimento(modo) {
+  if (await aplicarBloqueioAnoRegistro('atendimento')) return;
   atendimentoState.modoBusca = modo;
   const infoEl = safeGetAtendimento('atendimentoAlunoInfo');
   const formEl = safeGetAtendimento('formAtendimento');
@@ -232,6 +233,8 @@ async function setModoBuscaAtendimento(modo) {
 async function iniciarScannerAtendimento() {
   const container = safeGetAtendimento('qr-reader-atendimento');
   if (!container) return;
+  // 📅 Ano letivo diferente do vigente: não liga a câmera, mostra o aviso
+  if (await aplicarBloqueioAnoRegistro('atendimento')) return;
   if (atendimentoState.scannerAtivo) return;
 
   const innerId = 'qr-reader-atendimento-new';
@@ -301,6 +304,7 @@ function extrairAlunoIdAtendimento(decodedText) {
 // LISTA DE TURMAS / ALUNOS (MODO MANUAL)
 // ============================================
 async function carregarTurmasManualAtendimento() {
+  if (await registroBloqueadoPorAno()) return; // ano só de consulta: seletor de turma não é usado
   try {
     const r = await fetch('/api/gestao-atendimento/turmas', {
       headers: { 'Authorization': `Bearer ${getTokenAtendimento()}` }
@@ -388,6 +392,8 @@ async function selecionarAlunoManualAtendimento(alunoId, alunoNome, itemEl) {
 // BUSCAR / EXIBIR ALUNO
 // ============================================
 async function buscarAlunoAtendimento(alunoId) {
+  // Vale para QR Code e para clique no modo manual
+  if (await aplicarBloqueioAnoRegistro('atendimento')) { avisarAnoSomenteConsulta(); return; }
   try {
     await pararScannerAtendimento();
     const r = await fetch(`/api/gestao-atendimento/aluno/${alunoId}`, {
@@ -587,6 +593,7 @@ function selecionarProvidenciaAtendimento(providencia) {
 // REGISTRAR ATENDIMENTO
 // ============================================
 async function registrarAtendimento() {
+  if (await aplicarBloqueioAnoRegistro('atendimento')) return; // ano letivo somente consulta
   if (!atendimentoState.motivosSelecionados || atendimentoState.motivosSelecionados.length === 0) {
     notificar('Selecione pelo menos um motivo do atendimento', 'error'); return;
   }

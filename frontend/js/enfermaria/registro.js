@@ -37,6 +37,7 @@ function mostrarFormSaida() {
 }
 
 async function registrarEntrada() {
+    if (await aplicarBloqueioAnoRegistro()) return; // ano letivo somente consulta
     const queixa = (safeGet('queixa')?.value || '').trim();
     if (!queixa) { if(typeof window.mostrarToast === 'function') window.mostrarToast('Descreva a queixa'); return; }
     const dataEntradaInput = safeGet('dataEntrada')?.value;
@@ -65,6 +66,7 @@ async function registrarEntrada() {
 }
 
 async function registrarSaida() {
+    if (await aplicarBloqueioAnoRegistro()) return; // ano letivo somente consulta
     const desfecho = safeGet('desfecho').value;
     if (!desfecho) { if(typeof window.mostrarToast === 'function') window.mostrarToast('Selecione o desfecho'); return; }
     const dataSaidaInput = safeGet('dataSaida')?.value;

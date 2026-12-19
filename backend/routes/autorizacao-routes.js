@@ -2,6 +2,25 @@
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
+const anoSvc = require('../services/ano-letivo-service'); // 🆕 ano letivo (configurado pelo admin)
+
+// 🆕 Define req.anoLetivo / req.anoLetivoConfig a partir de ?anoLetivo= (só se o admin habilitou o recurso).
+// Este router não tinha o middleware; sem ele a trava de "ano somente consulta" não teria o ano da requisição.
+router.use(anoSvc.middleware);
+
+// 🆕 Ano letivo diferente do vigente = SOMENTE CONSULTA (não registra autorização/justificativa/2ª chamada/uniforme novos)
+function anoSomenteConsulta(req, res) {
+    const vigente = Number(req.anoLetivoConfig && req.anoLetivoConfig.anoVigente);
+    const selecionado = Number(req.anoLetivo);
+    if (req.anoLetivo && vigente && selecionado !== vigente) {
+        res.status(403).json({
+            success: false,
+            error: `O ano letivo ${selecionado} é somente para consulta. Selecione o ano vigente (${vigente}) para registrar.`
+        });
+        return true;
+    }
+    return false;
+}
 
 // ============================================
 // 🆕 HELPERS DE FUSO HORÁRIO BRASÍLIA (UTC-3)
@@ -1133,6 +1152,7 @@ router.get('/aluno/:id', authenticateToken, verificarGestaoGeral, async (req, re
 // ============================================
 router.post('/registrar', authenticateToken, verificarGestaoGeral, async (req, res) => {
     try {
+        if (anoSomenteConsulta(req, res)) return;
         const User = getUser();
         const Autorizacao = getAutorizacao();
         

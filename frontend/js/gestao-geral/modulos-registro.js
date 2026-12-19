@@ -243,6 +243,7 @@ function selecionarPeriodoProva(periodo) {
 // REGISTRAR MÓDULO (COM ASSINATURA E INTEGRAÇÃO)
 // ============================================
 async function registrarModulo(modulo) {
+    if (await aplicarBloqueioAnoRegistro(modulo)) return; // ano letivo somente consulta (inclui a justificativa automática)
     const cfg = getCfg(modulo);
     const est = estados[modulo];
     const P = getPrefixo(modulo);

@@ -4,6 +4,7 @@
 // REGISTRAR (MÚLTIPLOS TIPOS)
 // ============================================================================
 async function registrarOcorrencia() {
+    if (await aplicarBloqueioAnoRegistro()) return; // ano letivo somente consulta (vale também para o coletivo)
     const checkColetivo = safeGet('supervisaoAtendimentoColetivo');
     if (checkColetivo?.checked) return registrarOcorrenciaColetivo();
 

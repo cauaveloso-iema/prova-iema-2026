@@ -194,6 +194,7 @@ function coletarDetalhes() {
 // REGISTRAR OCORRÊNCIA
 // ============================================
 async function registrarOcorrencia() {
+    if (await aplicarBloqueioAnoRegistro()) return; // ano letivo somente consulta
     if (__tiposSelecionados.length === 0) { 
         mostrarToastConcluido('Selecione pelo menos um tipo de tarefa', 'error'); 
         return; 

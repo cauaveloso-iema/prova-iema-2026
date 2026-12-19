@@ -263,6 +263,20 @@ async function listarTurmasDoAno(req) {
   ])].sort();
 }
 
+// 🆕 Ano letivo diferente do vigente = SOMENTE CONSULTA (não registra entrada/saída)
+function anoSomenteConsulta(req, res) {
+  const vigente = Number(req.anoLetivoConfig && req.anoLetivoConfig.anoVigente);
+  const selecionado = Number(req.anoLetivo);
+  if (req.anoLetivo && vigente && selecionado !== vigente) {
+    res.status(403).json({
+      success: false,
+      error: `O ano letivo ${selecionado} é somente para consulta. Selecione o ano vigente (${vigente}) para registrar atendimentos.`
+    });
+    return true;
+  }
+  return false;
+}
+
 // Data de referência do dashboard: ano passado => 31/12 daquele ano; ano futuro => 01/01
 function dataReferenciaDashboard(req) {
   const ano = req.anoLetivo;
@@ -366,6 +380,7 @@ router.get('/aluno/:id', authenticateToken, verificarEnfermaria, async (req, res
 // ============================================
 router.post('/entrada', authenticateToken, verificarEnfermaria, async (req, res) => {
   try {
+    if (anoSomenteConsulta(req, res)) return;
     const { alunoId, queixa, observacoes, dataEntrada } = req.body;
     if (!queixa || queixa.trim() === '') {
       return res.status(400).json({ success: false, error: 'A queixa é obrigatória' });
@@ -434,6 +449,7 @@ router.post('/entrada', authenticateToken, verificarEnfermaria, async (req, res)
 // ============================================
 router.post('/saida', authenticateToken, verificarEnfermaria, async (req, res) => {
   try {
+    if (anoSomenteConsulta(req, res)) return;
     const { 
       alunoId, desfecho, desfechoOutrosTexto, coordenadorPatioNome, 
       observacoes, dataSaida

@@ -313,10 +313,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     }, 100);
 
     // 🆕 RASCUNHO: vincula auto-save e mostra banner se existir
-    setTimeout(() => {
+    setTimeout(async () => {
         vincularAutoSaveRascunho();
         const rascunho = obterRascunho();
-        if (rascunho) mostrarBannerRascunho(rascunho);
+        // 📅 Em ano só de consulta não oferece restaurar rascunho (não dá para registrar)
+        if (rascunho && !(await registroBloqueadoPorAno())) mostrarBannerRascunho(rascunho);
     }, 1000);
     
     setTimeout(() => atualizarContadorAtendimentosAntigos(), 3000);

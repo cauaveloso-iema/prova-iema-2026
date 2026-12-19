@@ -2,6 +2,7 @@
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const User = require('../models/User');
 const anoSvc = require('../services/ano-letivo-service'); // 🆕 ano letivo (configurado pelo admin)
 const RegistroAtendimentoProtagonismo = require('../models/RegistroAtendimentoProtagonismo');
@@ -87,10 +88,28 @@ async function listarTurmasDoAno(req) {
     });
     doCadastro = turmasUsuarios.map(t => turmaParaAno(t, req)).filter(Boolean);
   }
+  // Ano das turmas do cadastro (ou recurso desligado): só as turmas que existem hoje
+  if (!ano || ano === req.anoLetivoConfig.anoBaseTurmas) {
+    return [...new Set(doCadastro.filter(t => t !== 'Não informada'))].sort();
+  }
   return [...new Set([
     ...doAno.filter(t => t && t !== 'Não informada'),
     ...doCadastro
   ])].sort();
+}
+
+// 🆕 Ano letivo diferente do vigente = SOMENTE CONSULTA (não registra novos atendimentos)
+function anoSomenteConsulta(req, res) {
+  const vigente = Number(req.anoLetivoConfig && req.anoLetivoConfig.anoVigente);
+  const selecionado = Number(req.anoLetivo);
+  if (req.anoLetivo && vigente && selecionado !== vigente) {
+    res.status(403).json({
+      success: false,
+      error: `O ano letivo ${selecionado} é somente para consulta. Selecione o ano vigente (${vigente}) para registrar atendimentos.`
+    });
+    return true;
+  }
+  return false;
 }
 
 // Data de referência do dashboard: ano passado => 31/12 daquele ano; ano futuro => 01/01
@@ -126,9 +145,25 @@ router.get('/turmas', authenticateToken, verificarProtagonismo, async (req, res)
 // ============================================
 // LISTAR CURSOS DISPONÍVEIS (para o select)
 // ============================================
+// Regex exato, sem diferenciar maiúsculas/minúsculas (Curso.nome é gravado em MAIÚSCULAS)
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const regexExatoIgnoraCaixa = (str) => new RegExp('^' + escapeRegex(String(str).trim()) + '$', 'i');
+
 router.get('/cursos', authenticateToken, verificarProtagonismo, async (req, res) => {
   try {
-    const cursos = await User.distinct('curso', { role: 'aluno', ativo: true });
+    // 🆕 Fonte principal: coleção de cursos cadastrados (Cursos > ativo)
+    let cursos = [];
+    try {
+      const Curso = mongoose.model('Curso');
+      const doBanco = await Curso.find({ ativo: true }).select('nome').lean();
+      cursos = doBanco.map(c => c.nome);
+    } catch (e) {
+      console.warn('[atendimento-protagonismo/cursos] model Curso indisponível:', e.message);
+    }
+    // Fallback: se não houver cursos cadastrados, usa os que aparecem nos alunos ativos
+    if (!cursos.length) {
+      cursos = await User.distinct('curso', { role: 'aluno', ativo: true });
+    }
     const cursosValidos = (cursos || [])
       .filter(c => c && String(c).trim() !== '')
       .map(c => String(c).trim())
@@ -185,7 +220,7 @@ router.get('/alunos-por-turma', authenticateToken, verificarProtagonismo, async 
       query.turma = turmaOrigem === null ? '__sem_turma_neste_ano__' : turmaOrigem;
     }
     if (curso && String(curso).trim() !== '') {
-      query.curso = String(curso).trim();
+      query.curso = regexExatoIgnoraCaixa(curso);
     }
     if (termo && String(termo).trim().length >= 2) {
       const regex = new RegExp(String(termo).trim(), 'i');
@@ -216,6 +251,7 @@ router.get('/alunos-por-turma', authenticateToken, verificarProtagonismo, async 
 // ============================================
 router.post('/registrar', authenticateToken, verificarProtagonismo, async (req, res) => {
   try {
+    if (anoSomenteConsulta(req, res)) return; // 🆕 ano letivo somente consulta
     const {
       alunoId, alunoNome, alunoMatricula, alunoTurma, alunoCurso,
       dataAtendimento, categoriaAtendimento, categoriaOutrosDescricao,
@@ -237,6 +273,14 @@ router.post('/registrar', authenticateToken, verificarProtagonismo, async (req, 
     });
     const codigoProtocolo = `ATP-${dataStr}-${String(countHoje + 1).padStart(3, '0')}`;
 
+    // 🆕 Turma gravada = a do ano letivo selecionado, derivada do cadastro (igual à enfermaria).
+    // Evita gravar textos de exibição como "Sem turma em 2027" vindos do frontend.
+    let turmaDoAno = alunoTurma || '';
+    if (alunoId) {
+      const alunoCadastro = await User.findById(alunoId).select('turma').lean().catch(() => null);
+      if (alunoCadastro) turmaDoAno = turmaParaAno(alunoCadastro.turma, req) || '';
+    }
+
     const registro = new RegistroAtendimentoProtagonismo({
       codigoProtocolo,
       registradoPor: req.userId,
@@ -244,7 +288,7 @@ router.post('/registrar', authenticateToken, verificarProtagonismo, async (req, 
       alunoId: alunoId || null,
       alunoNome,
       alunoMatricula: alunoMatricula || '',
-      alunoTurma: alunoTurma || '',
+      alunoTurma: turmaDoAno,
       alunoCurso: alunoCurso || '',
       anoLetivo: req.anoLetivo || undefined,
       dataAtendimento: new Date(dataAtendimento),
@@ -455,7 +499,7 @@ router.get('/relatorio', authenticateToken, verificarProtagonismo, async (req, r
       query.alunoTurma = String(turma).trim();
     }
     if (curso && String(curso).trim() !== '') {
-      query.alunoCurso = String(curso).trim();
+      query.alunoCurso = regexExatoIgnoraCaixa(curso);
     }
     if (busca && String(busca).trim() !== '') {
       const regex = new RegExp(String(busca).trim(), 'i');

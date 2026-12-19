@@ -417,10 +417,11 @@
             }
 
             vincularAutoSaveRascunho();
+            aplicarBloqueioAnoRegistro();
 
             try {
                 const rascunho = obterRascunho();
-                if (rascunho) mostrarBannerRascunho(rascunho);
+                if (rascunho && !(await registroBloqueadoPorAno())) mostrarBannerRascunho(rascunho);
             } catch (e) {}
 
             return;
@@ -467,7 +468,7 @@
 
         try {
             const rascunho = obterRascunho();
-            if (rascunho) mostrarBannerRascunho(rascunho);
+            if (rascunho && !(await registroBloqueadoPorAno())) mostrarBannerRascunho(rascunho);
         } catch (errRascunho) {}
 
         console.log('✅ [Atendimento] init() concluído.');
@@ -927,6 +928,9 @@
                     carregarTurmasECursosAtendimento();
                 });
             }
+
+            // 📅 Ano letivo diferente do vigente: esconde o registro e mostra o aviso
+            aplicarBloqueioAnoRegistro();
         }, 100);
     }
 
@@ -1809,9 +1813,91 @@
     }
 
     // ============================================
+    // 📅 ANO LETIVO: anos diferentes do vigente são SOMENTE CONSULTA
+    // Novo atendimento só no ano vigente. Histórico, Dashboard e Relatórios
+    // continuam disponíveis; editar/excluir um registro do histórico também.
+    // ============================================
+    async function registroBloqueadoPorAno() {
+        try { if (window.AnoLetivo && window.AnoLetivo.pronto) await window.AnoLetivo.pronto; } catch (e) {}
+        const al = window.AnoLetivo;
+        if (!al || !al.habilitado) return null;               // recurso desligado: sem restrição
+        const selecionado = al.ano;
+        const vigente = al.config && al.config.anoVigente;
+        if (!selecionado || !vigente || selecionado === vigente) return null;
+        return { selecionado, vigente };
+    }
+
+    function voltarParaAnoVigente(vigente) {
+        const seletor = document.getElementById('anoLetivoSelect');
+        if (seletor) {
+            seletor.value = String(vigente);
+            seletor.dispatchEvent(new Event('change')); // o seletor grava o ano e recarrega a página
+        } else {
+            try { sessionStorage.setItem('ano_letivo_selecionado', String(vigente)); } catch (e) {}
+            window.location.reload();
+        }
+    }
+
+    // Retorna true quando o NOVO atendimento está bloqueado (e já mostra o aviso na tela).
+    // Se um registro do histórico está sendo editado, a tela fica liberada.
+    async function aplicarBloqueioAnoRegistro() {
+        const info = await registroBloqueadoPorAno();
+        const pane = document.getElementById('atend-registrar');
+        if (!pane) return !!info && !state.modoEdicao.ativo;
+
+        const cardAluno = document.getElementById('atendCardAluno');
+        const cardDados = document.getElementById('atendCardDados');
+        const avisoExistente = document.getElementById('avisoAnoSomenteConsulta');
+
+        if (!info || state.modoEdicao.ativo) {
+            if (avisoExistente) avisoExistente.remove();
+            if (cardAluno) cardAluno.style.display = '';
+            return false;
+        }
+
+        // Esconde tudo que serve para registrar atendimento
+        if (cardAluno) cardAluno.style.display = 'none';
+        if (cardDados) cardDados.style.display = 'none';
+
+        if (!avisoExistente) {
+            const aviso = document.createElement('div');
+            aviso.id = 'avisoAnoSomenteConsulta';
+            aviso.className = 'alert alert-warning';
+            aviso.style.cssText = 'border-radius: 14px; border-left: 5px solid #f59e0b; padding: 20px;';
+            aviso.innerHTML = `
+                <h5 class="alert-heading mb-2">
+                    <i class="fas fa-calendar-times me-2"></i> Ano letivo ${escapeHtml(String(info.selecionado))}: somente consulta
+                </h5>
+                <p class="mb-2">
+                    Você está visualizando o ano letivo <strong>${escapeHtml(String(info.selecionado))}</strong>, mas o ano letivo vigente é
+                    <strong>${escapeHtml(String(info.vigente))}</strong>. Por isso o registro de novos atendimentos está desativado.
+                </p>
+                <p class="mb-3">
+                    Os atendimentos de ${escapeHtml(String(info.selecionado))} continuam disponíveis para consulta nas abas
+                    Histórico, Dashboard e Relatórios.
+                </p>
+                <p class="mb-3">
+                    <strong>Para registrar um atendimento:</strong> volte para o ano ${escapeHtml(String(info.vigente))}, no seletor de ano ao lado do seu perfil.
+                </p>
+                <button type="button" class="btn btn-warning" id="btnVoltarAnoVigente">
+                    <i class="fas fa-undo me-1"></i> Voltar para ${escapeHtml(String(info.vigente))} e registrar atendimento
+                </button>`;
+            pane.insertBefore(aviso, pane.firstChild);
+            document.getElementById('btnVoltarAnoVigente')?.addEventListener('click', () => voltarParaAnoVigente(info.vigente));
+        }
+        return true;
+    }
+
+    // ============================================
     // 💾 REGISTRAR / ATUALIZAR
     // ============================================
     async function registrarAtendimento() {
+        // 📅 Ano letivo somente consulta: bloqueia NOVO atendimento (edição de registro existente segue liberada)
+        const emEdicao = !!(state.modoEdicao.ativo && state.modoEdicao.registroId);
+        if (!emEdicao && await aplicarBloqueioAnoRegistro()) {
+            showToast('📅 Ano letivo somente para consulta. Volte para o ano vigente para registrar atendimentos.', 'warning');
+            return;
+        }
         if (!state.alunoSelecionado) { showToast('⚠️ Selecione um aluno', 'warning'); return; }
 
         const data = document.getElementById('atendDataAtendimento')?.value;
@@ -1971,6 +2057,7 @@
             atualizarIndicadorRascunho(false);
         } else {
             limparRascunho();
+            aplicarBloqueioAnoRegistro(); // 📅 reaplica o bloqueio de ano somente consulta
         }
     }
 
@@ -2272,6 +2359,7 @@
         const btn = document.getElementById('atendBtnRegistrar');
         if (btn) btn.innerHTML = '<i class="fas fa-save me-2"></i> Salvar Alterações';
         if (!silent) agendarSalvarRascunho();
+        aplicarBloqueioAnoRegistro(); // 📅 em modo edição a tela fica liberada, mesmo em ano somente consulta
     }
 
     function esconderBannerEdicao() {
