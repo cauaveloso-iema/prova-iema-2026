@@ -5450,6 +5450,18 @@ router.delete('/cursos/:id', authenticateTokenLocal, isSuperAdmin, async (req, r
 // CURSOS — TURMAS
 // ============================================================================
 
+// Turmas antigas podem não ter `ano` (campo obrigatório no schema). Antes de salvar o
+// curso, preenche o ano a partir do 1º dígito do código (101 -> 1, 201 -> 2, 301 -> 3).
+// Assim uma turma legada sem `ano` não bloqueia a edição das demais.
+function completarAnoTurmasLegadas(curso) {
+  (curso.turmas || []).forEach(t => {
+    if (!t.ano) {
+      const m = String(t.codigo || '').match(/^[1-3]/);
+      if (m) t.ano = m[0];
+    }
+  });
+}
+
 router.post('/cursos/:cursoId/turmas', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {
     const { cursoId } = req.params;
@@ -5474,8 +5486,9 @@ router.post('/cursos/:cursoId/turmas', authenticateTokenLocal, isSuperAdmin, asy
       ativa: true
     };
 
+    completarAnoTurmasLegadas(curso);
     curso.turmas.push(novaTurma);
-    await curso.save();
+    await curso.save({ validateModifiedOnly: true });
 
     res.status(201).json({ success: true, message: 'Turma adicionada com sucesso!', turma: novaTurma });
 
@@ -5501,7 +5514,8 @@ router.put('/cursos/:cursoId/turmas/:turmaId', authenticateTokenLocal, isSuperAd
     if (vagas) turma.vagas = vagas;
     if (ativa !== undefined) turma.ativa = ativa;
 
-    await curso.save();
+    completarAnoTurmasLegadas(curso);
+    await curso.save({ validateModifiedOnly: true });
 
     res.json({ success: true, message: 'Turma atualizada com sucesso!', turma });
 

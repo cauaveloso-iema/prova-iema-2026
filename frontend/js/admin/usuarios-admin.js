@@ -6358,8 +6358,12 @@
                                         <div>${user.turma || '—'}</div>
                                     </div>
                                     <div>
-                                        <div style="font-size: 0.7rem; color: #64748b; margin-bottom: 2px;">Período</div>
-                                        <div>${user.periodo ? user.periodo + 'º Período' : '—'}</div>
+                                        <div style="font-size: 0.7rem; color: #64748b; margin-bottom: 2px;">Ano</div>
+                                        <div>${(() => {
+                                            // Ano vem do cadastro (user.ano); se faltar, deduz do 1º dígito da turma (102 -> 1º Ano)
+                                            const m = String(user.ano || '').match(/[1-3]/) || String(user.turma || '').match(/^[1-3]/);
+                                            return m ? m[0] + 'º Ano' : '—';
+                                        })()}</div>
                                     </div>
                                     <div>
                                         <div style="font-size: 0.7rem; color: #64748b; margin-bottom: 2px;">Matrícula</div>
