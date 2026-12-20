@@ -417,6 +417,17 @@
                 return;
             }
             
+            // Validação de formato antes de enviar (a existência no sistema é conferida pelo servidor)
+            if (identifier.includes('@')) {
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier)) {
+                    mostrarAlerta('❌ Digite um email válido');
+                    return;
+                }
+            } else if (identifier.replace(/\D/g, '').length !== 11) {
+                mostrarAlerta('❌ CPF inválido: digite os 11 números');
+                return;
+            }
+            
             const btn = document.getElementById('btnSendCode');
             const originalText = btn.innerHTML;
             btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Enviando...';

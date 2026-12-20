@@ -1427,6 +1427,28 @@ router.post('/backup/solicitar', authenticateTokenLocal, async (req, res) => {
   }
 });
 
+// ----------------------------------------------------------------------------
+// Helpers da recuperação de senha
+// ----------------------------------------------------------------------------
+// Busca o usuário por email (minúsculo) ou CPF (só números, igual ao cadastro).
+async function buscarUsuarioPorIdentificador(identifier) {
+  const id = String(identifier || '').trim();
+  if (!id) return null;
+  if (id.includes('@')) return User.findOne({ email: id.toLowerCase() });
+  const cpfNumeros = id.replace(/\D/g, '');
+  if (cpfNumeros.length !== 11) return null;
+  return User.findOne({ cpf: cpfNumeros });
+}
+
+// jo***@dominio.com
+function mascararEmail(email) {
+  const [u, d] = String(email || '').split('@');
+  if (!d) return '';
+  return `${u.slice(0, 2)}${'*'.repeat(Math.max(u.length - 2, 1))}@${d}`;
+}
+
+// ============================================================================
+
 // ============================================================================
 // POST /api/auth/reset-password/request
 // ============================================================================
@@ -1434,8 +1456,18 @@ router.post('/auth/reset-password/request', limiterReset, async (req, res) => {
   try {
     const { identifier } = req.body;
 
-    if (!identifier) {
+    if (!identifier || typeof identifier !== 'string' || !identifier.trim()) {
       return res.status(400).json({ success: false, error: 'Email ou CPF é obrigatório' });
+    }
+
+    // Formato: ou é email, ou precisa ter 11 dígitos de CPF
+    const idLimpo = identifier.trim();
+    if (idLimpo.includes('@')) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(idLimpo)) {
+        return res.status(400).json({ success: false, error: 'Email inválido' });
+      }
+    } else if (idLimpo.replace(/\D/g, '').length !== 11) {
+      return res.status(400).json({ success: false, error: 'CPF inválido (deve ter 11 dígitos)' });
     }
 
     logger.info('\n📨 ===== NOVA SOLICITAÇÃO DE RECUPERAÇÃO =====');
@@ -1444,43 +1476,32 @@ router.post('/auth/reset-password/request', limiterReset, async (req, res) => {
     logger.info('🌐 IP:', req.ip);
     logger.info('==============================================\n');
 
-    let user;
-
-    if (identifier.includes('@')) {
-      user = await User.findOne({ email: identifier.toLowerCase() });
-    } else {
-      const cpfNumeros = identifier.replace(/\D/g, '');
-      user = await User.findOne({ cpf: cpfNumeros });
-    }
+    const user = await buscarUsuarioPorIdentificador(identifier);
 
     if (!user) {
-      logger.info('⚠️  Usuário não encontrado (retornando sucesso por segurança)');
-      return res.json({
-        success: true,
-        message: 'Se o email/CPF estiver cadastrado, você receberá um código de recuperação'
+      logger.info('⚠️  Recuperação: email/CPF não encontrado no sistema');
+      return res.status(404).json({
+        success: false,
+        error: 'Email ou CPF não encontrado no sistema. Confira os dados digitados.'
+      });
+    }
+
+    if (user.ativo === false) {
+      logger.info('⚠️  Recuperação: conta desativada:', user.email);
+      return res.status(403).json({
+        success: false,
+        error: 'Esta conta está desativada. Procure a coordenação/secretaria.'
       });
     }
 
     logger.info('🎯 Usuário encontrado:', user.email);
 
     const code = Math.floor(100000 + Math.random() * 900000).toString();
-    const token = jwt.sign(
-      {
-        userId: user._id,
-        code: code,
-        type: 'password_reset',
-        timestamp: Date.now()
-      },
-      process.env.JWT_SECRET,
-      { expiresIn: '15m' }
-    );
-
     logger.info('🔐 Código gerado:', code);
 
     resetCodes.set(user._id.toString(), {
       code: code,
       expiresAt: Date.now() + (15 * 60 * 1000),
-      token: token,
       attempts: 0,
       maxAttempts: 5
     });
@@ -1506,13 +1527,21 @@ router.post('/auth/reset-password/request', limiterReset, async (req, res) => {
       logger.error('⚠️ Erro ao enviar email:', emailError.message);
     }
 
+    if (!emailSent && process.env.NODE_ENV === 'production') {
+      resetCodes.delete(user._id.toString());
+      return res.status(500).json({
+        success: false,
+        error: 'Não foi possível enviar o email agora. Tente novamente em alguns minutos.'
+      });
+    }
+
     const response = {
       success: true,
       message: 'Código de recuperação enviado para seu email!',
+      expiresIn: 900,
       data: {
-        email: user.email,
-        expiresIn: 900,
-        token: token
+        email: mascararEmail(user.email),
+        expiresIn: 900
       },
       emailSent
     };
@@ -1548,14 +1577,7 @@ router.post('/auth/reset-password/verify', async (req, res) => {
 
     logger.info('🔍 VERIFICAÇÃO DE CÓDIGO para:', identifier);
 
-    let user;
-
-    if (identifier.includes('@')) {
-      user = await User.findOne({ email: identifier.toLowerCase() });
-    } else {
-      const cpfNumeros = identifier.replace(/\D/g, '');
-      user = await User.findOne({ cpf: cpfNumeros });
-    }
+    const user = await buscarUsuarioPorIdentificador(identifier);
 
     if (!user) {
       return res.status(404).json({ success: false, error: 'Usuário não encontrado' });
@@ -1655,31 +1677,32 @@ router.post('/auth/reset-password/confirm', async (req, res) => {
 
     logger.info('🔄 REDEFINIÇÃO DE SENHA para:', identifier);
 
-    let user;
-
-    if (identifier.includes('@')) {
-      user = await User.findOne({ email: identifier.toLowerCase() });
-    } else {
-      const cpfNumeros = identifier.replace(/\D/g, '');
-      user = await User.findOne({ cpf: cpfNumeros });
-    }
+    const user = await buscarUsuarioPorIdentificador(identifier);
 
     if (!user) {
       return res.status(404).json({ success: false, error: 'Usuário não encontrado' });
     }
 
-    if (token) {
-      try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        if (decoded.userId !== user._id.toString()) {
-          return res.status(400).json({ success: false, error: 'Token inválido' });
-        }
-        if (!decoded.codeVerified) {
-          return res.status(400).json({ success: false, error: 'Código não verificado' });
-        }
-      } catch (jwtError) {
-        return res.status(400).json({ success: false, error: 'Token inválido ou expirado' });
+    if (!token) {
+      return res.status(400).json({
+        success: false,
+        error: 'Verifique o código enviado ao seu email antes de redefinir a senha'
+      });
+    }
+    try {
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      if (decoded.userId !== user._id.toString() || decoded.type !== 'password_reset_confirmation') {
+        return res.status(400).json({ success: false, error: 'Token inválido' });
       }
+      if (!decoded.codeVerified) {
+        return res.status(400).json({ success: false, error: 'Código não verificado' });
+      }
+      // Token de uso único: se a senha já mudou depois que ele foi emitido, não vale mais
+      if (user.passwordChangedAt && user.passwordChangedAt.getTime() > decoded.timestamp) {
+        return res.status(400).json({ success: false, error: 'Token já utilizado. Solicite um novo código.' });
+      }
+    } catch (jwtError) {
+      return res.status(400).json({ success: false, error: 'Token inválido ou expirado' });
     }
 
     const isSamePassword = await user.comparePassword(newPassword);
