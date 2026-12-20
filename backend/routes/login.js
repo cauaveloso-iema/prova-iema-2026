@@ -1430,14 +1430,32 @@ router.post('/backup/solicitar', authenticateTokenLocal, async (req, res) => {
 // ----------------------------------------------------------------------------
 // Helpers da recuperação de senha
 // ----------------------------------------------------------------------------
-// Busca o usuário por email (minúsculo) ou CPF (só números, igual ao cadastro).
+// Busca o usuário por email ou CPF. Tenta primeiro o formato exato do cadastro
+// (email minúsculo / CPF só números, igual ao login) e, se não achar, tolera
+// diferenças de gravação: email com maiúsculas/espaços e CPF com pontos e traço.
 async function buscarUsuarioPorIdentificador(identifier) {
   const id = String(identifier || '').trim();
   if (!id) return null;
-  if (id.includes('@')) return User.findOne({ email: id.toLowerCase() });
+
+  if (id.includes('@')) {
+    const emailMin = id.toLowerCase();
+    let u = await User.findOne({ email: emailMin });
+    if (!u) {
+      const esc = emailMin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      u = await User.findOne({ email: new RegExp(`^\\s*${esc}\\s*$`, 'i') });
+    }
+    return u;
+  }
+
   const cpfNumeros = id.replace(/\D/g, '');
   if (cpfNumeros.length !== 11) return null;
-  return User.findOne({ cpf: cpfNumeros });
+  const formatado = cpfNumeros.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
+  let u = await User.findOne({ cpf: { $in: [cpfNumeros, formatado] } });
+  if (!u) {
+    // qualquer outra formatação (espaços, só pontos, etc.)
+    u = await User.findOne({ cpf: new RegExp('^\\D*' + cpfNumeros.split('').join('\\D*') + '\\D*$') });
+  }
+  return u;
 }
 
 // jo***@dominio.com
