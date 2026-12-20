@@ -1540,6 +1540,12 @@ router.post('/auth/reset-password/request', limiterReset, async (req, res) => {
 
         emailSent = emailResult.success;
         logger.info('📧 Email enviado:', emailSent ? '✅' : '❌');
+        if (!emailSent) {
+          logger.error('❌ Falha no envio do email de recuperação. Motivo:',
+            emailResult.error || emailResult.message || JSON.stringify(emailResult));
+        }
+      } else {
+        logger.error('❌ EmailService NÃO carregado no login.js (verifique services/email-service.js e o log de inicialização)');
       }
     } catch (emailError) {
       logger.error('⚠️ Erro ao enviar email:', emailError.message);
