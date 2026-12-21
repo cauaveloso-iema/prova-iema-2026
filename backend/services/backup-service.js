@@ -1647,7 +1647,7 @@ async function enviarOffsiteManual(nome) {
 }
 
 // ----------------------------------------------------------------------------
-// AGENDADOR (com "catch-up")
+// AGENDADOR (somente no horário programado)
 // ----------------------------------------------------------------------------
 let agendadorIniciado = false;
 let ultimaFalhaAuto = 0;
@@ -1681,6 +1681,14 @@ function proximoAgendamento(agora = new Date(), ultimo = null) {
   return proximo;
 }
 
+// só dispara perto do horário programado: subir o servidor (deploy/reinício) não gera backup
+function dentroDaJanela(agora = new Date()) {
+  if (CFG.frequencia === 'hourly') return agora.getMinutes() < 15;
+  const hoje = horarioDoDia(agora).getTime();
+  const ultimoHorario = agora.getTime() >= hoje ? hoje : hoje - DIA_MS;
+  return agora.getTime() - ultimoHorario < 30 * 60 * 1000;
+}
+
 async function ultimoBackupAutomatico() {
   const lista = await listarBackups();
   const a = lista.find((b) => b.tipo === 'automatico');
@@ -1693,6 +1701,8 @@ async function verificarAgendamento() {
   if (mongoose.connection.readyState !== 1) return { executou: false, motivo: 'banco offline' };
   if (jobAtivo) return { executou: false, motivo: 'operação em andamento' };
   if (Date.now() - ultimaFalhaAuto < 60 * 60 * 1000) return { executou: false, motivo: 'aguardando após falha recente' };
+
+  if (!dentroDaJanela()) return { executou: false, motivo: 'fora do horário programado' };
 
   const devido = momentoDevido();
   const ultimo = await ultimoBackupAutomatico();
@@ -1712,7 +1722,7 @@ function iniciarAgendador() {
     return;
   }
   const tick = () => verificarAgendamento().catch((e) => logger.error(`❌ [Backup] Agendador: ${e.message}`));
-  const t1 = setTimeout(tick, 60 * 1000);          // catch-up logo após subir
+  const t1 = setTimeout(tick, 60 * 1000);          // caso suba dentro do horário programado
   const t2 = setInterval(tick, 10 * 60 * 1000);    // checa a cada 10 min
   if (t1.unref) t1.unref();
   if (t2.unref) t2.unref();
@@ -1785,5 +1795,5 @@ module.exports = {
   // externo + agendador
   offsiteConfigurado, enviarOffsiteManual, iniciarAgendador, verificarAgendamento, obterStatus,
   // para testes
-  _internals: { abrirStreamTexto, linhas, momentoDevido, proximoAgendamento, CFG, BACKUP_DIR, TMP_PREFIX, resetarMigracao: () => { lixeiraMigrada = false; } }
+  _internals: { abrirStreamTexto, linhas, momentoDevido, dentroDaJanela, proximoAgendamento, CFG, BACKUP_DIR, TMP_PREFIX, resetarMigracao: () => { lixeiraMigrada = false; } }
 };
