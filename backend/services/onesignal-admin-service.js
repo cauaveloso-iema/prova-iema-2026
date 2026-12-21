@@ -59,6 +59,20 @@ class OneSignalAdminService {
         }
     }
 
+    // a API devolve no máximo 300 por chamada
+    async listarTodos() {
+        const players = [];
+        let total = 0;
+        do {
+            const r = await this.listarDispositivos(300, players.length);
+            if (!r.success) return r;
+            total = r.total;
+            if (!r.players.length) break;
+            players.push(...r.players);
+        } while (players.length < total);
+        return { success: true, players, total: players.length };
+    }
+
     // ============ BUSCAR DISPOSITIVO POR ID ============
     async buscarDispositivo(playerId) {
         try {
@@ -209,7 +223,7 @@ class OneSignalAdminService {
     async obterEstatisticas() {
         try {
             // Buscar dispositivos
-            const dispositivos = await this.listarDispositivos(1000);
+            const dispositivos = await this.listarTodos();
             
             if (!dispositivos.success) {
                 throw new Error(dispositivos.error);

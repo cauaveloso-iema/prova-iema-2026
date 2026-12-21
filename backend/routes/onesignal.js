@@ -64,6 +64,19 @@ const authenticateTokenLocal = (req, res, next) => {
  * Vincula um playerId a um usuário autenticado via token.
  * Usado pelo app nativo (Kodular) para vincular dispositivo.
  */
+// um aparelho pertence a um usuário só. updateOne evita que um cadastro
+// incompleto (validação do schema) impeça o vínculo.
+async function vincularAparelho(userId, playerId) {
+    await User.updateMany(
+        { onesignalPlayerId: playerId, _id: { $ne: userId } },
+        { $unset: { onesignalPlayerId: 1, ultimaValidacaoPush: 1 } }
+    );
+    await User.updateOne(
+        { _id: userId },
+        { $set: { onesignalPlayerId: playerId, ultimaValidacaoPush: new Date() } }
+    );
+}
+
 router.post('/vincular-kodular', async (req, res) => {
     try {
         logger.info('='.repeat(60));
@@ -96,19 +109,10 @@ router.post('/vincular-kodular', async (req, res) => {
         }
 
         // Desvincular de outro usuário se necessário
-        const outroUsuario = await User.findOne({
-            onesignalPlayerId: playerId,
-            _id: { $ne: userId }
-        });
+        const jaVinculado = user.onesignalPlayerId === playerId;
+        await vincularAparelho(user._id, playerId);
 
-        if (outroUsuario) {
-            logger.info(`   ⚠️ PlayerId já estava com ${outroUsuario.nome}. Desvinculando...`);
-            await User.findByIdAndUpdate(outroUsuario._id, {
-                $unset: { onesignalPlayerId: 1 }
-            });
-        }
-
-        if (user.onesignalPlayerId === playerId) {
+        if (jaVinculado) {
             return res.json({
                 success: true,
                 message: 'Dispositivo já estava vinculado',
@@ -123,9 +127,7 @@ router.post('/vincular-kodular', async (req, res) => {
             });
         }
 
-        user.onesignalPlayerId = playerId;
-        user.ultimaValidacaoPush = new Date();
-        await user.save();
+        
 
         logger.info(`   ✅ VÍNCULO REALIZADO: ${user.nome}`);
         logger.info('='.repeat(60));
@@ -224,21 +226,7 @@ router.post('/vincular-por-link', async (req, res) => {
             return res.status(404).json({ success: false, error: 'Usuário não encontrado' });
         }
 
-        const outroUsuario = await User.findOne({
-            onesignalPlayerId: playerId,
-            _id: { $ne: userId }
-        });
-
-        if (outroUsuario) {
-            logger.info(`   🔄 Desvinculando de ${outroUsuario.nome}`);
-            await User.findByIdAndUpdate(outroUsuario._id, {
-                $unset: { onesignalPlayerId: 1, ultimaValidacaoPush: 1 }
-            });
-        }
-
-        user.onesignalPlayerId = playerId;
-        user.ultimaValidacaoPush = new Date();
-        await user.save();
+        await vincularAparelho(user._id, playerId);
 
         logger.info(`   ✅ VÍNCULO REALIZADO: ${user.nome}`);
 
@@ -286,7 +274,10 @@ router.post('/vincular-por-link', async (req, res) => {
 router.post('/salvar-player-id', authenticateTokenLocal, async (req, res) => {
     try {
         const { playerId } = req.body;
-        await User.findByIdAndUpdate(req.userId, { onesignalPlayerId: playerId });
+        if (!playerId) {
+            return res.status(400).json({ success: false, error: 'playerId é obrigatório' });
+        }
+        await vincularAparelho(req.userId, String(playerId));
         res.json({ success: true });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
@@ -302,6 +293,9 @@ router.post('/salvar-player-id', authenticateTokenLocal, async (req, res) => {
  */
 router.post('/enviar-push', authenticateTokenLocal, async (req, res) => {
     try {
+        if (req.userRole === 'aluno') {
+            return res.status(403).json({ success: false, error: 'Acesso negado' });
+        }
         const { usuarioId, titulo, mensagem, dados = {} } = req.body;
 
         if (!usuarioId || !titulo || !mensagem) {

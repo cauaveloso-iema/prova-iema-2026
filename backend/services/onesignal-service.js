@@ -220,8 +220,8 @@ class OneSignalService {
                 app_id: this.appId,
                 headings: { en: titulo, pt: titulo },
                 contents: { en: mensagem, pt: mensagem },
-                include_player_ids: [user.onesignalPlayerId],
-                data: dadosCompletos,
+                include_player_ids: playerIds,
+                data: { ...dados, timestamp: Date.now(), origem: 'sistema_provas' },
                 
                 // 🔥 FAZ O APP ABRIR QUANDO O USUÁRIO TOCA NA NOTIFICAÇÃO
                 android_intent: 'com.iema.provas.Screen1',
