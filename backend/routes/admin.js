@@ -1352,6 +1352,100 @@ router.get('/alunos-lista', authenticateTokenLocal, isSuperAdmin, async (req, re
 });
 
 // ============================================================================
+// QR CODES — rotas leves (sem carregar imagens e fotos de todos os usuários)
+// ============================================================================
+const idsValidos = (ids, max) =>
+  (Array.isArray(ids) ? ids : []).filter(id => mongoose.isValidObjectId(id)).slice(0, max);
+
+// quem tem e quem não tem QR Code, sem as imagens
+router.get('/qrcodes/resumo', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+  try {
+    const campos = {
+      nome: 1, email: 1, role: 1, matricula: 1, turma: 1, curso: 1, periodo: 1, ativo: 1,
+      precisaAcessibilidade: 1, telefone: 1, dataNascimento: 1, qrCodeUsuarioGeradoEm: 1,
+      temQRCode: { $gt: [{ $strLenCP: { $ifNull: ['$qrCodeUsuario', ''] } }, 0] }
+    };
+    const usuarios = await User.aggregate([{ $project: campos }]);
+    usuarios.sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
+    res.json({ success: true, usuarios });
+  } catch (error) {
+    logger.error('❌ Erro no resumo de QR Codes:', error);
+    res.status(500).json({ success: false, error: 'Erro ao listar QR Codes: ' + error.message });
+  }
+});
+
+// imagens sob demanda (até 100 por chamada)
+router.post('/qrcodes/imagens', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+  try {
+    const ids = idsValidos(req.body && req.body.ids, 100);
+    const docs = await User.collection
+      .find({ _id: { $in: ids.map(id => new mongoose.Types.ObjectId(id)) } }, { projection: { qrCodeUsuario: 1 } })
+      .toArray();
+    res.json({ success: true, imagens: Object.fromEntries(docs.map(d => [String(d._id), d.qrCodeUsuario || ''])) });
+  } catch (error) {
+    logger.error('❌ Erro ao buscar imagens de QR Code:', error);
+    res.status(500).json({ success: false, error: 'Erro ao buscar QR Codes: ' + error.message });
+  }
+});
+
+// gera e GRAVA os pendentes (até 50 por chamada)
+router.post('/qrcodes/gerar-pendentes', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+  try {
+    const QRCode = require('qrcode');
+    const baseUrl = String((req.body && req.body.baseUrl) || '').replace(/\/+$/, '');
+    if (!/^https?:\/\/[^\s\/?#]+$/.test(baseUrl)) {
+      return res.status(400).json({ success: false, error: 'Endereço do sistema inválido' });
+    }
+    const paginas = {
+      aluno: id => `corrigir-prova.html?aluno=${id}`,
+      professor: id => `identificar-professor.html?id=${id}&tipo=professor`,
+      admin: id => `identificar-admin.html?id=${id}&tipo=admin`,
+      super_admin: id => `identificar-admin.html?id=${id}&tipo=admin`,
+      setor_pedagogico: id => `identificar-setor.html?id=${id}&tipo=setor`
+    };
+    const semQR = { $in: [null, ''] };
+    const usuarios = await User.find({ _id: { $in: idsValidos(req.body.ids, 50) }, qrCodeUsuario: semQR })
+      .select('role').lean();
+
+    let gerados = 0;
+    const falhas = [];
+    for (const u of usuarios) {
+      try {
+        const pagina = paginas[u.role] || (id => `identificar-usuario.html?id=${id}&tipo=usuario`);
+        const imagem = await QRCode.toDataURL(`${baseUrl}/${pagina(u._id)}`, { width: 300, margin: 2 });
+        const r = await User.collection.updateOne(
+          { _id: u._id },
+          { $set: { qrCodeUsuario: imagem, qrCodeUsuarioGeradoEm: new Date() } }
+        );
+        if (!r.matchedCount) throw new Error('usuário não encontrado');
+        gerados++;
+      } catch (e) {
+        falhas.push({ id: String(u._id), erro: e.message });
+        logger.error(`❌ QR Code de ${u._id}: ${e.message}`);
+      }
+    }
+    res.json({ success: true, gerados, falhas });
+  } catch (error) {
+    logger.error('❌ Erro ao gerar QR Codes:', error);
+    res.status(500).json({ success: false, error: 'Erro ao gerar QR Codes: ' + error.message });
+  }
+});
+
+router.delete('/qrcodes/:id', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, error: 'ID inválido' });
+    const r = await User.collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(req.params.id) },
+      { $unset: { qrCodeUsuario: '', qrCodeUsuarioGeradoEm: '', qrCodeUsuarioTipo: '' } }
+    );
+    if (!r.matchedCount) return res.status(404).json({ success: false, error: 'Usuário não encontrado' });
+    res.json({ success: true });
+  } catch (error) {
+    res.status(500).json({ success: false, error: 'Erro ao excluir QR Code: ' + error.message });
+  }
+});
+
+// ============================================================================
 // USUÁRIOS — LISTAR / CRIAR
 // ============================================================================
 

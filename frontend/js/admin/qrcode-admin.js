@@ -5,6 +5,9 @@
 
 (function () {
     'use strict';
+
+    // imagem transparente enquanto o QR Code carrega
+    const QR_VAZIO = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     
     const QRCodeAdminModule = {
 
@@ -26,22 +29,13 @@
             `;
 
             try {
-                const token = localStorage.getItem('auth_token');
-                
-                const response = await fetch('/api/admin/usuarios?limit=1000', {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-                
-                const data = await response.json();
-                
-                if (!data.success) {
-                    throw new Error(data.error || 'Erro ao carregar usuários');
-                }
+                const data = await this._qrApi('/qrcodes/resumo');
+                this._qrImagens = new Map();
                 
                 this.todosUsuarios = data.usuarios || [];
                 
                 this.qrCodesUsuarios = this.todosUsuarios
-                    .filter(u => u.qrCodeUsuario)
+                    .filter(u => u.temQRCode)
                     .map(u => ({
                         _id: u._id,
                         nome: u.nome,
@@ -51,7 +45,7 @@
                         turma: u.turma,
                         curso: u.curso,
                         periodo: u.periodo,
-                        qrCodeDataUrl: u.qrCodeUsuario,
+                        qrCodeDataUrl: '',
                         qrCodeGeradoEm: u.qrCodeUsuarioGeradoEm,
                         ativo: u.ativo,
                         precisaAcessibilidade: u.precisaAcessibilidade,
@@ -59,7 +53,7 @@
                         dataNascimento: u.dataNascimento
                     }));
                 
-                this.usuariosSemQR = this.todosUsuarios.filter(u => !u.qrCodeUsuario);
+                this.usuariosSemQR = this.todosUsuarios.filter(u => !u.temQRCode);
                 this.qrCodesFiltrados = [...this.qrCodesUsuarios];
                 this.paginaAtualQR = 1;
                 this.itensPorPaginaQR = 20;
@@ -97,6 +91,32 @@
             } catch (error) {
                 console.error('❌ Erro:', error);
                 contentArea.innerHTML = this.renderQRCodeError(error.message);
+            }
+        },
+
+        // ============ API E IMAGENS SOB DEMANDA ============
+        async _qrApi(caminho, opcoes = {}) {
+            const response = await fetch(`/api/admin${caminho}`, {
+                ...opcoes,
+                headers: {
+                    'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
+                    'Content-Type': 'application/json'
+                }
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.success) throw new Error(data.error || `Erro ${response.status}`);
+            return data;
+        },
+
+        // busca só as imagens que ainda faltam, em lotes de 100
+        async _carregarImagensQR(lista) {
+            const faltando = lista.filter(u => !u.qrCodeDataUrl);
+            for (let i = 0; i < faltando.length; i += 100) {
+                const lote = faltando.slice(i, i + 100);
+                const { imagens } = await this._qrApi('/qrcodes/imagens', {
+                    method: 'POST', body: JSON.stringify({ ids: lote.map(u => u._id) })
+                });
+                lote.forEach(u => { u.qrCodeDataUrl = imagens[u._id] || ''; });
             }
         },
 
@@ -2241,8 +2261,7 @@
                 const matchAcessibilidade = acessibilidade === 'todos' || (acessibilidade === 'sim' && usuario.precisaAcessibilidade === true) || (acessibilidade === 'nao' && usuario.precisaAcessibilidade !== true);
                 return matchSearch && matchRole && matchTurma && matchStatus && matchAcessibilidade;
             });
-            this.paginaAtualQR = 1;
-            this.renderizarQRCodeManagement();
+            this.ordenarQRCodes();
             const badge = document.getElementById('resultadosBadgeQR');
             if (badge) badge.textContent = `${this.qrCodesFiltrados.length} resultados`;
         },
@@ -2350,7 +2369,7 @@
                         gridHtml += `
                             <div class="qrcode-card">
                                 <div class="card-badge ${roleClass}">${this.getRoleLabelQR(usuario.role)}</div>
-                                <div class="qrcode-preview"><img src="${usuario.qrCodeDataUrl}" alt="QR Code"></div>
+                                <div class="qrcode-preview"><img src="${usuario.qrCodeDataUrl || QR_VAZIO}" alt="QR Code"></div>
                                 <div class="qrcode-info">
                                     <div class="usuario-nome">${this.escapeHtml(usuario.nome)}</div>
                                     <div class="usuario-detalhes"><i class="fas fa-envelope"></i> ${usuario.email || 'Sem email'}</div>
@@ -2361,7 +2380,7 @@
                                     <button class="card-action-btn btn-view-qr" onclick="admin.visualizarQRCodeModal('${usuario._id}')"><i class="fas fa-eye"></i> Ver</button>
                                     <button class="card-action-btn btn-download-qr" onclick="admin.baixarQRCodeUsuario('${usuario._id}')"><i class="fas fa-download"></i> QR</button>
                                     <button class="card-action-btn btn-cartao-qr" onclick="admin.baixarQRCodeCartao('${usuario._id}')"><i class="fas fa-id-card"></i> Cartão</button>
-                                    <button class="card-action-btn btn-delete-qr" onclick="admin.excluirQRCodeUsuario('${usuario._id}', '${this.escapeHtml(usuario.nome)}')"><i class="fas fa-trash"></i></button>
+                                    <button class="card-action-btn btn-delete-qr" onclick="admin.excluirQRCodeUsuario('${usuario._id}')"><i class="fas fa-trash"></i></button>
                                 </div>
                             </div>
                         `;
@@ -2384,7 +2403,7 @@
                         listHtml += `
                             <div class="list-item-qr">
                                 <div class="qrcode-preview-list">
-                                    <img src="${usuario.qrCodeDataUrl}" style="width: 60px; height: 60px; border-radius: 8px; border: 1px solid #e5e7eb;">
+                                    <img src="${usuario.qrCodeDataUrl || QR_VAZIO}" style="width: 60px; height: 60px; border-radius: 8px; border: 1px solid #e5e7eb;">
                                 </div>
                                 <div class="list-item-info">
                                     <div><strong>${this.escapeHtml(usuario.nome)}</strong> <span class="role-badge ${roleClass}" style="padding: 2px 8px; border-radius: 12px; font-size: 10px;">${this.getRoleLabelQR(usuario.role)}</span></div>
@@ -2395,7 +2414,7 @@
                                     <button class="btn-icon" onclick="admin.visualizarQRCodeModal('${usuario._id}')" title="Ver QR Code"><i class="fas fa-eye"></i></button>
                                     <button class="btn-icon" onclick="admin.baixarQRCodeUsuario('${usuario._id}')" title="Baixar QR Code"><i class="fas fa-download"></i></button>
                                     <button class="btn-icon" onclick="admin.baixarQRCodeCartao('${usuario._id}')" title="Baixar Cartão"><i class="fas fa-id-card"></i></button>
-                                    <button class="btn-icon danger" onclick="admin.excluirQRCodeUsuario('${usuario._id}', '${this.escapeHtml(usuario.nome)}')" title="Excluir"><i class="fas fa-trash"></i></button>
+                                    <button class="btn-icon danger" onclick="admin.excluirQRCodeUsuario('${usuario._id}')" title="Excluir"><i class="fas fa-trash"></i></button>
                                 </div>
                             </div>
                         `;
@@ -2430,7 +2449,7 @@
                                         <button class="btn-icon" onclick="admin.visualizarQRCodeModal('${usuario._id}')" title="Ver"><i class="fas fa-eye"></i></button>
                                         <button class="btn-icon" onclick="admin.baixarQRCodeUsuario('${usuario._id}')" title="Baixar QR"><i class="fas fa-download"></i></button>
                                         <button class="btn-icon" onclick="admin.baixarQRCodeCartao('${usuario._id}')" title="Cartão"><i class="fas fa-id-card"></i></button>
-                                        <button class="btn-icon danger" onclick="admin.excluirQRCodeUsuario('${usuario._id}', '${this.escapeHtml(usuario.nome)}')" title="Excluir"><i class="fas fa-trash"></i></button>
+                                        <button class="btn-icon danger" onclick="admin.excluirQRCodeUsuario('${usuario._id}')" title="Excluir"><i class="fas fa-trash"></i></button>
                                     </div>
                                 </td>
                             </tr>
@@ -2441,6 +2460,18 @@
             }
             
             this.atualizarPaginacaoQR();
+
+            // completa as imagens da página visível e redesenha
+            const semImagem = paginaItens.filter(u => !u.qrCodeDataUrl && !u._qrPedido);
+            if (semImagem.length) {
+                semImagem.forEach(u => { u._qrPedido = true; });
+                this._carregarImagensQR(semImagem)
+                    .then(() => this.renderizarQRCodeManagement())
+                    .catch(e => {
+                        semImagem.forEach(u => { u._qrPedido = false; });
+                        this.showToast('❌ ' + e.message, 'error');
+                    });
+            }
         },
 
         // ============ OUTRAS FUNÇÕES ============
@@ -2458,91 +2489,30 @@
             
             if (!confirmar) return;
             
-            this.showToast(`🔄 Gerando QR Codes para ${this.usuariosSemQR.length} usuários...`, 'info');
-            
+            if (this._gerandoQR) return;
+            this._gerandoQR = true;
+
+            const ids = this.usuariosSemQR.map(u => u._id);
             let sucessos = 0;
-            let erros = 0;
-            
-            for (const usuario of this.usuariosSemQR) {
-                try {
-                    const token = localStorage.getItem('auth_token');
-                    
-                    // Detectar ambiente
-                    const IS_LOCALHOST = window.location.hostname === 'localhost' || 
-                                        window.location.hostname === '127.0.0.1';
-                    const BASE_URL = IS_LOCALHOST ? 'http://localhost:3000' : window.location.origin;
-                    
-                    // 🔥 CONSTRUIR A URL BASEADA NO PERFIL
-                    let usuarioUrl;
-                    switch(usuario.role) {
-                        case 'aluno':
-                            usuarioUrl = `${BASE_URL}/corrigir-prova.html?aluno=${usuario._id}`;
-                            break;
-                        case 'professor':
-                            usuarioUrl = `${BASE_URL}/identificar-professor.html?id=${usuario._id}&tipo=professor`;
-                            break;
-                        case 'admin':
-                        case 'super_admin':
-                            usuarioUrl = `${BASE_URL}/identificar-admin.html?id=${usuario._id}&tipo=admin`;
-                            break;
-                        case 'setor_pedagogico':
-                            usuarioUrl = `${BASE_URL}/identificar-setor.html?id=${usuario._id}&tipo=setor`;
-                            break;
-                        default:
-                            usuarioUrl = `${BASE_URL}/identificar-usuario.html?id=${usuario._id}&tipo=usuario`;
-                    }
-                    
-                    console.log(`📱 Gerando QR Code para ${usuario.nome}: ${usuarioUrl}`);
-                    
-                    // 🔥 CHAMAR A ROTA EXISTENTE COM saveToUser=true
-                    const response = await fetch(`/api/qrcode/gerar`, { 
-                        method: 'POST', 
-                        headers: { 
-                            'Authorization': `Bearer ${token}`,
-                            'Content-Type': 'application/json'
-                        },
-                        body: JSON.stringify({ 
-                            url: usuarioUrl,
-                            userId: usuario._id,
-                            saveToUser: true  // 🔥 DIZ PARA SALVAR NO BANCO
-                        })
+            let falhas = 0;
+            try {
+                for (let i = 0; i < ids.length; i += 25) {
+                    this.showToast(`🔄 Gerando QR Codes: ${i} de ${ids.length}...`, 'info');
+                    const r = await this._qrApi('/qrcodes/gerar-pendentes', {
+                        method: 'POST',
+                        body: JSON.stringify({ ids: ids.slice(i, i + 25), baseUrl: window.location.origin })
                     });
-                    
-                    const data = await response.json();
-                    
-                    if (data.success) {
-                        // Adicionar à lista local
-                        this.qrCodesUsuarios.push({
-                            _id: usuario._id,
-                            nome: usuario.nome,
-                            email: usuario.email,
-                            role: usuario.role,
-                            matricula: usuario.matricula,
-                            turma: usuario.turma,
-                            qrCodeDataUrl: data.qrCode,
-                            qrCodeGeradoEm: new Date().toISOString(),
-                            ativo: usuario.ativo,
-                            precisaAcessibilidade: usuario.precisaAcessibilidade
-                        });
-                        sucessos++;
-                        console.log(`✅ QR Code gerado e SALVO para ${usuario.nome}`);
-                    } else {
-                        console.error(`❌ Erro ao gerar QR para ${usuario.nome}:`, data.error);
-                        erros++;
-                    }
-                } catch (error) {
-                    console.error(`❌ Erro ao gerar QR para ${usuario.nome}:`, error);
-                    erros++;
+                    sucessos += r.gerados;
+                    falhas += r.falhas.length;
                 }
-                
-                await new Promise(resolve => setTimeout(resolve, 100));
+                this.showToast(`✅ ${sucessos} QR Codes salvos, ${falhas} falhas`, falhas ? 'error' : 'success');
+            } catch (error) {
+                this.showToast(`❌ Parou após ${sucessos} QR Codes: ${error.message}`, 'error');
+            } finally {
+                this._gerandoQR = false;
             }
-            
-            this.usuariosSemQR = this.usuariosSemQR.filter(u => !this.qrCodesUsuarios.some(q => q._id === u._id));
-            this.qrCodesFiltrados = [...this.qrCodesUsuarios];
-            this.renderizarQRCodeManagement();
-            
-            this.showToast(`✅ ${sucessos} QR Codes gerados, ${erros} erros`, sucessos > 0 ? 'success' : 'error');
+            // relê do banco: a tela mostra só o que foi realmente gravado
+            await this.loadQRCodeManagement();
         },
 
         baixarQRCodeUsuario(usuarioId) {
@@ -2555,17 +2525,16 @@
             this.showToast(`✅ QR Code de ${usuario.nome} baixado!`, 'success');
         },
 
-        async excluirQRCodeUsuario(usuarioId, usuarioNome) {
-            const confirmar = await this.confirmar('Excluir QR Code', `Tem certeza que deseja excluir o QR Code de <strong>${usuarioNome}</strong>?`);
+        async excluirQRCodeUsuario(usuarioId) {
+            const usuario = this.qrCodesUsuarios.find(u => u._id === usuarioId);
+            if (!usuario) return;
+            const nome = this.escapeHtml(usuario.nome);
+            const confirmar = await this.confirmar('Excluir QR Code', `Tem certeza que deseja excluir o QR Code de <strong>${nome}</strong>?`);
             if (!confirmar) return;
             try {
-                const token = localStorage.getItem('auth_token');
-                await fetch(`/api/admin/usuarios/${usuarioId}/qrcode`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } });
-                const index = this.qrCodesUsuarios.findIndex(u => u._id === usuarioId);
-                if (index !== -1) this.qrCodesUsuarios.splice(index, 1);
-                this.qrCodesFiltrados = [...this.qrCodesUsuarios];
-                this.renderizarQRCodeManagement();
-                this.showToast(`✅ QR Code de ${usuarioNome} excluído!`, 'success');
+                await this._qrApi(`/qrcodes/${usuarioId}`, { method: 'DELETE' });
+                this.showToast(`✅ QR Code de ${usuario.nome} excluído!`, 'success');
+                await this.loadQRCodeManagement();
             } catch (error) { this.showToast('❌ ' + error.message, 'error'); }
         },
 
@@ -2608,6 +2577,34 @@
             return `<div style="text-align: center; padding: 60px;"><i class="fas fa-exclamation-triangle" style="font-size: 48px; color: #dc3545;"></i><h2>Erro</h2><p>${mensagem}</p><button onclick="admin.loadQRCodeManagement()" class="btn-primary">Tentar novamente</button></div>`;
         }
     };
+    // Antes de imprimir/exportar/visualizar, carrega as imagens que faltam
+    const comImagens = (nome, selecionar) => {
+        const original = QRCodeAdminModule[nome];
+        QRCodeAdminModule[nome] = async function (arg) {
+            const lista = selecionar.call(this, arg);
+            if (lista.some(u => !u.qrCodeDataUrl)) {
+                try {
+                    this.showToast('⏳ Carregando QR Codes...', 'info');
+                    await this._carregarImagensQR(lista);
+                } catch (error) {
+                    this.showToast('❌ ' + error.message, 'error');
+                    return;
+                }
+                // novo clique para o navegador não bloquear a janela de impressão
+                if (lista.length > 1 && !await this.confirmar('QR Codes prontos', `${lista.length} QR Codes carregados. Continuar?`)) return;
+            }
+            return original.call(this, arg);
+        };
+    };
+    ['gerarPDFApenasQRCodes', 'gerarPDFCartoes', 'exportarZIPCartoes', 'exportarZIPApenasQRCodes',
+        'baixarTodosQRCodesCartao', 'baixarFiltradosCartao']
+        .forEach(nome => comImagens(nome, function () { return this.qrCodesFiltrados; }));
+    comImagens('baixarCartoesPorTurma', function (turma) {
+        return this.qrCodesFiltrados.filter(u => u.turma === turma && u.role === 'aluno');
+    });
+    ['baixarQRCodeUsuario', 'baixarQRCodeCartao', 'visualizarQRCodeModal']
+        .forEach(nome => comImagens(nome, function (id) { return this.qrCodesUsuarios.filter(u => u._id === id); }));
+
         // Mescla os métodos no objeto admin já existente
     if (typeof window.admin !== 'undefined') {
         Object.assign(window.admin, QRCodeAdminModule);
