@@ -66,7 +66,7 @@
                         <i class="fas fa-user-graduate"></i>
                     </div>
                     <img id="fotoPerfilImg" class="foto-perfil" style="display: none;" alt="Foto de perfil">
-                    <button class="btn-edit-foto" id="btnEditFoto" onclick="solicitarFotoAoSite()">
+                    <button class="btn-edit-foto" id="btnEditFoto" onclick="abrirSeletorFoto()">
                         <i class="fas fa-camera"></i>
                     </button>
                     <button class="btn-remove-foto" id="btnRemoveFoto" style="display: none;" onclick="removerFotoPerfil()">
@@ -298,7 +298,7 @@
         </div>
     </div>
 
-    <input type="file" id="inputFoto" accept="image/*" style="display: none;" onchange="uploadFotoPerfil(this.files[0])">
+    <input type="file" id="inputFoto" accept="image/*" style="display: none;" onchange="const f = this.files[0]; this.value = ''; uploadFotoPerfil(f)">
 
     <!-- CARTÃO PARA IMPRESSÃO -->
     <div id="cartaoParaImpressao" style="position: fixed; top: -9999px; left: -9999px; width: 400px; background: white; border-radius: 16px; font-family: 'Segoe UI', sans-serif; z-index: -1;">
@@ -378,13 +378,23 @@
         // ============================================
         // PONTE KODULAR
         // ============================================
-        function solicitarFotoAoSite() {
-            if (window.AppInventor && window.AppInventor.setWebViewString) {
-                window.AppInventor.setWebViewString("ABRIR_GALERIA");
-            } else {
-                document.getElementById('inputFoto').click();
-            }
+        // Abre o seletor de foto uma única vez por toque. No app (WebView), pedir o seletor
+        // duas vezes antes de o primeiro terminar causa "Duplicate showFileChooser result".
+        let seletorFotoAberto = false;
+        function abrirSeletorFoto() {
+            if (seletorFotoAberto) return;
+            seletorFotoAberto = true;
+            // libera de novo se o usuário cancelar (o navegador avisa) ou após alguns segundos
+            const input = document.getElementById('inputFoto');
+            const liberar = () => { seletorFotoAberto = false; };
+            input.addEventListener('cancel', liberar, { once: true });
+            window.addEventListener('focus', () => setTimeout(liberar, 600), { once: true });
+            setTimeout(liberar, 4000);
+            input.value = '';
+            input.click();
         }
+        // nome antigo, caso alguma versão do app ainda chame
+        function solicitarFotoAoSite() { abrirSeletorFoto(); }
 
         function receberFotoDoApp(base64Image) {
             if (!base64Image) return;
