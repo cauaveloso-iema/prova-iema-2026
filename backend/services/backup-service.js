@@ -294,7 +294,7 @@ function criarCifrador(senha) {
 }
 
 async function abrirStreamTexto(nome) {
-  const p = caminho(nome);
+  const p = await garantirLocal(nome);
   let st;
   try {
     st = await fsp.stat(p);
@@ -518,27 +518,33 @@ function descreverFormato(nome) {
 
 async function listarBackups() {
   await fsp.mkdir(BACKUP_DIR, { recursive: true });
-  const nomes = (await fsp.readdir(BACKUP_DIR)).filter(validarNome);
+  const locais = new Set((await fsp.readdir(BACKUP_DIR)).filter(validarNome));
+  const remotos = await listarRemotos();
   const itens = [];
-  for (const nome of nomes) {
+  for (const nome of new Set([...locais, ...remotos.keys()])) {
     try {
-      const p = caminho(nome);
-      const st = await fsp.stat(p);
+      const local = locais.has(nome);
+      const remoto = remotos.get(nome);
+      const st = local ? await fsp.stat(caminho(nome)) : null;
+      if (!local && remoto.temMeta) await baixarMeta(nome);
       const meta = await lerMeta(nome);
       const formato = descreverFormato(nome);
+      const tamanho = st ? st.size : remoto.tamanho;
+      const naNuvem = !!remoto || (!ultimoErroRemoto && !offsiteConfigurado() && !!(meta && meta.offsite && meta.offsite.enviadoEm));
       itens.push({
         nome,
-        tamanho: formatarMB(st.size),
-        tamanhoBytes: st.size,
-        data: (meta && meta.criadoEm) || st.mtime.toISOString(),
-        tipo: (meta && meta.tipo) || 'manual',
+        tamanho: formatarMB(tamanho),
+        tamanhoBytes: tamanho,
+        data: (meta && meta.criadoEm) || (st ? st.mtime : remoto.modificado).toISOString(),
+        tipo: (meta && meta.tipo) || (nome.match(/_(automatico|manual|pre-restauracao|pre-exclusao)\./) || [])[1] || 'manual',
         formato,
         criptografado: nome.endsWith('.enc'),
         totalColecoes: meta ? meta.totalColecoes : null,
         totalDocumentos: meta ? meta.totalDocumentos : null,
         comChecksum: !!(meta && meta.sha256),
-        offsite: !!(meta && meta.offsite && meta.offsite.enviadoEm),
-        offsiteErro: meta && meta.offsite && meta.offsite.erro ? meta.offsite.erro : null,
+        local,
+        offsite: naNuvem,
+        offsiteErro: !naNuvem && meta && meta.offsite && meta.offsite.erro ? meta.offsite.erro : null,
         restauravel: formato === 'v2'
       });
     } catch (_) { /* arquivo sumiu durante a listagem */ }
@@ -549,8 +555,15 @@ async function listarBackups() {
 
 async function excluirBackup(nome) {
   const p = caminho(nome);
-  if (!(await existe(p))) throw erro('Arquivo de backup não encontrado', 404);
-  await fsp.unlink(p);
+  const local = await existe(p);
+  let remoto = false;
+  if (offsiteConfigurado()) {
+    remoto = (await listarRemotos(true)).has(nome);
+    if (ultimoErroRemoto) throw erro(`Não foi possível acessar a nuvem: ${ultimoErroRemoto}`, 502);
+  }
+  if (!local && !remoto) throw erro('Arquivo de backup não encontrado', 404);
+  if (remoto) await excluirRemoto(nome);
+  if (local) await fsp.unlink(p);
   await fsp.unlink(p + '.meta.json').catch(() => {});
 }
 
@@ -601,8 +614,7 @@ async function aplicarRetencao() {
 // VALIDAR BACKUP (checksum + estrutura + contagens). Não toca no banco.
 // ----------------------------------------------------------------------------
 async function validarBackup(nome) {
-  const p = caminho(nome);
-  if (!(await existe(p))) throw erro('Arquivo de backup não encontrado', 404);
+  const p = await garantirLocal(nome);
 
   if (descreverFormato(nome) === 'legado') {
     return {
@@ -1498,17 +1510,13 @@ function offsiteDestino(nome) {
   return `${process.env.BACKUP_S3_BUCKET}/${prefixo}${nome}`;
 }
 
-async function enviarOffsite(nome) {
-  if (!offsiteConfigurado()) throw erro('Armazenamento externo não configurado (BACKUP_S3_*)', 400);
+function clienteS3() {
   let S3;
   try {
     S3 = require('@aws-sdk/client-s3');
   } catch (_) {
     throw erro('Pacote "@aws-sdk/client-s3" não instalado. Rode: npm install @aws-sdk/client-s3', 500);
   }
-  const p = caminho(nome);
-  if (!(await existe(p))) throw erro('Arquivo de backup não encontrado', 404);
-
   const endpoint = process.env.BACKUP_S3_ENDPOINT || undefined;
   const client = new S3.S3Client({
     region: process.env.BACKUP_S3_REGION || 'auto',
@@ -1519,6 +1527,100 @@ async function enviarOffsite(nome) {
       secretAccessKey: process.env.BACKUP_S3_SECRET_ACCESS_KEY
     }
   });
+  return { S3, client };
+}
+
+const chaveRemota = (arquivo) => (process.env.BACKUP_S3_PREFIX || 'backups/') + arquivo;
+
+let cacheRemoto = null; // { em, mapa }
+let ultimoErroRemoto = null;
+
+// nome -> { tamanho, modificado, temMeta }. Se a nuvem falhar, a tela segue com os locais.
+async function listarRemotos(forcar = false) {
+  if (!offsiteConfigurado()) return new Map();
+  if (!forcar && cacheRemoto && Date.now() - cacheRemoto.em < 30 * 1000) return cacheRemoto.mapa;
+  try {
+    const { S3, client } = clienteS3();
+    const prefixo = chaveRemota('');
+    const objetos = new Map();
+    let ContinuationToken;
+    do {
+      const r = await client.send(new S3.ListObjectsV2Command({
+        Bucket: process.env.BACKUP_S3_BUCKET, Prefix: prefixo, ContinuationToken
+      }));
+      for (const o of r.Contents || []) objetos.set(o.Key.slice(prefixo.length), o);
+      ContinuationToken = r.IsTruncated ? r.NextContinuationToken : undefined;
+    } while (ContinuationToken);
+
+    const mapa = new Map();
+    for (const [nome, o] of objetos) {
+      if (!validarNome(nome)) continue;
+      mapa.set(nome, { tamanho: o.Size, modificado: new Date(o.LastModified), temMeta: objetos.has(nome + '.meta.json') });
+    }
+    cacheRemoto = { em: Date.now(), mapa };
+    ultimoErroRemoto = null;
+    return mapa;
+  } catch (e) {
+    ultimoErroRemoto = e.message;
+    logger.error(`❌ [Backup] Falha ao listar a nuvem: ${e.message}`);
+    return new Map();
+  }
+}
+
+// grava em arquivo temporário e só renomeia quando o download termina
+async function baixarObjeto(arquivo, destino) {
+  const { S3, client } = clienteS3();
+  const tmp = `${destino}.${crypto.randomUUID()}.tmp`;
+  try {
+    const r = await client.send(new S3.GetObjectCommand({
+      Bucket: process.env.BACKUP_S3_BUCKET, Key: chaveRemota(arquivo)
+    }));
+    await pipeline(r.Body, fs.createWriteStream(tmp, { mode: 0o600 }));
+    await fsp.rename(tmp, destino);
+  } catch (e) {
+    await fsp.unlink(tmp).catch(() => {});
+    throw e;
+  }
+}
+
+async function baixarMeta(nome) {
+  const p = caminho(nome) + '.meta.json';
+  if (await existe(p)) return;
+  await baixarObjeto(nome + '.meta.json', p).catch((e) => logger.warn(`⚠️ [Backup] Sem metadados de ${nome}: ${e.message}`));
+}
+
+// devolve o caminho local, baixando da nuvem se o arquivo não estiver no disco
+async function garantirLocal(nome) {
+  const p = caminho(nome);
+  if (await existe(p)) return p;
+  if (!offsiteConfigurado()) throw erro('Arquivo de backup não encontrado', 404);
+  await fsp.mkdir(BACKUP_DIR, { recursive: true });
+  try {
+    await baixarObjeto(nome, p);
+  } catch (e) {
+    if (e.name === 'NoSuchKey') throw erro('Arquivo de backup não encontrado', 404);
+    throw erro(`Falha ao baixar o backup da nuvem: ${e.message}`, 502);
+  }
+  await baixarMeta(nome);
+  return p;
+}
+
+async function excluirRemoto(nome) {
+  const { S3, client } = clienteS3();
+  for (const arquivo of [nome, nome + '.meta.json']) {
+    await client.send(new S3.DeleteObjectCommand({
+      Bucket: process.env.BACKUP_S3_BUCKET, Key: chaveRemota(arquivo)
+    }));
+  }
+  cacheRemoto = null;
+}
+
+async function enviarOffsite(nome) {
+  if (!offsiteConfigurado()) throw erro('Armazenamento externo não configurado (BACKUP_S3_*)', 400);
+  const { S3, client } = clienteS3();
+  const p = caminho(nome);
+  if (!(await existe(p))) throw erro('Arquivo de backup não encontrado', 404);
+
   const prefixo = process.env.BACKUP_S3_PREFIX || 'backups/';
   const enviar = async (arquivo, chave) => {
     const st = await fsp.stat(arquivo);
@@ -1531,6 +1633,7 @@ async function enviarOffsite(nome) {
   };
   await enviar(p, prefixo + nome);
   if (await existe(p + '.meta.json')) await enviar(p + '.meta.json', prefixo + nome + '.meta.json');
+  cacheRemoto = null;
   logger.info(`☁️ [Backup] Cópia externa enviada: ${offsiteDestino(nome)}`);
 }
 
@@ -1635,7 +1738,10 @@ async function obterStatus() {
   } else if (!offsiteConfigurado()) {
     alertas.push({ nivel: 'aviso', texto: 'Sem cópia externa configurada: se o servidor for recriado ou o disco perdido, os backups locais se perdem junto. Configure BACKUP_S3_* ou baixe cópias periodicamente.' });
   }
-  if (process.env.RENDER && !process.env.BACKUP_DIR) {
+  if (ultimoErroRemoto) {
+    alertas.push({ nivel: 'erro', texto: `Não foi possível listar os backups da nuvem: ${ultimoErroRemoto}` });
+  }
+  if (process.env.RENDER && !process.env.BACKUP_DIR && !enviarParaNuvem()) {
     alertas.push({ nivel: 'aviso', texto: 'Hospedagem Render detectada sem disco persistente: a pasta de backups é apagada a cada deploy/reinício. Use cópia externa ou um Persistent Disk (BACKUP_DIR).' });
   }
   if (!chaveCripto()) {
@@ -1666,7 +1772,7 @@ async function obterStatus() {
 
 module.exports = {
   // arquivos
-  listarBackups, criarBackup, excluirBackup, validarBackup, aplicarRetencao, caminho, validarNome,
+  listarBackups, garantirLocal, criarBackup, excluirBackup, validarBackup, aplicarRetencao, caminho, validarNome,
   // restauração
   restaurarBackup, restaurarRegistro, buscarRegistrosNoBackup, listarColecoesDoBackup,
   // lixeira

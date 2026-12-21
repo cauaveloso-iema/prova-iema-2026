@@ -209,14 +209,8 @@ router.post('/restaurar-registro', CRITICO, rota(async (req, res) => {
 // ----------------------------------------------------------------------------
 router.get('/download/:arquivo', CRITICO, rota(async (req, res) => {
   const { arquivo } = req.params;
-  const p = svc.caminho(arquivo);
-
-  let st;
-  try {
-    st = await fs.promises.stat(p);
-  } catch (_) {
-    return res.status(404).json({ success: false, error: 'Arquivo de backup não encontrado' });
-  }
+  const p = await svc.garantirLocal(arquivo); // baixa da nuvem se preciso
+  const st = await fs.promises.stat(p);
 
   logger.info(`📥 [Backup] Download de ${arquivo} por ${req.userId}`);
   res.setHeader('Content-Type', arquivo.endsWith('.enc') ? 'application/octet-stream' : 'application/gzip');
