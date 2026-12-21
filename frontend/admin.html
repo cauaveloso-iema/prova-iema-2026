@@ -820,7 +820,7 @@
                 const topBarImg = document.getElementById('topBarAvatarImg');
                 const topBarIcon = document.getElementById('topBarAvatarIcon');
 
-                const temFoto = mainPhoto && mainPhoto.src && mainPhoto.style.display !== 'none' && mainPhoto.src.indexOf('data:') === 0;
+                const temFoto = mainPhoto && mainPhoto.getAttribute('src') && mainPhoto.style.display !== 'none';
 
                 if (temFoto) {
                     if (dropdownAvatar) {
@@ -842,6 +842,7 @@
                     if (topBarImg) topBarImg.style.display = 'none';
                     if (topBarIcon) {
                         topBarIcon.style.display = 'block';
+                        topBarIcon.className = ''; // tira o ícone para não sobrepor as iniciais
                         topBarIcon.textContent = iniciais;
                     }
                 }
@@ -850,6 +851,14 @@
             setTimeout(syncAvatarPhoto, 300);
             setTimeout(syncAvatarPhoto, 1000);
             setTimeout(syncAvatarPhoto, 2000);
+
+            // Atualiza o topo sempre que a foto da barra lateral mudar
+            const sidebarAvatar = document.getElementById('adminAvatar');
+            if (sidebarAvatar) {
+                new MutationObserver(syncAvatarPhoto).observe(sidebarAvatar, {
+                    subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'style']
+                });
+            }
 
             avatarBtn.addEventListener('click', function(e) {
                 e.preventDefault();
@@ -880,8 +889,6 @@
             initAvatarDropdown();
         }
 
-        setTimeout(initAvatarDropdown, 1000);
-        setTimeout(initAvatarDropdown, 3000);
     })();
     </script>
 
