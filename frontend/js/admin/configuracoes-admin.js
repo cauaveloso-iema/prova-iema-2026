@@ -792,7 +792,7 @@
                 if (senha) senha.value = config.email.senha || '';
                 
                 const remetente = document.getElementById('config_email_remetente');
-                if (remetente) remetente.value = config.email.remetente || 'naoresponder@iemasaoluiscentro.net';
+                if (remetente) remetente.value = config.email.remetente || '';
                 
                 const nome = document.getElementById('config_email_nome');
                 if (nome) nome.value = config.email.nomeRemetente || 'EducaPleno';
@@ -2370,8 +2370,8 @@
                         <div class="form-group">
                             <label>Remetente</label>
                             <input type="email" id="config_email_remetente" class="form-control" 
-                                value="${config.email?.remetente || 'naoresponder@iemasaoluiscentro.net'}" 
-                                placeholder="naoresponder@seudominio.com">
+                                value="${config.email?.remetente || ''}" 
+                                placeholder="nao-responder@educapleno.com (precisa ser de um domínio verificado no Resend)">
                         </div>
                         
                         <div class="form-group">
@@ -2807,7 +2807,7 @@
                 seguranca: 'tls',
                 usuario: '',
                 senha: '',
-                remetente: 'naoresponder@iemasaoluiscentro.net',
+                remetente: '',
                 nomeRemetente: 'EducaPleno',
                 notificacoes: true,
                 lembretes: true,
@@ -3144,7 +3144,6 @@
             portaField.value = '465';
             segurancaField.value = 'ssl';
             usuarioField.value = 'resend';
-            if (!remetenteField.value) remetenteField.value = 'onboarding@resend.dev';
             if (!nomeField.value) nomeField.value = 'EducaPleno';
             
             // Campos readonly (não devem ser alterados)

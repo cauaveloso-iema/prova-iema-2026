@@ -137,15 +137,52 @@ class EmailService {
             }
 
             if (this.tipo === 'resend') {
-                return this.enviarViaResend(to, subject, html, text, from, fromName);
+                try {
+                    return await this.enviarViaResend(to, subject, html, text, from, fromName);
+                } catch (erroResend) {
+                    // Reserva: se o Resend recusar (ex.: domínio não verificado), tenta o Brevo
+                    const reserva = this.criarTransporterReserva();
+                    if (!reserva) throw erroResend;
+
+                    console.warn('⚠️ Resend falhou (' + (erroResend.message || erroResend) + '). Tentando Brevo como reserva...');
+                    const fromBrevo = process.env.BREVO_FROM || from;
+                    const nomeBrevo = process.env.BREVO_FROM_NAME || fromName;
+                    const info = await reserva.sendMail({
+                        from: `"${nomeBrevo}" <${fromBrevo}>`,
+                        to,
+                        subject,
+                        html,
+                        text: text || html.replace(/<[^>]*>/g, '')
+                    });
+                    console.log('✅ Email enviado via Brevo (reserva). ID:', info.messageId);
+                    return { success: true, messageId: info.messageId, via: 'brevo-reserva' };
+                }
             } else {
-                return this.enviarViaBrevo(to, subject, html, from, fromName);
+                return await this.enviarViaBrevo(to, subject, html, from, fromName);
             }
 
         } catch (error) {
             console.error('❌ Erro ao enviar email:', error);
             return { success: false, error: error.message };
         }
+    }
+
+    // Transporter do Brevo usado só como reserva do Resend.
+    // Usa variáveis próprias (BREVO_USER / BREVO_PASS) para não confundir com a chave do Resend.
+    criarTransporterReserva() {
+        const user = process.env.BREVO_USER;
+        const pass = process.env.BREVO_PASS;
+        if (!user || !pass) return null;
+
+        if (!this._transporterReserva) {
+            this._transporterReserva = nodemailer.createTransport({
+                host: process.env.BREVO_HOST || 'smtp-relay.brevo.com',
+                port: parseInt(process.env.BREVO_PORT, 10) || 587,
+                secure: false,
+                auth: { user, pass }
+            });
+        }
+        return this._transporterReserva;
     }
 
     async enviarViaResend(to, subject, html, text, from, fromName) {
