@@ -76,8 +76,11 @@
                     escala: 1,
                     mostrarLogo: true,
                     mostrarRodape: true,
-                    margem: 10
+                    margem: 6
                 };
+                try {
+                    Object.assign(this.configCartao, JSON.parse(localStorage.getItem('configCartao') || '{}'));
+                } catch (e) { /* configuração inválida: usa o padrão */ }
                 
                 contentArea.innerHTML = this.renderQRCodeManagement();
                 
@@ -146,8 +149,8 @@
                             <button class="btn-header" style="background: #10b981; color: white;" onclick="admin.abrirMenuDownloadTurmas()">
                                 <i class="fas fa-school"></i> Por Turma
                             </button>
-                            <button class="btn-header" style="background: #8b5cf6; color: white;" onclick="admin.baixarTodosQRCodesCartao()">
-                                <i class="fas fa-print"></i> Imprimir Todos
+                            <button class="btn-header" style="background: #8b5cf6; color: white;" onclick="admin.abrirModalTodosPerfisQR()">
+                                <i class="fas fa-print"></i> Imprimir por Perfil
                             </button>
                             <button class="btn-header" style="background: #3b82f6; color: white;" onclick="admin.baixarFiltradosCartao()">
                                 <i class="fas fa-filter"></i> Imprimir Filtrados
@@ -233,7 +236,7 @@
                             </div>
                             <div class="stat-content">
                                 <span class="stat-label" style="color: rgba(255,255,255,0.9);">Todos os Perfis</span>
-                                <span class="stat-value" style="color: white;">14</span>
+                                <span class="stat-value" style="color: white;">${new Set(this.qrCodesUsuarios.map(u => u.role)).size}</span>
                                 <span class="stat-detail" style="color: rgba(255,255,255,0.85);">Clique para ver todos →</span>
                             </div>
                         </div>
@@ -272,8 +275,8 @@
                                     <option value="protagonismo">⭐ Protagonismo</option>
                                     <option value="biblioteca">📚 Biblioteca</option>
                                     <option value="secretaria">🎓 Secretaria</option>
-                                    <option value="recepcao">🛎️ Recepção'</option>
-                                    <option value="gestao-adm">🧑‍💼 Gestão ADM'</option>
+                                    <option value="recepcao">🛎️ Recepção</option>
+                                    <option value="gestao-adm">🧑‍💼 Gestão ADM</option>
                                     <option value="admin">👑 Administradores</option>
                                 </select>
                             </div>
@@ -330,7 +333,7 @@
 
                     <div id="qrContentGrid" class="qrcode-grid" style="display: ${this.viewAtualQR === 'grid' ? 'grid' : 'none'}"><div class="loading-grid"><i class="fas fa-spinner fa-spin"></i><span>Carregando...</span></div></div>
                     <div id="qrContentList" class="qrcode-list" style="display: ${this.viewAtualQR === 'list' ? 'block' : 'none'}"></div>
-                    <div id="qrContentCompact" class="qrcode-compact" style="display: ${this.viewAtualQR === 'compact' ? 'block' : 'none'}"><div class="table-professional"><div class="table-responsive"><table class="data-table"><thead><tr><th>Usuário</th><th>Perfil</th><th>Matrícula</th><th>Turma</th><th>Ações</th></tr></thead><tbody id="tabelaQRCompact"></tbody></table></div></div></div>
+                    <div id="qrContentCompact" class="qrcode-compact" style="display: ${this.viewAtualQR === 'compact' ? 'block' : 'none'}"><div class="table-professional"><div class="table-responsive"><table class="data-table"><thead><tr><th>Usuário</th><th>Perfil</th><th>Matrícula</th><th>Turma</th><th>Gerado em</th><th>Ações</th></tr></thead><tbody id="tabelaQRCompact"></tbody></table></div></div></div>
 
                     <div class="pagination-qr" id="paginacaoQR">
                         <button class="btn-page" onclick="admin.paginaAnteriorQR()" id="btnAnteriorQR" disabled><i class="fas fa-chevron-left"></i> Anterior</button>
@@ -969,7 +972,7 @@
                         " onmouseover="this.style.transform='translateY(-4px)'; this.style.boxShadow='0 8px 16px rgba(16,185,129,0.2)';" onmouseout="this.style.transform='translateY(0)'; this.style.boxShadow='none';">
                             <i class="fas fa-id-card" style="font-size: 48px; color: #10b981; margin-bottom: 10px;"></i>
                             <h4 style="margin: 0 0 5px;">Cartão Completo</h4>
-                            <p style="font-size: 12px; color: #6b7280; margin: 0;">ZIP com os cartões em HTML</p>
+                            <p style="font-size: 12px; color: #6b7280; margin: 0;">ZIP com os cartões em imagem PNG</p>
                         </div>
                     </div>
                     
@@ -985,478 +988,220 @@
         // ============ GERAR PDF APENAS QR CODES ============
         async gerarPDFApenasQRCodes() {
             this.closeModal();
-            
-            if (this.qrCodesFiltrados.length === 0) {
-                this.showToast('❌ Nenhum QR Code para exportar', 'error');
-                return;
+            const lista = this.qrCodesFiltrados;
+            if (!lista.length) { this.showToast('❌ Nenhum QR Code para exportar', 'error'); return; }
+            const janela = window.open('', '_blank');
+            if (!janela) { this.showToast('❌ Permita pop-ups para este site.', 'error'); return; }
+
+            const folhas = [];
+            for (let i = 0; i < lista.length; i += 20) {
+                const itens = lista.slice(i, i + 20).map(u => `
+                    <div class="item">
+                        <img src="${u.qrCodeDataUrl}" alt="QR Code">
+                        <b>${this.escapeHtml(u.nome)}</b>
+                        <span>${this.escapeHtml(u.matricula || u.email || '')}</span>
+                    </div>`).join('');
+                folhas.push(`<section class="folha">${itens}</section>`);
             }
-            
-            this.showToast(`📄 Gerando PDF com ${this.qrCodesFiltrados.length} QR Codes...`, 'info');
-            
-            let htmlCompleto = `<!DOCTYPE html>
-            <html>
-            <head>
-                <meta charset="UTF-8">
-                <title>QR Codes - EducaPleno</title>
-                <style>
-                    @media print {
-                        @page { size: landscape; margin: 0.5cm; }
-                        body { margin: 0; padding: 0; }
-                        .page-break { page-break-after: always; break-after: page; }
-                    }
-                    body { font-family: Arial, sans-serif; padding: 20px; background: white; }
-                    .qrcode-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
-                    .qrcode-item { text-align: center; padding: 15px; border: 1px solid #e5e7eb; border-radius: 8px; }
-                    .qrcode-item img { width: 150px; height: 150px; margin: 0 auto; }
-                    .qrcode-item h4 { margin: 10px 0 5px; font-size: 14px; }
-                    .qrcode-item p { margin: 0; font-size: 11px; color: #6b7280; }
-                </style>
-            </head>
-            <body>
-                <div class="qrcode-grid">
-            `;
-            
-            for (let i = 0; i < this.qrCodesFiltrados.length; i++) {
-                const usuario = this.qrCodesFiltrados[i];
-                htmlCompleto += `
-                    <div class="qrcode-item">
-                        <img src="${usuario.qrCodeDataUrl}" alt="QR Code">
-                        <h4>${this.escapeHtml(usuario.nome)}</h4>
-                        <p>${usuario.matricula || 'Sem matrícula'}</p>
-                        <p>${usuario.email || ''}</p>
-                    </div>
-                `;
-                if ((i + 1) % 8 === 0 && i < this.qrCodesFiltrados.length - 1) {
-                    htmlCompleto += `</div><div class="page-break"></div><div class="qrcode-grid">`;
-                }
-            }
-            
-            htmlCompleto += `</div></body></html>`;
-            
-            const printWindow = window.open('', '_blank');
-            printWindow.document.write(htmlCompleto);
-            printWindow.document.close();
-            printWindow.onload = function() { setTimeout(() => { printWindow.print(); printWindow.onafterprint = function() { printWindow.close(); }; }, 500); };
-            
-            this.showToast(`✅ ${this.qrCodesFiltrados.length} QR Codes prontos para PDF!`, 'success');
+            janela.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>QR Codes - EducaPleno</title>
+<style>
+    @page { size: A4; margin: 0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Arial, sans-serif; }
+    .barra { padding: 12px; text-align: center; }
+    .folha { width: 210mm; height: 296.5mm; margin: 0 auto; padding: 8mm; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(5, 1fr); gap: 3mm; overflow: hidden; break-after: page; }
+    .folha:last-of-type { break-after: auto; }
+    .item { border: 1px solid #ddd; border-radius: 2mm; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 2mm; overflow: hidden; }
+    .item img { width: 36mm; height: 36mm; }
+    .item b { font-size: 8pt; margin-top: 1mm; }
+    .item span { font-size: 7pt; color: #555; }
+    @media print { .barra { display: none; } }
+</style></head><body>
+<div class="barra"><button onclick="window.print()">Imprimir / Salvar PDF</button></div>
+${folhas.join('')}
+</body></html>`);
+            janela.document.close();
+            janela.focus();
         },
 
-        // ============ GERAR PDF COM CARTÕES (MESMA LÓGICA DA IMPRESSÃO) ============
+        // ============ IMPRESSÃO EM FOLHAS A4 (usada por todos os modos) ============
+        _medidaCartaoMM() {
+            const c = this.configCartao || {};
+            if (c.tamanho === 'padrao') return { largura: 105, altura: 74 };
+            const largura = Number(c.largura), altura = Number(c.altura);
+            if (c.tamanho === 'personalizado' && largura > 0 && altura > 0) return { largura, altura };
+            return { largura: 85, altura: 54 };
+        },
+
+        // escolhe retrato ou paisagem, o que couber mais cartões, e distribui o espaçamento
+        _calcularFolha(largura, altura) {
+            const MARGEM = Math.min(30, Math.max(5, Number(this.configCartao?.margem) || 6)), VAO_MIN = 3, VAO_MAX = 8;
+            const opcoes = [[210, 297, 'portrait'], [297, 210, 'landscape']].map(([pw, ph, orientacao]) => {
+                const util = { w: pw - 2 * MARGEM, h: ph - 2 * MARGEM };
+                const reducao = Math.min(1, util.w / largura, util.h / altura); // cartão maior que a folha
+                const w = largura * reducao, h = altura * reducao;
+                const colunas = Math.max(1, Math.floor((util.w + VAO_MIN) / (w + VAO_MIN) + 1e-6));
+                const linhas = Math.max(1, Math.floor((util.h + VAO_MIN) / (h + VAO_MIN) + 1e-6));
+                const vaoX = colunas > 1 ? Math.min(VAO_MAX, (util.w - colunas * w) / (colunas - 1)) : 0;
+                const vaoY = linhas > 1 ? Math.min(VAO_MAX, (util.h - linhas * h) / (linhas - 1)) : 0;
+                const topo = (ph - linhas * h - (linhas - 1) * vaoY) / 2;
+                return { pw, ph, orientacao, w, h, reducao, colunas, linhas, vaoX, vaoY, topo, porPagina: colunas * linhas };
+            });
+            // prioriza o tamanho real; depois a quantidade por folha
+            opcoes.sort((a, b) => (b.reducao - a.reducao) || (b.porPagina - a.porPagina));
+            return opcoes[0];
+        },
+
+        // desenho do cartão respeitando as opções de logo e rodapé
+        _desenharCartao(usuario) {
+            const html = this.gerarCartaoHorizontal(usuario, { ...this.configCartao, tamanho: 'credito' });
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const cartao = doc.querySelector('.student-card');
+            if (this.configCartao?.mostrarLogo === false) cartao.querySelector('.brand-icon')?.remove();
+            if (this.configCartao?.mostrarRodape === false) cartao.querySelector('.card-footer')?.remove();
+            if ((usuario.nome || '').length > 34) cartao.querySelector('.student-name').style.fontSize = '8px';
+            const estilos = doc.querySelector('style').textContent.replace(/@page\s*\{[^}]*\}/g, '');
+            return { estilos, cartao };
+        },
+
+        _imprimirCartoes(lista, titulo = 'Cartões QR Code', grupos = [lista]) {
+            if (!lista.length) { this.showToast('❌ Nenhum cartão para imprimir', 'error'); return; }
+            const janela = window.open('', '_blank');
+            if (!janela) { this.showToast('❌ O navegador bloqueou a janela. Permita pop-ups para este site.', 'error'); return; }
+
+            const medida = this._medidaCartaoMM();
+            const folha = this._calcularFolha(medida.largura, medida.altura);
+            const PX = 96 / 25.4;                       // pixels por milímetro
+            const escala = Math.min(folha.w / 85, folha.h / 54); // o desenho base é 85x54 mm
+
+            let estilos = '';
+            const paginas = [];
+            for (const grupo of grupos) {
+                const cartoes = grupo.map((usuario) => {
+                    const desenho = this._desenharCartao(usuario);
+                    estilos = estilos || desenho.estilos;
+                    return `<div class="celula">${desenho.cartao.outerHTML}</div>`;
+                });
+                for (let i = 0; i < cartoes.length; i += folha.porPagina) {
+                    paginas.push(`<section class="folha"><div class="grade">${cartoes.slice(i, i + folha.porPagina).join('')}</div></section>`);
+                }
+            }
+
+            janela.document.write(`<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><title>${this.escapeHtml(titulo)}</title>
+<style>${estilos}</style>
+<style>
+    @page { size: A4 ${folha.orientacao}; margin: 0; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    html, body { display: block; min-height: 0; height: auto; margin: 0; padding: 0; background: #6b7280; }
+    .barra { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; padding: 12px 20px; background: #4c1d95; color: #fff; font: 14px 'Segoe UI', Arial, sans-serif; }
+    .barra button { padding: 9px 20px; border: 0; border-radius: 8px; background: #10b981; color: #fff; font-weight: 600; cursor: pointer; }
+    .folha { width: ${folha.pw}mm; height: ${folha.ph - 0.5}mm; margin: 12px auto; padding-top: ${folha.topo}mm; background: #fff; overflow: hidden; }
+    .grade { display: grid; grid-template-columns: repeat(${folha.colunas}, ${folha.w}mm); grid-auto-rows: ${folha.h}mm; gap: ${folha.vaoY}mm ${folha.vaoX}mm; justify-content: center; }
+    .celula { width: ${folha.w}mm; height: ${folha.h}mm; overflow: hidden; break-inside: avoid; }
+    .celula > .student-card { width: ${folha.w * PX / escala}px; height: ${folha.h * PX / escala}px; margin: 0; transform: scale(${escala}); transform-origin: top left; }
+    @media print {
+        html, body { background: #fff; }
+        .barra { display: none; }
+        .folha { margin: 0; break-after: page; page-break-after: always; }
+        .folha:last-of-type { break-after: auto; page-break-after: auto; }
+    }
+</style></head><body>
+<div class="barra">
+    <span>${lista.length} cartões • ${folha.porPagina} por folha (${folha.colunas} × ${folha.linhas}) • ${paginas.length} folha(s) • A4 ${folha.orientacao === 'portrait' ? 'retrato' : 'paisagem'}. Imprima com escala 100%.</span>
+    <button onclick="window.print()">Imprimir / Salvar PDF</button>
+</div>
+${paginas.join('')}
+</body></html>`);
+            janela.document.close();
+            janela.focus();
+        },
+
         async gerarPDFCartoes() {
             this.closeModal();
-            
-            if (this.qrCodesFiltrados.length === 0) {
-                this.showToast('❌ Nenhum cartão para exportar', 'error');
-                return;
-            }
-            
-            this.showToast(`📄 Gerando ${this.qrCodesFiltrados.length} cartões em PDF...`, 'info');
-            
-            const configCartao = this.configCartao || { tamanho: 'credito', margem: 10 };
-            
-            let larguraCartaoMM = 85;
-            let alturaCartaoMM = 54;
-            
-            if (configCartao.tamanho === 'padrao') {
-                larguraCartaoMM = 105;
-                alturaCartaoMM = 74;
-            } else if (configCartao.tamanho === 'personalizado' && configCartao.largura && configCartao.altura) {
-                larguraCartaoMM = configCartao.largura;
-                alturaCartaoMM = configCartao.altura;
-            }
-            
-            const larguraPaginaMM = 210;
-            const alturaPaginaMM = 297;
-            const margemMM = 3; // Reduzido de 10 para 3
-            const espacamentoMM = 0; // Reduzido de 5 para 0
-            
-            // FORÇAR 2 colunas e 4 linhas
-            const cartoesPorLinha = 2;
-            const cartoesPorColuna = 4;
-            const cartoesPorPagina = cartoesPorLinha * cartoesPorColuna;
-            const totalPaginas = Math.ceil(this.qrCodesFiltrados.length / cartoesPorPagina);
-            
-            console.log(`📐 Configuração do PDF (igual à impressão):`);
-            console.log(`   Tamanho do cartão: ${larguraCartaoMM}mm x ${alturaCartaoMM}mm`);
-            console.log(`   Cartões por linha: ${cartoesPorLinha}`);
-            console.log(`   Cartões por coluna: ${cartoesPorColuna}`);
-            console.log(`   Cartões por página: ${cartoesPorPagina}`);
-            console.log(`   Total de páginas: ${totalPaginas}`);
-            
-            const printWindow = window.open('', '_blank');
-            
-            let cssEstilos = '';
-            if (this.qrCodesFiltrados.length > 0) {
-                const primeiroUsuario = this.qrCodesFiltrados[0];
-                const cartaoHtmlCompleto = this.gerarCartaoHorizontal(primeiroUsuario, this.configCartao);
-                const styleMatch = cartaoHtmlCompleto.match(/<style>([\s\S]*?)<\/style>/);
-                if (styleMatch) {
-                    cssEstilos = styleMatch[1];
-                }
-            }
-            
-            printWindow.document.write(`
-                <!DOCTYPE html>
-                <html>
-                <head>
-                    <meta charset="UTF-8">
-                    <title>Cartões QR Code - EducaPleno</title>
-                    <style>
-                        /* Estilos dos cartões */
-                        ${cssEstilos}
-                        
-                        /* Estilos para impressão e PDF */
-                        @media print {
-                            @page {
-                                size: A4;
-                                margin: ${margemMM}mm;
-                            }
-                            body {
-                                margin: 0;
-                                padding: 0;
-                                -webkit-print-color-adjust: exact;
-                                print-color-adjust: exact;
-                            }
-                            .page-break {
-                                page-break-after: always;
-                                break-after: page;
-                            }
-                            .btn-print, .no-print {
-                                display: none !important;
-                            }
-                            .cartoes-grid {
-                                display: grid;
-                                grid-template-columns: repeat(${cartoesPorLinha}, 1fr);
-                                gap: ${espacamentoMM}mm;
-                                page-break-inside: avoid;
-                            }
-                            .cartao-container {
-                                margin: 0;
-                                padding: 0;
-                                break-inside: avoid;
-                                page-break-inside: avoid;
-                            }
-                            .cartao {
-                                border: 1px solid #ddd;
-                                box-shadow: none;
-                            }
-                        }
-                        
-                        /* Estilos para tela */
-                        body {
-                            font-family: 'Segoe UI', Arial, sans-serif;
-                            background: #e0e0e0;
-                            margin: 0;
-                            padding: 20px;
-                        }
-                        .info-header {
-                            background: linear-gradient(135deg, #8b5cf6, #7c3aed);
-                            color: white;
-                            padding: 15px 20px;
-                            border-radius: 12px;
-                            margin-bottom: 20px;
-                            display: flex;
-                            justify-content: space-between;
-                            align-items: center;
-                            flex-wrap: wrap;
-                            gap: 10px;
-                        }
-                        .info-header h2 {
-                            margin: 0;
-                            font-size: 18px;
-                        }
-                        .info-header p {
-                            margin: 5px 0 0;
-                            font-size: 13px;
-                            opacity: 0.9;
-                        }
-                        .btn-pdf {
-                            display: inline-block;
-                            padding: 10px 24px;
-                            background: #10b981;
-                            color: white;
-                            border: none;
-                            border-radius: 8px;
-                            font-size: 14px;
-                            font-weight: 600;
-                            cursor: pointer;
-                        }
-                        .btn-pdf:hover {
-                            background: #059669;
-                        }
-                        .config-info {
-                            background: #f3f4f6;
-                            padding: 10px 15px;
-                            border-radius: 8px;
-                            margin-bottom: 20px;
-                            font-size: 13px;
-                            color: #4b5563;
-                            text-align: center;
-                        }
-                        .cartoes-grid {
-                            display: grid;
-                            grid-template-columns: repeat(${cartoesPorLinha}, 1fr);
-                            gap: ${espacamentoMM}mm;
-                            justify-content: center;
-                            background: white;
-                            padding: ${margemMM}mm;
-                            margin-bottom: 20px;
-                            border-radius: 8px;
-                        }
-                        .cartao-container {
-                            margin: 0;
-                            padding: 0;
-                            break-inside: avoid;
-                            page-break-inside: avoid;
-                        }
-                        .footer-info {
-                            text-align: center;
-                            margin-top: 20px;
-                            padding: 10px;
-                            font-size: 12px;
-                            color: #6b7280;
-                            border-top: 1px solid #e5e7eb;
-                        }
-                        @media print {
-                            body {
-                                background: white;
-                                padding: 0;
-                            }
-                            .info-header, .config-info, .btn-pdf, .footer-info {
-                                display: none;
-                            }
-                            .cartoes-grid {
-                                padding: 0;
-                                margin: 0;
-                                border-radius: 0;
-                            }
-                        }
-                    </style>
-                </head>
-                <body>
-                    <div class="info-header no-print">
-                        <div>
-                            <h2>📄 Cartões QR Code - EducaPleno</h2>
-                            <p>${this.qrCodesFiltrados.length} cartões | ${cartoesPorLinha}×${cartoesPorColuna} por página | ${totalPaginas} página(s)</p>
-                        </div>
-                        <div>
-                            <button class="btn-pdf" onclick="window.print()">
-                                🖨️ Salvar como PDF / Imprimir
-                            </button>
-                        </div>
-                    </div>
-                    <div class="config-info no-print">
-                        📐 Configuração: Cartão ${larguraCartaoMM}×${alturaCartaoMM}mm | 
-                        ${cartoesPorLinha} cartões por linha × ${cartoesPorColuna} cartões por coluna = ${cartoesPorPagina} cartões por página
-                    </div>
-            `);
-            
-            // Gerar páginas
-            for (let pagina = 0; pagina < totalPaginas; pagina++) {
-                const inicio = pagina * cartoesPorPagina;
-                const fim = Math.min(inicio + cartoesPorPagina, this.qrCodesFiltrados.length);
-                const cartoesPagina = this.qrCodesFiltrados.slice(inicio, fim);
-                
-                printWindow.document.write(`
-                    <div class="cartoes-grid">
-                `);
-                
-                for (const usuario of cartoesPagina) {
-                    const cartaoHtmlCompleto = this.gerarCartaoHorizontal(usuario, this.configCartao);
-                    const tempDiv = printWindow.document.createElement('div');
-                    tempDiv.innerHTML = cartaoHtmlCompleto;
-                    let cartaoElement = tempDiv.querySelector('.cartao-container');
-                    
-                    if (cartaoElement) {
-                        printWindow.document.write(cartaoElement.outerHTML);
-                    } else {
-                        printWindow.document.write(`
-                            <div class="cartao-container">
-                                <div class="cartao" style="border:1px solid #ddd; border-radius:12px; padding:10px; display:flex;">
-                                    <div style="flex:2;">
-                                        <strong>${this.escapeHtml(usuario.nome)}</strong><br>
-                                        <small>${usuario.matricula || '-'}</small>
-                                    </div>
-                                    <div style="flex:1;">
-                                        <img src="${usuario.qrCodeDataUrl}" style="width:100%; max-width:80px;">
-                                    </div>
-                                </div>
-                            </div>
-                        `);
-                    }
-                }
-                
-                // Adicionar espaços vazios para completar a página
-                const cartoesFaltando = cartoesPorPagina - cartoesPagina.length;
-                for (let i = 0; i < cartoesFaltando; i++) {
-                    printWindow.document.write(`
-                        <div class="cartao-container" style="visibility: hidden;">
-                            <div class="cartao" style="border: 1px dashed #ccc; background: transparent; min-height: ${alturaCartaoMM}mm;"></div>
-                        </div>
-                    `);
-                }
-                
-                printWindow.document.write(`</div>`);
-                
-                if (pagina < totalPaginas - 1) {
-                    printWindow.document.write(`<div class="page-break"></div>`);
-                }
-            }
-            
-            printWindow.document.write(`
-                    <div class="footer-info no-print">
-                        <p>Documento gerado em ${new Date().toLocaleString('pt-BR')} - EducaPleno</p>
-                        <p>Para salvar como PDF, clique no botão acima e escolha "Salvar como PDF" na janela de impressão.</p>
-                    </div>
-                </body>
-                </html>
-            `);
-            
-            printWindow.document.close();
-            
-            setTimeout(() => {
-                printWindow.focus();
-            }, 500);
-            
-            this.showToast(`✅ ${this.qrCodesFiltrados.length} cartões organizados em ${totalPaginas} página(s)!`, 'success');
+            this._imprimirCartoes(this.qrCodesFiltrados);
         },
 
         // ============ EXPORTAR ZIP COM CARTÕES COMO IMAGENS JPG/PNG ============
+        _carregarScript(global, url) {
+            if (window[global]) return Promise.resolve();
+            return new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = url;
+                s.onload = resolve;
+                s.onerror = () => reject(new Error(`Não foi possível carregar ${global}`));
+                document.head.appendChild(s);
+            });
+        },
+
+        _nomeArquivo(usuario) {
+            const nome = String(usuario.nome || 'usuario').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]+/g, '_');
+            return `${nome}-${usuario.matricula || usuario._id}`;
+        },
+
         async exportarZIPCartoes() {
             this.closeModal();
-            
-            if (this.qrCodesFiltrados.length === 0) {
-                this.showToast('❌ Nenhum cartão para exportar', 'error');
-                return;
-            }
-            
-            if (typeof JSZip === 'undefined') {
-                this.showToast('❌ Biblioteca JSZip não carregada. Recarregue a página.', 'error');
-                return;
-            }
-            
-            this.showToast(`📦 Preparando ${this.qrCodesFiltrados.length} cartões como imagens...`, 'info');
-            
-            const zip = new JSZip();
-            let count = 0;
-            let erros = 0;
-            
-            for (const usuario of this.qrCodesFiltrados) {
-                try {
-                    // Criar um elemento canvas para converter o cartão em imagem
-                    const cartaoHtml = this.gerarCartaoHorizontal(usuario, this.configCartao);
-                    
-                    // Criar um iframe/div temporário para renderizar o cartão
-                    const tempDiv = document.createElement('div');
-                    tempDiv.style.position = 'absolute';
-                    tempDiv.style.top = '-9999px';
-                    tempDiv.style.left = '-9999px';
-                    tempDiv.innerHTML = cartaoHtml;
-                    document.body.appendChild(tempDiv);
-                    
-                    // Aguardar a renderização
-                    await new Promise(resolve => setTimeout(resolve, 100));
-                    
-                    // Encontrar o cartão dentro do tempDiv
-                    const cartaoElement = tempDiv.querySelector('.cartao-container');
-                    
-                    if (cartaoElement) {
-                        // Usar html2canvas para converter em imagem
-                        if (typeof html2canvas === 'undefined') {
-                            this.showToast('❌ Biblioteca html2canvas não carregada. Recarregue a página.', 'error');
-                            document.body.removeChild(tempDiv);
-                            return;
-                        }
-                        
-                        const canvas = await html2canvas(cartaoElement, {
-                            scale: 2,
-                            backgroundColor: '#ffffff',
-                            logging: false,
-                            useCORS: true
-                        });
-                        
-                        // Converter canvas para blob (PNG)
-                        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-                        
-                        if (blob) {
-                            const nomeLimpo = usuario.nome.replace(/[^a-zA-Z0-9]/g, '_');
-                            const nomeArquivo = `cartao-${nomeLimpo}-${usuario.matricula || usuario._id}.png`;
-                            zip.file(nomeArquivo, blob);
-                            count++;
-                        } else {
-                            erros++;
-                        }
-                    } else {
-                        erros++;
-                    }
-                    
-                    // Remover o elemento temporário
-                    document.body.removeChild(tempDiv);
-                    
-                } catch (error) {
-                    console.error(`Erro ao processar ${usuario.nome}:`, error);
-                    erros++;
+            const lista = this.qrCodesFiltrados;
+            if (!lista.length) { this.showToast('❌ Nenhum cartão para exportar', 'error'); return; }
+
+            // quadro isolado: o CSS do cartão não altera a tela do sistema
+            const quadro = document.createElement('iframe');
+            quadro.style.cssText = 'position:fixed; left:-10000px; top:0; width:1000px; height:800px; border:0;';
+            try {
+                await this._carregarScript('JSZip', 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+                await this._carregarScript('html2canvas', 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+                document.body.appendChild(quadro);
+                const doc = quadro.contentDocument;
+                const medida = this._medidaCartaoMM();
+                const escala = Math.min(medida.largura / 85, medida.altura / 54);
+                const px = 96 / 25.4;
+                const zip = new window.JSZip();
+
+                for (let i = 0; i < lista.length; i++) {
+                    if (i % 20 === 0) this.showToast(`📦 Gerando imagens: ${i} de ${lista.length}...`, 'info');
+                    const { estilos, cartao } = this._desenharCartao(lista[i]);
+                    cartao.style.cssText = `width:${medida.largura * px / escala}px; height:${medida.altura * px / escala}px; margin:0;`;
+                    doc.open();
+                    doc.write(`<style>${estilos}</style><style>body{display:block;min-height:0}</style>${cartao.outerHTML}`);
+                    doc.close();
+                    await Promise.all([...doc.images].map(img => img.decode().catch(() => {})));
+                    const canvas = await window.html2canvas(doc.querySelector('.student-card'), { scale: 4 * escala, backgroundColor: '#ffffff', logging: false });
+                    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+                    zip.file(`cartao-${this._nomeArquivo(lista[i])}.png`, blob);
                 }
+                this._baixarBlob(await zip.generateAsync({ type: 'blob' }), 'cartoes');
+                this.showToast(`✅ ${lista.length} cartões exportados`, 'success');
+            } catch (error) {
+                console.error('❌ Erro no ZIP:', error);
+                this.showToast('❌ ' + error.message, 'error');
+            } finally {
+                quadro.remove();
             }
-            
-            if (count === 0) {
-                this.showToast('❌ Nenhum arquivo válido para exportar', 'error');
-                return;
-            }
-            
-            const content = await zip.generateAsync({ type: 'blob' });
-            const url = URL.createObjectURL(content);
+        },
+
+        _baixarBlob(blob, prefixo) {
+            const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `cartoes-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.zip`;
+            a.download = `${prefixo}-${new Date().toISOString().slice(0, 10)}.zip`;
             a.click();
-            URL.revokeObjectURL(url);
-            
-            this.showToast(`✅ ${count} cartões exportados como imagens! (${erros} erros)`, 'success');
+            setTimeout(() => URL.revokeObjectURL(url), 5000);
         },
 
         // ============ EXPORTAR ZIP APENAS QR CODES (JÁ ESTÁ CORRETO - PNG) ============
         async exportarZIPApenasQRCodes() {
             this.closeModal();
-            
-            if (this.qrCodesFiltrados.length === 0) {
-                this.showToast('❌ Nenhum QR Code para exportar', 'error');
-                return;
+            const lista = this.qrCodesFiltrados.filter(u => u.qrCodeDataUrl);
+            if (!lista.length) { this.showToast('❌ Nenhum QR Code para exportar', 'error'); return; }
+            try {
+                await this._carregarScript('JSZip', 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
+                const zip = new window.JSZip();
+                lista.forEach(u => zip.file(`qrcode-${this._nomeArquivo(u)}.png`, u.qrCodeDataUrl.split(',').pop(), { base64: true }));
+                this._baixarBlob(await zip.generateAsync({ type: 'blob' }), 'qrcodes');
+                this.showToast(`✅ ${lista.length} QR Codes exportados`, 'success');
+            } catch (error) {
+                this.showToast('❌ ' + error.message, 'error');
             }
-            
-            if (typeof JSZip === 'undefined') {
-                this.showToast('❌ Biblioteca JSZip não carregada. Recarregue a página.', 'error');
-                return;
-            }
-            
-            this.showToast(`📦 Preparando ${this.qrCodesFiltrados.length} QR Codes...`, 'info');
-            
-            const zip = new JSZip();
-            let count = 0;
-            
-            for (const usuario of this.qrCodesFiltrados) {
-                try {
-                    let base64Data = usuario.qrCodeDataUrl;
-                    if (base64Data.includes(',')) base64Data = base64Data.split(',')[1];
-                    if (base64Data) {
-                        const nomeLimpo = usuario.nome.replace(/[^a-zA-Z0-9]/g, '_');
-                        zip.file(`qrcode-${nomeLimpo}-${usuario.matricula || usuario._id}.png`, base64Data, { base64: true });
-                        count++;
-                    }
-                } catch (error) { console.error(error); }
-            }
-            
-            if (count === 0) { this.showToast('❌ Nenhum arquivo válido', 'error'); return; }
-            
-            const content = await zip.generateAsync({ type: 'blob' });
-            const url = URL.createObjectURL(content);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `qrcodes-${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.zip`;
-            a.click();
-            URL.revokeObjectURL(url);
-            
-            this.showToast(`✅ ${count} QR Codes exportados!`, 'success');
         },
 
         // ============ ABRIR CONFIGURAÇÃO DO CARTÃO ============
@@ -1481,7 +1226,7 @@
                     </div>
                     <div class="form-group" style="margin-bottom: 15px;">
                         <label style="display: block; margin-bottom: 5px;">Margem de Impressão (mm)</label>
-                        <input type="number" id="configMargem" class="form-control" value="${this.configCartao.margem || 10}" min="5" max="30">
+                        <input type="number" id="configMargem" class="form-control" value="${this.configCartao.margem || 6}" min="5" max="30">
                         <small style="color: #6b7280;">Adiciona espaço nas bordas para evitar corte na impressão</small>
                     </div>
                     <div class="checkbox-group" style="margin-bottom: 10px;">
@@ -1522,7 +1267,7 @@
                 this.configCartao.largura = parseInt(document.getElementById('configLargura')?.value) || 85;
                 this.configCartao.altura = parseInt(document.getElementById('configAltura')?.value) || 54;
             }
-            this.configCartao.margem = parseInt(document.getElementById('configMargem')?.value) || 10;
+            this.configCartao.margem = parseInt(document.getElementById('configMargem')?.value) || 6;
             this.configCartao.mostrarLogo = document.getElementById('configMostrarLogo')?.checked !== false;
             this.configCartao.mostrarRodape = document.getElementById('configMostrarRodape')?.checked !== false;
             localStorage.setItem('configCartao', JSON.stringify(this.configCartao));
@@ -1532,206 +1277,16 @@
 
         // ============ BAIXAR QR CODE EM CARTÃO (INDIVIDUAL) ============
         async baixarQRCodeCartao(usuarioId) {
-            try {
-                const usuario = this.qrCodesUsuarios.find(u => u._id === usuarioId) || this.qrCodesFiltrados.find(u => u._id === usuarioId);
-                if (!usuario || !usuario.qrCodeDataUrl) {
-                    this.showToast('❌ QR Code não encontrado', 'error');
-                    return;
-                }
-                this.showToast('🖨️ Gerando cartão...', 'info');
-                let usuarioCompleto = usuario;
-                try {
-                    const token = localStorage.getItem('auth_token');
-                    const response = await fetch(`/api/admin/usuarios/${usuarioId}`, { headers: { 'Authorization': `Bearer ${token}` } });
-                    const data = await response.json();
-                    if (data.success && data.user) usuarioCompleto = { ...usuarioCompleto, ...data.user };
-                } catch (e) {}
-                const cartaoHtml = this.gerarCartaoHorizontal(usuarioCompleto, this.configCartao);
-                const printWindow = window.open('', '_blank');
-                printWindow.document.write(cartaoHtml);
-                printWindow.document.close();
-                printWindow.onload = function() { setTimeout(() => { printWindow.print(); printWindow.onafterprint = function() { printWindow.close(); }; }, 500); };
-                this.showToast(`✅ Cartão de ${usuario.nome} gerado!`, 'success');
-            } catch (error) {
-                console.error('❌ Erro:', error);
-                this.showToast('❌ ' + error.message, 'error');
-            }
+            const usuario = this.qrCodesUsuarios.find(u => u._id === usuarioId);
+            if (!usuario) { this.showToast('❌ QR Code não encontrado', 'error'); return; }
+            this._imprimirCartoes([usuario], `Cartão - ${usuario.nome}`);
         },
 
         // ============ BAIXAR CARTÕES POR TURMA ============
         async baixarCartoesPorTurma(turma) {
             this.closeModal();
-            
-            const alunosDaTurma = this.qrCodesFiltrados.filter(u => u.turma === turma && u.role === 'aluno');
-            
-            if (alunosDaTurma.length === 0) {
-                this.showToast(`❌ Nenhum aluno encontrado na turma ${turma}`, 'error');
-                return;
-            }
-            
-            this.showToast(`🖨️ Gerando ${alunosDaTurma.length} cartões para a turma ${turma}...`, 'info');
-            
-            const configCartao = this.configCartao || { tamanho: 'credito', margem: 10 };
-            
-            let larguraCartaoMM = 85;
-            let alturaCartaoMM = 54;
-            
-            if (configCartao.tamanho === 'padrao') {
-                larguraCartaoMM = 105;
-                alturaCartaoMM = 74;
-            } else if (configCartao.tamanho === 'personalizado' && configCartao.largura && configCartao.altura) {
-                larguraCartaoMM = configCartao.largura;
-                alturaCartaoMM = configCartao.altura;
-            }
-            
-            const larguraFolhaMM = 210;
-            const alturaFolhaMM = 297;
-            const margemMM = 3; // Reduzido de 10 para 3
-            const espacamentoMM = 0; // Reduzido de 5 para 0
-            
-            // FORÇAR 2 colunas e 4 linhas
-            const cartoesPorLinha = 2;
-            const cartoesPorColuna = 4;
-            const cartoesPorPagina = cartoesPorLinha * cartoesPorColuna;
-            
-            const printWindow = window.open('', '_blank');
-            
-            let cssEstilos = '';
-            if (alunosDaTurma.length > 0) {
-                const primeiroAluno = alunosDaTurma[0];
-                const cartaoHtmlCompleto = this.gerarCartaoHorizontal(primeiroAluno, this.configCartao);
-                const styleMatch = cartaoHtmlCompleto.match(/<style>([\s\S]*?)<\/style>/);
-                if (styleMatch) {
-                    cssEstilos = styleMatch[1];
-                }
-            }
-            
-            printWindow.document.write(`
-                <!DOCTYPE html>
-                <html>
-                <head>
-                    <meta charset="UTF-8">
-                    <title>Cartões QR Code - Turma ${turma}</title>
-                    <style>
-                        ${cssEstilos}
-                        
-                        @media print {
-                            @page {
-                                size: A4;
-                                margin: ${margemMM}mm;
-                            }
-                            body { margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-                            .page-break { page-break-before: always; break-before: page; }
-                            .btn-print, .no-print { display: none !important; }
-                            .cartoes-grid {
-                                display: grid;
-                                grid-template-columns: repeat(${cartoesPorLinha}, 1fr);
-                                gap: ${espacamentoMM}mm;
-                            }
-                            .cartao-container { margin: 0; padding: 0; break-inside: avoid; }
-                            .cartao { border: 1px solid #ddd; box-shadow: none; }
-                        }
-                        
-                        body {
-                            font-family: 'Segoe UI', Arial, sans-serif;
-                            background: #e0e0e0;
-                            margin: 0;
-                            padding: 20px;
-                        }
-                        .cartoes-grid {
-                            display: grid;
-                            grid-template-columns: repeat(${cartoesPorLinha}, minmax(${larguraCartaoMM}mm, auto));
-                            gap: ${espacamentoMM}mm;
-                            justify-content: center;
-                            background: white;
-                            padding: ${margemMM}mm;
-                        }
-                        .cartao-container { margin: 0; padding: 0; break-inside: avoid; }
-                        .btn-print {
-                            display: block;
-                            margin: 20px auto;
-                            padding: 12px 30px;
-                            background: #4f46e5;
-                            color: white;
-                            border: none;
-                            border-radius: 8px;
-                            font-size: 16px;
-                            font-weight: 600;
-                            cursor: pointer;
-                        }
-                        .info-impressao {
-                            text-align: center;
-                            padding: 10px;
-                            background: #f3f4f6;
-                            margin-bottom: 20px;
-                            border-radius: 8px;
-                            font-size: 14px;
-                            color: #4b5563;
-                        }
-                        @media print {
-                            body { background: white; padding: 0; }
-                            .info-impressao, .btn-print { display: none; }
-                            .cartoes-grid { padding: 0; margin: 0; }
-                        }
-                    </style>
-                </head>
-                <body>
-                    <div class="info-impressao no-print">
-                        📐 Turma: ${turma} | ${alunosDaTurma.length} alunos | ${cartoesPorLinha}×${cartoesPorColuna} cartões por página
-                    </div>
-                    <button class="btn-print no-print" onclick="window.print()">🖨️ Imprimir Cartões da Turma ${turma}</button>
-                    <div class="cartoes-grid" id="cartoesGrid">
-                `);
-            
-            printWindow.document.close();
-            
-            for (const aluno of alunosDaTurma) {
-                const cartaoHtmlCompleto = this.gerarCartaoHorizontal(aluno, this.configCartao);
-                const tempDiv = printWindow.document.createElement('div');
-                tempDiv.innerHTML = cartaoHtmlCompleto;
-                const cartaoElement = tempDiv.querySelector('.cartao-container');
-                if (cartaoElement) {
-                    printWindow.document.querySelector('#cartoesGrid').appendChild(cartaoElement.cloneNode(true));
-                }
-            }
-            
-            const grid = printWindow.document.querySelector('#cartoesGrid');
-            const items = Array.from(grid.children);
-            
-            // Remover quebras existentes
-            const existingBreaks = grid.querySelectorAll('.page-break');
-            existingBreaks.forEach(break_ => break_.remove());
-            
-            // Adicionar quebras a cada 8 cartões
-            for (let i = cartoesPorPagina; i < items.length; i += cartoesPorPagina) {
-                const pageBreak = printWindow.document.createElement('div');
-                pageBreak.className = 'page-break';
-                pageBreak.style.pageBreakBefore = 'always';
-                pageBreak.style.breakBefore = 'page';
-                pageBreak.style.width = '100%';
-                pageBreak.style.height = '0';
-                pageBreak.style.margin = '0';
-                pageBreak.style.padding = '0';
-                grid.insertBefore(pageBreak, items[i]);
-            }
-            
-            // Adicionar espaços vazios na última página
-            const totalCartoes = alunosDaTurma.length;
-            const cartoesUltimaPagina = totalCartoes % cartoesPorPagina;
-            if (cartoesUltimaPagina > 0 && cartoesUltimaPagina < cartoesPorPagina) {
-                const espacosVazios = cartoesPorPagina - cartoesUltimaPagina;
-                for (let i = 0; i < espacosVazios; i++) {
-                    const emptyDiv = printWindow.document.createElement('div');
-                    emptyDiv.className = 'cartao-container';
-                    emptyDiv.style.visibility = 'hidden';
-                    emptyDiv.style.height = 'auto';
-                    emptyDiv.innerHTML = `<div class="cartao" style="border:1px dashed #ccc; background:transparent; min-height: ${alturaCartaoMM}mm;"></div>`;
-                    grid.appendChild(emptyDiv);
-                }
-            }
-            
-            setTimeout(() => printWindow.focus(), 500);
-            this.showToast(`✅ ${alunosDaTurma.length} cartões gerados para ${turma}!`, 'success');
+            const alunos = this.qrCodesFiltrados.filter(u => u.turma === turma && u.role === 'aluno');
+            this._imprimirCartoes(alunos, `Cartões - Turma ${turma}`);
         },
 
         // ============ ABRIR MENU DE DOWNLOAD POR TURMAS ============
@@ -1770,458 +1325,63 @@
 
         // ============ BAIXAR TODOS OS QR CODES EM CARTÃO (MÚLTIPLOS POR PÁGINA) ============
         async baixarTodosQRCodesCartao() {
-            this.closeModal();
-            
-            if (this.qrCodesFiltrados.length === 0) {
-                this.showToast('❌ Nenhum cartão para exportar', 'error');
-                return;
-            }
-            
-            this.showToast(`🖨️ Gerando ${this.qrCodesFiltrados.length} cartões...`, 'info');
-            
-            // Configurações de layout
-            const configCartao = this.configCartao || { tamanho: 'credito', margem: 10 };
-            
-            // Definir tamanho dos cartões em mm
-            let larguraCartaoMM = 85;
-            let alturaCartaoMM = 54;
-            
-            if (configCartao.tamanho === 'padrao') {
-                larguraCartaoMM = 105;
-                alturaCartaoMM = 74;
-            } else if (configCartao.tamanho === 'personalizado' && configCartao.largura && configCartao.altura) {
-                larguraCartaoMM = configCartao.largura;
-                alturaCartaoMM = configCartao.altura;
-            }
-            
-            // Configurações da folha A4 em mm (210mm x 297mm)
-            const larguraFolhaMM = 210;
-            const alturaFolhaMM = 297;
-            const margemMM = 3; // ALTERADO: era 10, agora 3mm
-            const espacamentoMM = 0; // ALTERADO: era 5, agora 1mm
-            
-            // Calcular quantos cartões cabem por linha e coluna
-            const larguraDisponivel = larguraFolhaMM - (margemMM * 2);
-            const alturaDisponivel = alturaFolhaMM - (margemMM * 2);
-            
-            // FORÇAR 2 colunas e 4 linhas = 8 cartões por página
-            const cartoesPorLinha = 2;
-            const cartoesPorColuna = 4;
-            const cartoesPorPagina = cartoesPorLinha * cartoesPorColuna;
-            
-            console.log(`📐 Configuração de impressão:`);
-            console.log(`   Tamanho do cartão: ${larguraCartaoMM}mm x ${alturaCartaoMM}mm`);
-            console.log(`   Margem da folha: ${margemMM}mm`);
-            console.log(`   Espaçamento entre cartões: ${espacamentoMM}mm`);
-            console.log(`   Cartões por linha: ${cartoesPorLinha}`);
-            console.log(`   Cartões por coluna: ${cartoesPorColuna}`);
-            console.log(`   Cartões por página: ${cartoesPorPagina}`);
-            
-            const printWindow = window.open('', '_blank');
-            
-            // Obter CSS do primeiro cartão
-            let cssEstilos = '';
-            if (this.qrCodesFiltrados.length > 0) {
-                const primeiroUsuario = this.qrCodesFiltrados[0];
-                const cartaoHtmlCompleto = this.gerarCartaoHorizontal(primeiroUsuario, this.configCartao);
-                const styleMatch = cartaoHtmlCompleto.match(/<style>([\s\S]*?)<\/style>/);
-                if (styleMatch) {
-                    cssEstilos = styleMatch[1];
-                }
-            }
-            
-            // Gerar HTML com layout de grade
-            printWindow.document.write(`
-                <!DOCTYPE html>
-                <html>
-                <head>
-                    <meta charset="UTF-8">
-                    <title>Cartões QR Code - EducaPleno</title>
-                    <style>
-                        /* Estilos dos cartões */
-                        ${cssEstilos}
-                        
-                        /* Estilos para impressão em grade */
-                        @media print {
-                            @page {
-                                size: A4;
-                                margin: ${margemMM}mm;
-                            }
-                            body {
-                                margin: 0;
-                                padding: 0;
-                                -webkit-print-color-adjust: exact;
-                                print-color-adjust: exact;
-                            }
-                            .page-break {
-                                page-break-before: always;
-                                break-before: page;
-                            }
-                            .btn-print, .no-print {
-                                display: none !important;
-                            }
-                            .cartoes-grid {
-                                display: grid;
-                                grid-template-columns: repeat(${cartoesPorLinha}, 1fr);
-                                gap: ${espacamentoMM}mm;
-                                page-break-inside: avoid;
-                            }
-                            .cartao-container {
-                                margin: 0;
-                                padding: 0;
-                                break-inside: avoid;
-                                page-break-inside: avoid;
-                            }
-                            .cartao {
-                                border: 1px solid #ddd;
-                                box-shadow: none;
-                            }
-                        }
-                        
-                        /* Estilos para tela */
-                        body {
-                            font-family: 'Segoe UI', Arial, sans-serif;
-                            background: #e0e0e0;
-                            margin: 0;
-                            padding: 20px;
-                        }
-                        .cartoes-grid {
-                            display: grid;
-                            grid-template-columns: repeat(${cartoesPorLinha}, minmax(${larguraCartaoMM}mm, auto));
-                            gap: ${espacamentoMM}mm;
-                            justify-content: center;
-                            background: white;
-                            padding: ${margemMM}mm;
-                        }
-                        .cartao-container {
-                            margin: 0;
-                            padding: 0;
-                            break-inside: avoid;
-                            page-break-inside: avoid;
-                        }
-                        .btn-print {
-                            display: block;
-                            margin: 20px auto;
-                            padding: 12px 30px;
-                            background: #4f46e5;
-                            color: white;
-                            border: none;
-                            border-radius: 8px;
-                            font-size: 16px;
-                            font-weight: 600;
-                            cursor: pointer;
-                            text-align: center;
-                        }
-                        .btn-print:hover {
-                            background: #4338ca;
-                        }
-                        .info-impressao {
-                            text-align: center;
-                            padding: 10px;
-                            background: #f3f4f6;
-                            margin-bottom: 20px;
-                            border-radius: 8px;
-                            font-size: 14px;
-                            color: #4b5563;
-                        }
-                        @media print {
-                            body {
-                                background: white;
-                                padding: 0;
-                            }
-                            .info-impressao, .btn-print {
-                                display: none;
-                            }
-                            .cartoes-grid {
-                                padding: 0;
-                                margin: 0;
-                            }
-                        }
-                    </style>
-                </head>
-                <body>
-                    <div class="info-impressao no-print">
-                        📐 Configuração: ${cartoesPorLinha} cartões por linha × ${cartoesPorColuna} cartões por coluna = ${cartoesPorPagina} cartões por página
-                        | Tamanho do cartão: ${larguraCartaoMM}mm × ${alturaCartaoMM}mm
-                        | Margem: ${margemMM}mm | Espaço: ${espacamentoMM}mm
+            this.abrirModalTodosPerfisQR();
+        },
+
+        _perfisComQR() {
+            const contagem = new Map();
+            this.qrCodesUsuarios.forEach(u => contagem.set(u.role, (contagem.get(u.role) || 0) + 1));
+            return [...contagem].sort((a, b) => this.getRoleLabelQR(a[0]).localeCompare(this.getRoleLabelQR(b[0])));
+        },
+
+        abrirModalTodosPerfisQR() {
+            const perfis = this._perfisComQR();
+            if (!perfis.length) { this.showToast('❌ Nenhum QR Code cadastrado', 'error'); return; }
+            const linhas = perfis.map(([role, total]) => `
+                <div style="display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #e5e7eb;">
+                    <label style="flex:1; display:flex; gap:8px; align-items:center; margin:0;">
+                        <input type="checkbox" class="qr-perfil" value="${this.escapeHtml(role)}" checked>
+                        <strong>${this.escapeHtml(this.getRoleLabelQR(role))}</strong> (${total})
+                    </label>
+                    <button type="button" class="btn-secondary" onclick="admin.verPerfilQR('${this.escapeHtml(role)}')">Ver</button>
+                    <button type="button" class="btn-primary" onclick="admin.imprimirPerfisQR(['${this.escapeHtml(role)}'])">Imprimir</button>
+                </div>`).join('');
+            document.getElementById('modalBody').innerHTML = `
+                <div style="padding:20px;">
+                    <p>Imprima um perfil ou marque vários. Cada perfil começa em uma folha nova.</p>
+                    ${linhas}
+                    <div style="display:flex; gap:10px; margin-top:16px;">
+                        <button type="button" class="btn-secondary" style="flex:1; padding:10px;" onclick="admin.closeModal()">Cancelar</button>
+                        <button type="button" class="btn-primary" style="flex:1; padding:10px;" onclick="admin.imprimirPerfisMarcadosQR()">Imprimir marcados</button>
                     </div>
-                    <button class="btn-print no-print" onclick="window.print()">
-                        <i class="fas fa-print"></i> Imprimir Todos os Cartões
-                    </button>
-                    <div class="cartoes-grid" id="cartoesGrid">
-                `);
-            
-            printWindow.document.close();
-            
-            // Adicionar cada cartão à grade
-            for (let i = 0; i < this.qrCodesFiltrados.length; i++) {
-                const usuario = this.qrCodesFiltrados[i];
-                const cartaoHtmlCompleto = this.gerarCartaoHorizontal(usuario, this.configCartao);
-                
-                const tempDiv = printWindow.document.createElement('div');
-                tempDiv.innerHTML = cartaoHtmlCompleto;
-                
-                let cartaoElement = tempDiv.querySelector('.cartao-container');
-                
-                if (cartaoElement) {
-                    const clone = cartaoElement.cloneNode(true);
-                    printWindow.document.querySelector('#cartoesGrid').appendChild(clone);
-                } else {
-                    // Fallback
-                    const fallbackDiv = printWindow.document.createElement('div');
-                    fallbackDiv.className = 'cartao-container';
-                    fallbackDiv.style.cssText = `width: ${larguraCartaoMM}mm; margin: 0;`;
-                    fallbackDiv.innerHTML = `
-                        <div class="cartao" style="width: 100%; height: auto; border: 1px solid #ddd; border-radius: 12px; padding: 10px; display: flex;">
-                            <div style="flex:2;">
-                                <strong>${this.escapeHtml(usuario.nome)}</strong><br>
-                                <small>${usuario.matricula || 'Sem matrícula'}</small>
-                            </div>
-                            <div style="flex:1;">
-                                <img src="${usuario.qrCodeDataUrl}" style="width: 100%; max-width: 80px;">
-                            </div>
-                        </div>
-                    `;
-                    printWindow.document.querySelector('#cartoesGrid').appendChild(fallbackDiv);
-                }
-            }
-            
-            // CORREÇÃO AQUI: Adicionar quebras de página a cada 8 cartões (não entre eles)
-            const grid = printWindow.document.querySelector('#cartoesGrid');
-            const items = Array.from(grid.children);
-            
-            // Remover quebras existentes se houver
-            const existingBreaks = grid.querySelectorAll('.page-break');
-            existingBreaks.forEach(break_ => break_.remove());
-            
-            // Adicionar quebras a cada 8 cartões
-            for (let i = cartoesPorPagina; i < items.length; i += cartoesPorPagina) {
-                const pageBreak = printWindow.document.createElement('div');
-                pageBreak.className = 'page-break';
-                pageBreak.style.pageBreakBefore = 'always';
-                pageBreak.style.breakBefore = 'page';
-                pageBreak.style.width = '100%';
-                pageBreak.style.height = '0';
-                pageBreak.style.margin = '0';
-                pageBreak.style.padding = '0';
-                // Inserir ANTES do cartão que começa a nova página
-                grid.insertBefore(pageBreak, items[i]);
-            }
-            
-            // Adicionar espaços vazios APENAS na última página se necessário
-            const totalCartoes = this.qrCodesFiltrados.length;
-            const cartoesUltimaPagina = totalCartoes % cartoesPorPagina;
-            
-            if (cartoesUltimaPagina > 0 && cartoesUltimaPagina < cartoesPorPagina) {
-                const espacosVazios = cartoesPorPagina - cartoesUltimaPagina;
-                for (let i = 0; i < espacosVazios; i++) {
-                    const emptyDiv = printWindow.document.createElement('div');
-                    emptyDiv.className = 'cartao-container';
-                    emptyDiv.style.visibility = 'hidden';
-                    emptyDiv.style.height = 'auto';
-                    emptyDiv.innerHTML = `<div class="cartao" style="border: 1px dashed #ccc; background: transparent; min-height: 100px;"></div>`;
-                    grid.appendChild(emptyDiv);
-                }
-            }
-            
-            setTimeout(() => {
-                printWindow.focus();
-            }, 500);
-            
-            this.showToast(`✅ ${this.qrCodesFiltrados.length} cartões organizados em grade!`, 'success');
+                </div>`;
+            document.getElementById('modalTitle').innerHTML = '<i class="fas fa-layer-group"></i> Imprimir por Perfil';
+            this.configurarModal({ hideSave: true });
+            this.openModal();
+        },
+
+        verPerfilQR(role) {
+            this.closeModal();
+            this.filtrarQRPorRole(role === 'super_admin' ? 'admin' : role);
+        },
+
+        imprimirPerfisMarcadosQR() {
+            const roles = [...document.querySelectorAll('.qr-perfil:checked')].map(c => c.value);
+            if (!roles.length) { this.showToast('❌ Marque ao menos um perfil', 'error'); return; }
+            this.imprimirPerfisQR(roles);
+        },
+
+        imprimirPerfisQR(roles) {
+            this.closeModal();
+            const grupos = roles.map(role => this.qrCodesUsuarios.filter(u => u.role === role)).filter(g => g.length);
+            const titulo = roles.length === 1 ? `Cartões - ${this.getRoleLabelQR(roles[0])}` : 'Cartões por perfil';
+            this._imprimirCartoes(grupos.flat(), titulo, grupos);
         },
 
         // ============ BAIXAR APENAS OS FILTRADOS (MÚLTIPLOS POR PÁGINA) ============
         async baixarFiltradosCartao() {
             this.closeModal();
-            
-            if (this.qrCodesFiltrados.length === 0) {
-                this.showToast('❌ Nenhum resultado nos filtros atuais', 'error');
-                return;
-            }
-            
-            this.showToast(`🖨️ Gerando ${this.qrCodesFiltrados.length} cartões filtrados...`, 'info');
-            
-            // Configurações de layout
-            const configCartao = this.configCartao || { tamanho: 'credito', margem: 10 };
-            
-            let larguraCartaoMM = 85;
-            let alturaCartaoMM = 54;
-            
-            if (configCartao.tamanho === 'padrao') {
-                larguraCartaoMM = 105;
-                alturaCartaoMM = 74;
-            } else if (configCartao.tamanho === 'personalizado' && configCartao.largura && configCartao.altura) {
-                larguraCartaoMM = configCartao.largura;
-                alturaCartaoMM = configCartao.altura;
-            }
-            
-            const larguraFolhaMM = 210;
-            const alturaFolhaMM = 297;
-            const margemMM = 3; // Reduzido de 10 para 3
-            const espacamentoMM = 0; // Reduzido de 5 para 0
-            
-            // FORÇAR 2 colunas e 4 linhas
-            const cartoesPorLinha = 2;
-            const cartoesPorColuna = 4;
-            const cartoesPorPagina = cartoesPorLinha * cartoesPorColuna;
-            
-            const printWindow = window.open('', '_blank');
-            
-            let cssEstilos = '';
-            if (this.qrCodesFiltrados.length > 0) {
-                const primeiroUsuario = this.qrCodesFiltrados[0];
-                const cartaoHtmlCompleto = this.gerarCartaoHorizontal(primeiroUsuario, this.configCartao);
-                const styleMatch = cartaoHtmlCompleto.match(/<style>([\s\S]*?)<\/style>/);
-                if (styleMatch) {
-                    cssEstilos = styleMatch[1];
-                }
-            }
-            
-            printWindow.document.write(`
-                <!DOCTYPE html>
-                <html>
-                <head>
-                    <meta charset="UTF-8">
-                    <title>Cartões QR Code - Filtrados</title>
-                    <style>
-                        ${cssEstilos}
-                        
-                        @media print {
-                            @page {
-                                size: A4;
-                                margin: ${margemMM}mm;
-                            }
-                            body { margin: 0; padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-                            .page-break { page-break-before: always; break-before: page; }
-                            .btn-print, .no-print { display: none !important; }
-                            .cartoes-grid {
-                                display: grid;
-                                grid-template-columns: repeat(${cartoesPorLinha}, 1fr);
-                                gap: ${espacamentoMM}mm;
-                            }
-                            .cartao-container { margin: 0; padding: 0; break-inside: avoid; }
-                            .cartao { border: 1px solid #ddd; box-shadow: none; }
-                        }
-                        
-                        body {
-                            font-family: 'Segoe UI', Arial, sans-serif;
-                            background: #e0e0e0;
-                            margin: 0;
-                            padding: 20px;
-                        }
-                        .cartoes-grid {
-                            display: grid;
-                            grid-template-columns: repeat(${cartoesPorLinha}, minmax(${larguraCartaoMM}mm, auto));
-                            gap: ${espacamentoMM}mm;
-                            justify-content: center;
-                            background: white;
-                            padding: ${margemMM}mm;
-                        }
-                        .cartao-container { margin: 0; padding: 0; break-inside: avoid; }
-                        .btn-print {
-                            display: block;
-                            margin: 20px auto;
-                            padding: 12px 30px;
-                            background: #4f46e5;
-                            color: white;
-                            border: none;
-                            border-radius: 8px;
-                            font-size: 16px;
-                            font-weight: 600;
-                            cursor: pointer;
-                        }
-                        .info-impressao {
-                            text-align: center;
-                            padding: 10px;
-                            background: #f3f4f6;
-                            margin-bottom: 20px;
-                            border-radius: 8px;
-                            font-size: 14px;
-                            color: #4b5563;
-                        }
-                        @media print {
-                            body { background: white; padding: 0; }
-                            .info-impressao, .btn-print { display: none; }
-                            .cartoes-grid { padding: 0; margin: 0; }
-                        }
-                    </style>
-                </head>
-                <body>
-                    <div class="info-impressao no-print">
-                        📐 Configuração: ${cartoesPorLinha} cartões por linha × ${cartoesPorColuna} cartões por coluna = ${cartoesPorPagina} cartões por página
-                        | Filtrados: ${this.qrCodesFiltrados.length} cartões
-                    </div>
-                    <button class="btn-print no-print" onclick="window.print()">🖨️ Imprimir Cartões Filtrados</button>
-                    <div class="cartoes-grid" id="cartoesGrid">
-                `);
-            
-            printWindow.document.close();
-            
-            for (let i = 0; i < this.qrCodesFiltrados.length; i++) {
-                const usuario = this.qrCodesFiltrados[i];
-                const cartaoHtmlCompleto = this.gerarCartaoHorizontal(usuario, this.configCartao);
-                
-                const tempDiv = printWindow.document.createElement('div');
-                tempDiv.innerHTML = cartaoHtmlCompleto;
-                
-                let cartaoElement = tempDiv.querySelector('.cartao-container');
-                
-                if (cartaoElement) {
-                    const clone = cartaoElement.cloneNode(true);
-                    printWindow.document.querySelector('#cartoesGrid').appendChild(clone);
-                } else {
-                    const fallbackDiv = printWindow.document.createElement('div');
-                    fallbackDiv.className = 'cartao-container';
-                    fallbackDiv.innerHTML = `
-                        <div class="cartao" style="border:1px solid #ddd; border-radius:12px; padding:10px; display:flex;">
-                            <div style="flex:2;"><strong>${this.escapeHtml(usuario.nome)}</strong><br><small>${usuario.matricula || '-'}</small></div>
-                            <div style="flex:1;"><img src="${usuario.qrCodeDataUrl}" style="width:100%; max-width:80px;"></div>
-                        </div>
-                    `;
-                    printWindow.document.querySelector('#cartoesGrid').appendChild(fallbackDiv);
-                }
-            }
-            
-            // Completar última página
-            const grid = printWindow.document.querySelector('#cartoesGrid');
-            const items = Array.from(grid.children);
-            
-            // Remover quebras existentes
-            const existingBreaks = grid.querySelectorAll('.page-break');
-            existingBreaks.forEach(break_ => break_.remove());
-            
-            // Adicionar quebras a cada 8 cartões
-            for (let i = cartoesPorPagina; i < items.length; i += cartoesPorPagina) {
-                const pageBreak = printWindow.document.createElement('div');
-                pageBreak.className = 'page-break';
-                pageBreak.style.pageBreakBefore = 'always';
-                pageBreak.style.breakBefore = 'page';
-                pageBreak.style.width = '100%';
-                pageBreak.style.height = '0';
-                pageBreak.style.margin = '0';
-                pageBreak.style.padding = '0';
-                grid.insertBefore(pageBreak, items[i]);
-            }
-            
-            // Adicionar espaços vazios na última página
-            const totalCartoes = this.qrCodesFiltrados.length;
-            const cartoesUltimaPagina = totalCartoes % cartoesPorPagina;
-            if (cartoesUltimaPagina > 0 && cartoesUltimaPagina < cartoesPorPagina) {
-                const espacosVazios = cartoesPorPagina - cartoesUltimaPagina;
-                for (let i = 0; i < espacosVazios; i++) {
-                    const emptyDiv = printWindow.document.createElement('div');
-                    emptyDiv.className = 'cartao-container';
-                    emptyDiv.style.visibility = 'hidden';
-                    emptyDiv.style.height = 'auto';
-                    emptyDiv.innerHTML = `<div class="cartao" style="border:1px dashed #ccc; background:transparent; min-height: ${alturaCartaoMM}mm;"></div>`;
-                    grid.appendChild(emptyDiv);
-                }
-            }
-            
-            setTimeout(() => printWindow.focus(), 500);
-            
-            this.showToast(`✅ ${this.qrCodesFiltrados.length} cartões organizados em grade!`, 'success');
+            this._imprimirCartoes(this.qrCodesFiltrados, 'Cartões filtrados');
         },
 
         // ============ MÉTODOS AUXILIARES ============
@@ -2240,24 +1400,25 @@
             const labels = {
                 'aluno': 'Aluno', 'professor': 'Professor', 'admin': 'Admin', 'super_admin': 'Super Admin',
                 'setor_pedagogico': 'Setor Pedagógico', 'coordenacao_patio': 'Coord. Pátio',
-                'cozinha': 'Cozinha', 'gestao_geral': 'Gestão Geral', 'enfermaria': 'Enfermaria', 'biblioteca': 'Biblioteca', 'secretaria': 'Secretaria', 'recepcao': 'Recepção', 'gestao-adm': 'Gestão ADM'        };
+                'cozinha': 'Cozinha', 'gestao_geral': 'Gestão Geral', 'enfermaria': 'Enfermaria', 'biblioteca': 'Biblioteca', 'secretaria': 'Secretaria', 'recepcao': 'Recepção', 'gestao-adm': 'Gestão ADM', 'supervisao': 'Supervisão', 'psicologia': 'Psicologia', 'assistente-social': 'Assistente Social', 'protagonismo': 'Protagonismo'        };
             return labels[role] || role;
         },
 
 
         // ============ FILTROS ============
         aplicarFiltrosQR() {
-            const search = document.getElementById('buscaQR')?.value.toLowerCase() || '';
+            const semAcento = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+            const search = semAcento(document.getElementById('buscaQR')?.value).trim();
             const role = document.getElementById('filtroRoleQR')?.value || 'todos';
             const turma = document.getElementById('filtroTurmaQR')?.value || 'todas';
             const status = document.getElementById('filtroStatusQR')?.value || 'todos';
             const acessibilidade = document.getElementById('filtroAcessibilidadeQR')?.value || 'todos';
             
             this.qrCodesFiltrados = this.qrCodesUsuarios.filter(usuario => {
-                const matchSearch = search === '' || usuario.nome.toLowerCase().includes(search) || (usuario.email && usuario.email.toLowerCase().includes(search)) || (usuario.matricula && usuario.matricula.toLowerCase().includes(search));
-                const matchRole = role === 'todos' || usuario.role === role;
+                const matchSearch = search === '' || [usuario.nome, usuario.email, usuario.matricula].some(v => semAcento(v).includes(search));
+                const matchRole = role === 'todos' || usuario.role === role || (role === 'admin' && usuario.role === 'super_admin');
                 const matchTurma = turma === 'todas' || usuario.turma === turma;
-                const matchStatus = status === 'todos' || (status === 'ativo' && usuario.ativo === true) || (status === 'inativo' && usuario.ativo === false);
+                const matchStatus = status === 'todos' || (status === 'ativo' && usuario.ativo !== false) || (status === 'inativo' && usuario.ativo === false);
                 const matchAcessibilidade = acessibilidade === 'todos' || (acessibilidade === 'sim' && usuario.precisaAcessibilidade === true) || (acessibilidade === 'nao' && usuario.precisaAcessibilidade !== true);
                 return matchSearch && matchRole && matchTurma && matchStatus && matchAcessibilidade;
             });
@@ -2268,6 +1429,11 @@
 
         filtrarQRPorRole(role) { const select = document.getElementById('filtroRoleQR'); if (select) select.value = role; this.aplicarFiltrosQR(); },
         filtrarQRPorTurma() { this.aplicarFiltrosQR(); },
+        filtrarQRPorStatus(status) {
+            const select = document.getElementById('filtroStatusQR');
+            if (select && status) select.value = status;
+            this.aplicarFiltrosQR();
+        },
         filtrarQRPorAcessibilidade() { this.aplicarFiltrosQR(); },
 
         limparBuscaQR() { const search = document.getElementById('buscaQR'); if (search) search.value = ''; this.aplicarFiltrosQR(); },
@@ -2279,9 +1445,7 @@
             });
             const busca = document.getElementById('buscaQR');
             if (busca) busca.value = '';
-            this.qrCodesFiltrados = [...this.qrCodesUsuarios];
-            this.paginaAtualQR = 1;
-            this.renderizarQRCodeManagement();
+            this.aplicarFiltrosQR();
         },
 
         ordenarQRCodes() {
@@ -2342,7 +1506,7 @@
             const pageInfo = document.getElementById('pageInfoQR');
             
             if (btnAnterior) btnAnterior.disabled = this.paginaAtualQR === 1;
-            if (btnProxima) btnProxima.disabled = this.paginaAtualQR === totalPaginas;
+            if (btnProxima) btnProxima.disabled = this.paginaAtualQR >= totalPaginas;
             if (pageInfo) pageInfo.textContent = `Página ${this.paginaAtualQR} de ${totalPaginas || 1}`;
         },
 
@@ -2597,8 +1761,9 @@
         };
     };
     ['gerarPDFApenasQRCodes', 'gerarPDFCartoes', 'exportarZIPCartoes', 'exportarZIPApenasQRCodes',
-        'baixarTodosQRCodesCartao', 'baixarFiltradosCartao']
+        'baixarFiltradosCartao']
         .forEach(nome => comImagens(nome, function () { return this.qrCodesFiltrados; }));
+    comImagens('imprimirPerfisQR', function (roles) { return this.qrCodesUsuarios.filter(u => roles.includes(u.role)); });
     comImagens('baixarCartoesPorTurma', function (turma) {
         return this.qrCodesFiltrados.filter(u => u.turma === turma && u.role === 'aluno');
     });
