@@ -539,7 +539,10 @@ router.delete('/registro/:id', authenticateToken, verificarAdmin, async (req, re
 // ============================================
 router.post('/limpar-registros-antigos', authenticateToken, verificarAdmin, async (req, res) => {
   try {
-    const { meses = 1 } = req.body;
+    const meses = Number(req.body.meses ?? 1);
+    if (!Number.isInteger(meses) || meses < 1 || meses > 24) {
+      return res.status(400).json({ success: false, error: '"meses" deve ser um número inteiro de 1 a 24' });
+    }
 
     // 🆕 Calcula o limite em BRT
     const hojeBR = getDataHojeBR();

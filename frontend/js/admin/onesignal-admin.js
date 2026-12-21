@@ -727,7 +727,7 @@
         const total = this.destinatariosOneSignal('todos').filter(d => d.status !== 'vinculado').length;
         if (!total) return this.showToast('Todos os dispositivos já estão vinculados', 'success');
         if (this.enviandoOneSignal || !await this.confirmar('Pedir vínculo',
-            `Enviar a ${total} dispositivo(s) sem vínculo uma notificação com o link? Ao tocar e entrar na conta, o vínculo é feito. Todos os usuários ativos também receberão um aviso dentro do sistema.`)) return;
+            `Enviar a ${total} dispositivo(s) sem vínculo uma notificação com o link? Ao tocar e entrar na conta, o vínculo é feito. Os usuários ativos sem vínculo também receberão um aviso dentro do sistema.`)) return;
         this.enviandoOneSignal = true;
         this.showToast('Enviando pedidos de vínculo…', 'info');
         try {

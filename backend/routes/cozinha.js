@@ -303,8 +303,17 @@ router.get('/dashboard', authenticateToken, verificarCozinha, async (req, res) =
       }
     }
 
-    const taxaAdesao = usuariosQueDisseram.length > 0
-      ? (aderentes / usuariosQueDisseram.length) * 100 : 0;
+    // Média diária: presenças (aluno + dia) / (pessoas x dias com registro)
+    const presencas = new Set(refeicoesPeriodo.filter(r => r.alunoId).map(r => `${r.alunoId}|${r.data}`));
+    const dias = new Set(refeicoesPeriodo.map(r => r.data)).size;
+    const contarPresencas = ids => {
+      let n = 0;
+      for (const p of presencas) if (ids.has(p.split('|')[0])) n++;
+      return n;
+    };
+    const idsDisseram = new Set(usuariosQueDisseram.map(u => u._id.toString()));
+    const taxaAdesao = idsDisseram.size && dias
+      ? (contarPresencas(idsDisseram) / (idsDisseram.size * dias)) * 100 : 0;
 
     const turmas = await User.distinct('turma', {
       role: 'aluno', ativo: true, turma: { $nin: [null, ''] }
@@ -320,11 +329,12 @@ router.get('/dashboard', authenticateToken, verificarCozinha, async (req, res) =
         a.perfilAlimentar === 'sempre' || a.perfilAlimentar === 'as_vezes'
       ).length;
 
-      const comeramPeriodo = alunosTurma.filter(a =>
-        usuariosQueComeram.has(a._id.toString())
-      ).length;
-
-      const taxaTurma = dizemQueComem > 0 ? (comeramPeriodo / dizemQueComem) * 100 : 0;
+      const idsTurma = new Set(alunosTurma
+        .filter(a => a.perfilAlimentar === 'sempre' || a.perfilAlimentar === 'as_vezes')
+        .map(a => a._id.toString()));
+      const mediaDia = dias ? contarPresencas(idsTurma) / dias : 0;
+      const comeramPeriodo = Math.round(mediaDia);
+      const taxaTurma = dizemQueComem > 0 ? (mediaDia / dizemQueComem) * 100 : 0;
       const cursosTurma = Array.from(new Set(alunosTurma.map(a => a.curso).filter(Boolean)));
 
       analisePorTurma.push({
@@ -479,6 +489,13 @@ router.get('/analise-turmas', authenticateToken, verificarCozinha, async (req, r
     const refeicoesFiltradas = await Refeicao.find(filtroRefeicaoMongo);
     const alunosQueComeram = new Set(refeicoesFiltradas.map(r => r.alunoId?.toString()).filter(Boolean));
 
+    const presencas = new Set(refeicoesFiltradas.filter(r => r.alunoId).map(r => `${r.alunoId}|${r.data}`));
+    const dias = new Set(refeicoesFiltradas.map(r => r.data)).size;
+    const contarPresencas = ids => {
+      let n = 0;
+      for (const p of presencas) if (ids.has(p.split('|')[0])) n++;
+      return n;
+    };
     let listaTurmas;
     if (filtroTurma && filtroTurma !== 'todas') {
       listaTurmas = [filtroTurma];
@@ -504,11 +521,12 @@ router.get('/analise-turmas', authenticateToken, verificarCozinha, async (req, r
         a.perfilAlimentar === 'sempre' || a.perfilAlimentar === 'as_vezes'
       ).length;
 
-      const comeram = alunosTurma.filter(a =>
-        alunosQueComeram.has(a._id.toString())
-      ).length;
-
-      const taxaTurma = dizemQueComem > 0 ? (comeram / dizemQueComem) * 100 : 0;
+      const idsTurma = new Set(alunosTurma
+        .filter(a => a.perfilAlimentar === 'sempre' || a.perfilAlimentar === 'as_vezes')
+        .map(a => a._id.toString()));
+      const mediaDia = dias ? contarPresencas(idsTurma) / dias : 0;
+      const comeram = Math.round(mediaDia);
+      const taxaTurma = dizemQueComem > 0 ? (mediaDia / dizemQueComem) * 100 : 0;
       const cursosTurma = Array.from(new Set(alunosTurma.map(a => a.curso).filter(Boolean)));
 
       analisePorTurma.push({

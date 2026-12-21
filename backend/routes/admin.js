@@ -6320,7 +6320,8 @@ router.post('/onesignal/solicitar-vinculo-massa', authenticateTokenLocal, isSupe
     try {
       const usuariosParaNotificar = await User.find({
         ativo: true,
-        _id: { $ne: req.userId }
+        _id: { $ne: req.userId },
+        onesignalPlayerId: { $in: [null, ''] } // só quem não tem vínculo
       }).select('_id nome role onesignalPlayerId');
 
       for (const u of usuariosParaNotificar) {

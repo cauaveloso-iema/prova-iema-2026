@@ -89,28 +89,25 @@ router.get('/publico/cursos-turmas', async (req, res) => {
   }
 });
 
-// ============================================================================
-// 🌐 PÚBLICA: ALUNOS DE UMA TURMA
-// ============================================================================
-router.get('/publico/alunos-turma', async (req, res) => {
-  try {
-    const { turma, curso } = req.query;
-    if (!turma) return res.status(400).json({ success: false, error: 'Parâmetro "turma" é obrigatório' });
-
-    const query = { role: 'aluno', ativo: true, turma: turma.trim() };
-    if (curso) query.curso = curso.trim();
-
-    const alunos = await User.find(query).select('_id nome matricula').sort({ nome: 1 }).lean();
-    res.json({ success: true, total: alunos.length, alunos });
-  } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+// Limite simples por IP (em memória). Folgado porque a escola pode usar um único IP.
+const envios = new Map();
+function limitarEnvios(req, res, next) {
+  const agora = Date.now();
+  const recentes = (envios.get(req.ip) || []).filter(t => agora - t < 15 * 60 * 1000);
+  if (recentes.length >= 100) {
+    return res.status(429).json({ success: false, error: 'Muitos envios. Tente novamente em alguns minutos.' });
   }
-});
+  recentes.push(agora);
+  envios.set(req.ip, recentes);
+  next();
+}
+
+const limparTexto = v => String(v || '').trim().slice(0, 500);
 
 // ============================================================================
 // 📝 PÚBLICA: ENVIAR FEEDBACK
 // ============================================================================
-router.post('/enviar', async (req, res) => {
+router.post('/enviar', limitarEnvios, async (req, res) => {
   try {
     let usuarioLogado = null;
     const authHeader = req.headers.authorization;
@@ -118,11 +115,11 @@ router.post('/enviar', async (req, res) => {
     if (token) {
       try {
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        usuarioLogado = await User.findById(decoded.id).select('nome curso turma');
+        usuarioLogado = await User.findById(decoded.id).select('nome curso turma role ativo');
       } catch (err) { }
     }
 
-    const { tipoRefeicao, nota, comentario, gostou, sugestao, anonimo, nome, curso, turma, alunoId } = req.body;
+    const { tipoRefeicao, nota, comentario, gostou, sugestao, anonimo, turma, matricula } = req.body;
 
     if (!tipoRefeicao || !['manha', 'almoco', 'tarde'].includes(tipoRefeicao)) {
       return res.status(400).json({ success: false, error: 'Tipo de refeição inválido' });
@@ -130,21 +127,29 @@ router.post('/enviar', async (req, res) => {
     if (!nota || nota < 1 || nota > 5) {
       return res.status(400).json({ success: false, error: 'Nota deve ser entre 1 e 5' });
     }
-    if (!anonimo && (!nome || !curso || !turma)) {
-      return res.status(400).json({ success: false, error: 'Nome, curso e turma são obrigatórios' });
-    }
+    let nomeFinal = 'Anônimo', cursoFinal = '', turmaFinal = '';
+    let idFinal = new mongoose.Types.ObjectId();
 
-    let nomeFinal, cursoFinal, turmaFinal, idFinal;
-    if (anonimo) {
-      nomeFinal = 'Anônimo';
-      cursoFinal = '';
-      turmaFinal = '';
-      idFinal = new mongoose.Types.ObjectId();
-    } else {
-      nomeFinal = nome.trim();
-      cursoFinal = curso.trim();
-      turmaFinal = turma.trim();
-      idFinal = alunoId || (usuarioLogado ? usuarioLogado._id : new mongoose.Types.ObjectId());
+    if (!anonimo) {
+      // A identidade vem sempre do banco: pelo login ou pela matrícula + turma
+      let aluno = usuarioLogado && usuarioLogado.role === 'aluno' && usuarioLogado.ativo ? usuarioLogado : null;
+      if (!aluno && matricula && turma) {
+        aluno = await User.findOne({
+          role: 'aluno', ativo: true,
+          matricula: String(matricula).trim(), turma: String(turma).trim()
+        }).select('nome curso turma');
+      }
+      if (!aluno) {
+        return res.status(400).json({ success: false, error: 'Matrícula não encontrada nesta turma' });
+      }
+      const jaEnviou = await FeedbackRefeicao.exists({ alunoId: aluno._id, tipoRefeicao, data: getDataHojeBR() });
+      if (jaEnviou) {
+        return res.status(400).json({ success: false, error: 'Você já avaliou esta refeição hoje' });
+      }
+      idFinal = aluno._id;
+      nomeFinal = aluno.nome;
+      cursoFinal = aluno.curso || '';
+      turmaFinal = aluno.turma || '';
     }
 
     const novoFeedback = new FeedbackRefeicao({
@@ -154,9 +159,10 @@ router.post('/enviar', async (req, res) => {
       alunoCurso: cursoFinal,
       tipoRefeicao,
       nota,
-      comentario: (comentario || '').trim(),
+      data: getDataHojeBR(),
+      comentario: limparTexto(comentario),
       gostou: gostou || null,
-      sugestao: (sugestao || '').trim(),
+      sugestao: limparTexto(sugestao),
       anonimo: !!anonimo
     });
 

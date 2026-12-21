@@ -51,7 +51,8 @@ const refeicaoSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // Índices compostos para buscas rápidas
-refeicaoSchema.index({ alunoId: 1, data: 1, tipoRefeicao: 1 });
+// Único: o banco recusa a mesma refeição duas vezes, mesmo com leituras simultâneas
+refeicaoSchema.index({ alunoId: 1, data: 1, tipoRefeicao: 1 }, { unique: true });
 refeicaoSchema.index({ data: 1, tipoRefeicao: 1 });
 refeicaoSchema.index({ alunoTurma: 1, data: 1 });
 

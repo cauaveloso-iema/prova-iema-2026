@@ -167,9 +167,12 @@ class MonitoramentoTempoReal {
     return div.innerHTML;
   }
 
+  // Escapa para string JS dentro de atributo HTML (onclick="...")
   escapeJs(text) {
-    if (!text) return '';
-    return String(text).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"');
+    return String(text ?? '')
+      .replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' ')
+      .replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
 
   gerarEstrelasMini(nota) {

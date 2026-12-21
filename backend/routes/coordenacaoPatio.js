@@ -608,6 +608,12 @@ router.post('/registrar-refeicao',
       });
 
     } catch (error) {
+      if (error.code === 11000) {
+        return res.status(400).json({
+          success: false,
+          error: 'Aluno já registrou esta refeição hoje'
+        });
+      }
       logger.error('❌ Erro ao registrar refeição:', error);
       res.status(500).json({
         success: false,
