@@ -20,6 +20,8 @@
 
     backups: [],
     backupStatus: null,
+    bkPagina: 1,
+    bkPorPagina: 10,
 
     // ========================================================================
     // UTILITÁRIOS
@@ -135,6 +137,13 @@
             .backups-header::before { content: ''; position: absolute; top: -50px; right: -50px; width: 200px; height: 200px; background: rgba(255,255,255,.1); border-radius: 50%; }
             .backups-header::after { content: ''; position: absolute; bottom: -80px; left: -80px; width: 300px; height: 300px; background: rgba(255,255,255,.05); border-radius: 50%; }
 
+            .bk-filtros { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 14px 16px; }
+            .bk-filtros label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; color: #6b7280; flex: 1; min-width: 140px; }
+            .bk-filtros label.busca { flex: 2; min-width: 220px; }
+            .bk-filtros .bk-input { font-size: 14px; padding: 8px 10px; background: #fff; color: #1f2937; }
+            .bk-paginacao { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 16px; font-size: 13px; color: #6b7280; }
+            .bk-paginacao div { display: flex; gap: 8px; align-items: center; }
+            .bk-paginacao select { padding: 6px 8px; border: 1px solid #e5e7eb; border-radius: 8px; }
             .bk-alertas { display: flex; flex-direction: column; gap: 8px; margin-bottom: 20px; }
             .bk-alerta { display: flex; gap: 10px; align-items: flex-start; padding: 12px 16px; border-radius: 12px; font-size: 14px; line-height: 1.4; border: 1px solid; }
             .bk-alerta i { margin-top: 2px; }
@@ -315,6 +324,24 @@
                         <div class="table-title"><i class="fas fa-list"></i><h3>Backups Disponíveis</h3></div>
                         <div class="table-info"><span class="items-counter" id="itemsCounterBackup">0 backups</span></div>
                     </div>
+                    <div class="bk-filtros" id="bkFiltros">
+                        <label class="busca">Buscar<input type="search" class="bk-input" id="bkBusca" placeholder="Nome do arquivo ou data (ex.: 20/12/2026)"></label>
+                        <label>Tipo<select class="bk-input" id="bkTipo">
+                            <option value="">Todos</option>
+                            <option value="manual">Manual</option>
+                            <option value="automatico">Automático</option>
+                            <option value="pre-restauracao">Antes de restaurar</option>
+                            <option value="pre-exclusao">Antes de excluir</option>
+                        </select></label>
+                        <label>Armazenamento<select class="bk-input" id="bkLocal">
+                            <option value="">Todos</option>
+                            <option value="nuvem">Salvo na nuvem</option>
+                            <option value="sem-nuvem">Sem cópia na nuvem</option>
+                        </select></label>
+                        <label>De<input type="date" class="bk-input" id="bkDe"></label>
+                        <label>Até<input type="date" class="bk-input" id="bkAte"></label>
+                        <button type="button" class="bk-btn sec" id="bkLimpar">Limpar filtros</button>
+                    </div>
                     <div class="table-responsive">
                         <table class="data-table" id="tabelaBackups">
                             <thead>
@@ -333,6 +360,16 @@
                                 </td></tr>
                             </tbody>
                         </table>
+                    </div>
+                    <div class="bk-paginacao">
+                        <div>Por página
+                            <select id="bkPorPagina"><option>10</option><option>25</option><option>50</option></select>
+                        </div>
+                        <div>
+                            <button type="button" class="bk-btn sec" id="bkAnterior">Anterior</button>
+                            <span id="bkPaginaInfo"></span>
+                            <button type="button" class="bk-btn sec" id="bkProxima">Próxima</button>
+                        </div>
                     </div>
                 </div>
 
@@ -375,7 +412,51 @@
             }
         });
 
+        // filtros e paginação
+        const el = (id) => document.getElementById(id);
+        const refiltrar = () => { this.bkPagina = 1; this.renderizarTabelaBackups(); };
+        this.bkPagina = 1;
+        el('bkPorPagina').value = String(this.bkPorPagina);
+        el('bkBusca').addEventListener('input', refiltrar);
+        ['bkTipo', 'bkLocal', 'bkDe', 'bkAte'].forEach((id) => el(id).addEventListener('change', refiltrar));
+        el('bkPorPagina').addEventListener('change', (e) => { this.bkPorPagina = Number(e.target.value); refiltrar(); });
+        el('bkLimpar').addEventListener('click', () => {
+            ['bkBusca', 'bkTipo', 'bkLocal', 'bkDe', 'bkAte'].forEach((id) => { el(id).value = ''; });
+            refiltrar();
+        });
+        el('bkAnterior').addEventListener('click', () => { this.bkPagina -= 1; this.renderizarTabelaBackups(); });
+        el('bkProxima').addEventListener('click', () => { this.bkPagina += 1; this.renderizarTabelaBackups(); });
+
         await this.carregarBackups();
+    },
+
+    _bkFiltrar() {
+        const valor = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+        const busca = valor('bkBusca').trim().toLowerCase();
+        const tipo = valor('bkTipo');
+        const onde = valor('bkLocal');
+        // datas no fuso do navegador
+        const de = valor('bkDe') ? new Date(`${valor('bkDe')}T00:00:00`) : null;
+        const ate = valor('bkAte') ? new Date(`${valor('bkAte')}T23:59:59.999`) : null;
+
+        return (this.backups || []).filter((b) => {
+            const data = new Date(b.data);
+            if (tipo && b.tipo !== tipo) return false;
+            if (onde === 'nuvem' && !b.offsite) return false;
+            if (onde === 'sem-nuvem' && b.offsite) return false;
+            if (de && data < de) return false;
+            if (ate && data > ate) return false;
+            return !busca || `${b.nome} ${data.toLocaleString('pt-BR')}`.toLowerCase().includes(busca);
+        });
+    },
+
+    _bkAtualizarPaginacao(total, paginas) {
+        const el = (id) => document.getElementById(id);
+        const todos = (this.backups || []).length;
+        el('itemsCounterBackup').textContent = total === todos ? `${todos} backups` : `${total} de ${todos} backups`;
+        el('bkPaginaInfo').textContent = `Página ${this.bkPagina} de ${paginas}`;
+        el('bkAnterior').disabled = this.bkPagina <= 1;
+        el('bkProxima').disabled = this.bkPagina >= paginas;
     },
 
     async carregarBackups() {
@@ -444,13 +525,25 @@
                     <h3 style="color: #6b7280; margin-bottom: 5px;">Nenhum backup encontrado</h3>
                     <p style="color: #9ca3af;">Crie seu primeiro backup clicando em "Novo Backup"</p>
                 </td></tr>`;
-            document.getElementById('itemsCounterBackup').textContent = '0 backups';
+            this.bkPagina = 1;
+            this._bkAtualizarPaginacao(0, 1);
             return;
         }
 
+        const filtrados = this._bkFiltrar();
+        const paginas = Math.max(1, Math.ceil(filtrados.length / this.bkPorPagina));
+        this.bkPagina = Math.min(Math.max(1, this.bkPagina), paginas);
+        this._bkAtualizarPaginacao(filtrados.length, paginas);
+
+        if (!filtrados.length) {
+            tbody.innerHTML = '<tr><td colspan="6" class="bk-vazio">Nenhum backup corresponde aos filtros.</td></tr>';
+            return;
+        }
+        const inicio = (this.bkPagina - 1) * this.bkPorPagina;
+
         const copiaExterna = !!(this.backupStatus && this.backupStatus.copiaExterna);
 
-        tbody.innerHTML = this.backups.map((b) => {
+        tbody.innerHTML = filtrados.slice(inicio, inicio + this.bkPorPagina).map((b) => {
             const nome = this._bkEsc(b.nome);
             const legado = b.formato === 'legado';
 
@@ -499,8 +592,6 @@
                     </td>
                 </tr>`;
         }).join('');
-
-        document.getElementById('itemsCounterBackup').textContent = `${this.backups.length} backups`;
     },
 
     atualizarEstatisticasBackups() {
