@@ -281,6 +281,16 @@ const RETORNO_PAGINAS_PERMITIDAS = {
     '/corrigir-prova.html': ['professor', 'admin', 'super_admin', 'setor_pedagogico', 'supervisao', 'gestao_geral']
 };
 
+// Quem veio da página de vínculo (?redirect=vincular) volta para ela,
+// seja qual for o perfil
+const PAGINA_VINCULO = '/vincular-dispositivo.html';
+
+if (new URLSearchParams(window.location.search).get('redirect') === 'vincular') {
+    sessionStorage.setItem('login_return_url', PAGINA_VINCULO);
+} else if (sessionStorage.getItem('login_return_url') === PAGINA_VINCULO) {
+    sessionStorage.removeItem('login_return_url'); // sobra de uma tentativa abandonada
+}
+
 function obterDestinoFinal(destinoPadrao, role) {
     const salvo = sessionStorage.getItem('login_return_url');
     if (!salvo) return destinoPadrao;
@@ -289,6 +299,7 @@ function obterDestinoFinal(destinoPadrao, role) {
     try {
         const url = new URL(salvo, window.location.origin);
         if (url.origin !== window.location.origin) return destinoPadrao;
+        if (url.pathname === PAGINA_VINCULO) return PAGINA_VINCULO;
         const rolesPermitidos = RETORNO_PAGINAS_PERMITIDAS[url.pathname];
         if (!rolesPermitidos || !rolesPermitidos.includes(role)) return destinoPadrao;
         return url.pathname + url.search + url.hash;

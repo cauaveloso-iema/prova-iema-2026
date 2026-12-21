@@ -24,6 +24,18 @@
         '/corrigir-prova.html': ['professor', 'admin', 'super_admin', 'setor_pedagogico', 'supervisao', 'gestao_geral']
     };
 
+    // A página de vínculo vale para qualquer perfil (igual ao login.js)
+    const PAGINA_VINCULO = '/vincular-dispositivo.html';
+
+    function voltaParaVinculo() {
+        return sessionStorage.getItem('login_return_url') === PAGINA_VINCULO;
+    }
+
+    // Se a pessoa precisar refazer o login, o retorno não se perde
+    function urlLogin() {
+        return voltaParaVinculo() ? '/login.html?redirect=vincular' : '/login.html';
+    }
+
     function obterDestinoFinal(destinoPadrao, role) {
         const salvo = sessionStorage.getItem('login_return_url');
         if (!salvo) return destinoPadrao;
@@ -31,6 +43,7 @@
         try {
             const url = new URL(salvo, window.location.origin);
             if (url.origin !== window.location.origin) return destinoPadrao;
+            if (url.pathname === PAGINA_VINCULO) return PAGINA_VINCULO;
             const rolesPermitidos = RETORNO_PAGINAS_PERMITIDAS[url.pathname];
             if (!rolesPermitidos || !rolesPermitidos.includes(role)) return destinoPadrao;
             return url.pathname + url.search + url.hash;
@@ -258,24 +271,24 @@
 
             if (!this.token || !this.userId) {
                 this.showAlert('Sessão expirada. Faça login novamente.', 'error');
-                setTimeout(() => window.location.href = '/login.html', 2000);
+                setTimeout(() => window.location.href = urlLogin(), 2000);
                 return;
             }
             if (!isValidObjectId(this.userId)) {
                 this.showAlert('Sessão inválida. Faça login novamente.', 'error');
-                setTimeout(() => window.location.href = '/login.html', 2000);
+                setTimeout(() => window.location.href = urlLogin(), 2000);
                 return;
             }
 
             const payload = decodeJwtPayload(this.token);
             if (!payload) {
                 this.showAlert('Token inválido. Faça login novamente.', 'error');
-                setTimeout(() => window.location.href = '/login.html', 2000);
+                setTimeout(() => window.location.href = urlLogin(), 2000);
                 return;
             }
             if (payload.exp && payload.exp * 1000 < Date.now()) {
                 this.showAlert('Sessão expirada. Faça login novamente.', 'error');
-                setTimeout(() => window.location.href = '/login.html', 2000);
+                setTimeout(() => window.location.href = urlLogin(), 2000);
                 return;
             }
 
@@ -668,7 +681,7 @@
                     <i class="fas fa-fingerprint"></i> Ativar biometria
                 </button>
                 <button type="button" class="btn-pular" id="btnPularBio">
-                    Pular e ir para o painel
+                    ${voltaParaVinculo() ? 'Pular e vincular o dispositivo' : 'Pular e ir para o painel'}
                 </button>
             `;
             header.insertAdjacentElement('afterend', box);
@@ -827,7 +840,7 @@
 
             on('backBtn', 'click', () => {
                 limparSessao2fa();
-                window.location.href = '/login.html';
+                window.location.href = urlLogin();
             });
 
             // Máscaras dos campos

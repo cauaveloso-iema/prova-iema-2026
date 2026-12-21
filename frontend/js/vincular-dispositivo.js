@@ -21,6 +21,9 @@
     let estaVinculando = false;
     let tentativasDeteccao = 0;
     const MAX_TENTATIVAS = 15;
+    let tokenExibido = null;   // token da conta mostrada na tela
+    let preparando = false;
+    let vinculado = false;
     
     // ============ ELEMENTOS ============
     const elementos = {
@@ -44,12 +47,13 @@
         
         // 1. OPÇÃO A: Tentar pegar playerId da URL
         const urlParams = new URLSearchParams(window.location.search);
-        playerId = urlParams.get('playerId');
+        // Sem playerId na URL, recupera o que foi guardado antes de ir para o login
+        playerId = urlParams.get('playerId') || sessionStorage.getItem('vincular_playerId');
         
         if (playerId) {
-            console.log('✅ [OPÇÃO A] PlayerId da URL:', playerId.substring(0, 30) + '...');
+            console.log('✅ PlayerId da URL ou salvo antes do login:', playerId.substring(0, 30) + '...');
             elementos.playerIdBox.textContent = playerId.substring(0, 30) + '...';
-            verificarRetornoDeLogin();
+            await prepararConfirmacao();
             return;
         }
         
@@ -237,7 +241,7 @@
         console.log('✅ PlayerId definido:', playerId);
         console.log('👤 Verificando se o usuário está logado...');
         
-        verificarRetornoDeLogin();
+        prepararConfirmacao();
     }
     
     function mostrarErroDeteccao() {
@@ -258,90 +262,115 @@
     }
     
     // ============================================================
-    // VERIFICAR RETORNO DE LOGIN
+    // CONFIRMAÇÃO: mostra a conta e só vincula após o toque
+    // (evita que um link com o Player ID de outra pessoa vincule sozinho)
     // ============================================================
-    function verificarRetornoDeLogin() {
+    async function prepararConfirmacao() {
+        if (preparando || estaVinculando || vinculado) return;
+        
         const token = localStorage.getItem('auth_token');
-        const playerIdSalvo = sessionStorage.getItem('vincular_playerId');
+        tokenExibido = null;
         
-        console.log('🔐 Token existe?', token ? 'SIM' : 'NÃO');
+        // Não logado: o botão leva para o login
+        if (!token) return;
         
-        // Se já está logado, vincular automaticamente
-        if (token) {
-            console.log('✅ Usuário já está logado, vinculando automaticamente...');
+        preparando = true;
+        elementos.btnVincular.disabled = true;
+        mostrarStatus('🔄 Verificando sua conta...', 'loading');
+        
+        const { conta, expirada } = await buscarConta(token);
+        
+        preparando = false;
+        elementos.btnVincular.disabled = false;
+        
+        if (expirada) {
+            mostrarStatus('🔐 Sua sessão expirou. Toque em <strong>Confirmar Vínculo</strong> para entrar novamente.', 'error');
+            return;
+        }
+        
+        if (!conta) {
+            mostrarStatus('❌ Não foi possível verificar sua conta. Toque em <strong>Confirmar Vínculo</strong> para tentar de novo.', 'error');
+            return;
+        }
+        
+        tokenExibido = token;
+        const identificacao = conta.email
+            ? `<strong>${escapar(conta.nome)}</strong><br>${escapar(conta.email)}`
+            : `<strong>${escapar(conta.nome)}</strong>`;
+        
+        elementos.subTitulo.textContent = 'Confira a conta e toque em "Confirmar Vínculo".';
+        mostrarStatus(
+            `Vincular este dispositivo à conta:<br>${identificacao}<br><br>` +
+            'Só confirme se o dispositivo for seu.',
+            'loading'
+        );
+    }
+    
+    async function buscarConta(token) {
+        try {
+            const response = await fetch(`${API_BASE}/api/auth/me`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
             
-            // Se veio de um redirect de login, vincular imediatamente
-            if (playerIdSalvo === playerId) {
-                sessionStorage.removeItem('vincular_playerId');
+            if (response.status === 401 || response.status === 403) {
+                return { conta: null, expirada: true };
             }
+            if (!response.ok) return { conta: null };
             
-            setTimeout(() => {
-                vincular();
-            }, 500);
-        } else {
-            console.log('⚠️ Usuário NÃO está logado, aguardando clique...');
-            // O botão "Confirmar Vínculo" vai redirecionar para login
+            const data = await response.json();
+            const usuario = data.user || data.usuario || data.data || data;
+            const salvo = JSON.parse(localStorage.getItem('user_data') || '{}');
+            const nome = usuario.nome || salvo.nome;
+            const email = usuario.email || salvo.email;
+            
+            // Sem nome nem email não há o que confirmar
+            if (!nome && !email) return { conta: null };
+            
+            return { conta: { nome: nome || email, email: nome ? email : '' } };
+        } catch (error) {
+            return { conta: null };
         }
     }
     
     // ============================================================
-    // FUNÇÃO PRINCIPAL DE VÍNCULO
+    // FUNÇÃO PRINCIPAL DE VÍNCULO (chamada apenas pelo botão)
     // ============================================================
     window.vincular = async function() {
-        if (estaVinculando) {
-            console.log('⏳ Já está vinculando...');
-            return;
-        }
-        
-        estaVinculando = true;
+        if (estaVinculando || preparando || vinculado) return;
         
         try {
-            // Verificar se tem playerId
             if (!playerId) {
-                // Tentar detectar novamente
-                const detectado = await tentarDetectar();
-                if (!detectado) {
+                // Ao detectar, a própria detecção mostra a conta para confirmar
+                if (!await tentarDetectar()) {
                     mostrarStatus('❌ Dispositivo não detectado. Tente novamente.', 'error');
-                    estaVinculando = false;
-                    return;
                 }
+                return;
             }
             
-            // Verificar se está logado
             const token = localStorage.getItem('auth_token');
             
             if (!token) {
                 return redirecionarParaLogin();
             }
             
-            // Verificar token válido
-            const tokenValido = await verificarToken(token);
-            
-            if (!tokenValido) {
-                return redirecionarParaLogin();
+            // A conta ainda não foi mostrada (ou mudou em outra aba)
+            if (token !== tokenExibido) {
+                const { expirada } = await buscarConta(token);
+                if (expirada) return redirecionarParaLogin();
+                await prepararConfirmacao();
+                return;
             }
             
-            // Fazer o vínculo
+            estaVinculando = true;
             await fazerVinculo(token);
             
         } catch (error) {
             console.error('❌ Erro no vínculo:', error);
-            mostrarStatus('❌ Erro inesperado: ' + error.message, 'error');
+            mostrarStatus('❌ Erro inesperado: ' + escapar(error.message), 'error');
             elementos.btnVincular.disabled = false;
             estaVinculando = false;
         }
     };
-    
-    async function verificarToken(token) {
-        try {
-            const response = await fetch(`${API_BASE}/api/auth/me`, {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-            return response.ok;
-        } catch (error) {
-            return false;
-        }
-    }
     
     function redirecionarParaLogin() {
         console.log('🔐 Redirecionando para login...');
@@ -358,6 +387,9 @@
         
         elementos.icon.className = 'icon loading';
         elementos.icon.innerHTML = '<i class="fas fa-user-lock"></i>';
+        
+        estaVinculando = true; // evita toques repetidos durante o redirecionamento
+        elementos.btnVincular.disabled = true;
         
         setTimeout(() => {
             window.location.href = '/login.html?redirect=vincular';
@@ -398,19 +430,21 @@
     
     function mostrarSucesso(usuario) {
         console.log('✅ Vínculo realizado!', usuario);
+        vinculado = true;
+        sessionStorage.removeItem('vincular_playerId');
         
         elementos.icon.className = 'icon';
         elementos.icon.innerHTML = '<i class="fas fa-check"></i>';
         
         elementos.titulo.textContent = 'Vinculado!';
         elementos.subTitulo.innerHTML = 
-            `Olá <strong>${usuario.nome}</strong>!<br><br>` +
+            `Olá <strong>${escapar(usuario.nome)}</strong>!<br><br>` +
             `Você receberá notificações push neste dispositivo.`;
         
         mostrarStatus(
             `✅ <strong>Dispositivo vinculado!</strong><br>` +
-            `Conta: ${usuario.email}<br>` +
-            `Perfil: ${traduzirRole(usuario.role)}`,
+            `Conta: ${escapar(usuario.email)}<br>` +
+            `Perfil: ${escapar(traduzirRole(usuario.role))}`,
             'success'
         );
         
@@ -430,7 +464,7 @@
         elementos.icon.className = 'icon error';
         elementos.icon.innerHTML = '<i class="fas fa-times"></i>';
         
-        mostrarStatus('❌ ' + mensagem, 'error');
+        mostrarStatus('❌ ' + escapar(mensagem), 'error');
         
         elementos.btnVincular.disabled = false;
         estaVinculando = false;
@@ -454,7 +488,11 @@
                 'supervisao': '/supervisao.html',
                 'psicologia': '/psicologia.html',
                 'assistente-social': '/assistente-social.html',
-                'protagonismo': '/protagonismo.html'
+                'protagonismo': '/protagonismo.html',
+                'biblioteca': '/biblioteca.html',
+                'secretaria': '/secretaria.html',
+                'recepcao': '/recepcao.html',
+                'gestao-adm': '/gestao-adm.html'
             };
             
             window.location.href = redirectMap[role] || '/';
@@ -465,8 +503,15 @@
     }
     
     window.cancelar = function() {
+        sessionStorage.removeItem('vincular_playerId');
         window.location.href = '/';
     };
+    
+    function escapar(texto) {
+        const div = document.createElement('div');
+        div.textContent = texto == null ? '' : String(texto);
+        return div.innerHTML;
+    }
     
     function mostrarStatus(mensagem, tipo) {
         elementos.status.innerHTML = mensagem;
