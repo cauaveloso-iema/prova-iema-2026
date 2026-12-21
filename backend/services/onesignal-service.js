@@ -35,17 +35,14 @@ class OneSignalService {
         try {
             // ===== VALIDAÇÕES INICIAIS =====
             if (!this.appId || !this.apiKey) {
-                console.log('🔕 Push desabilitado - OneSignal não configurado');
                 return false;
             }
 
             if (!usuarioId) {
-                console.log('⚠️ ID do usuário não fornecido');
                 return false;
             }
 
             if (!titulo || !mensagem) {
-                console.log('⚠️ Título e mensagem são obrigatórios');
                 return false;
             }
 
@@ -54,18 +51,13 @@ class OneSignalService {
             const user = await User.findById(usuarioId).select('onesignalPlayerId nome email');
             
             if (!user) {
-                console.log(`⚠️ Usuário ${usuarioId} não encontrado no banco`);
                 return false;
             }
 
             if (!user.onesignalPlayerId) {
-                console.log(`⚠️ Usuário ${usuarioId} (${user.nome || 'sem nome'}) não tem player_id cadastrado`);
                 return false;
             }
 
-            console.log(`📤 Enviando push para usuário ${usuarioId} (${user.nome || 'N/A'}) via OneSignal`);
-            console.log(`   Título: ${titulo}`);
-            console.log(`   Player ID: ${user.onesignalPlayerId.substring(0, 8)}...`);
 
             // ===== 🔥 CORREÇÃO CRÍTICA: TIMESTAMP VÁLIDO =====
             // Timestamp em milissegundos (formato JavaScript)
@@ -81,7 +73,6 @@ class OneSignalService {
                 dataEnvio: new Date().toISOString()      // Data ISO para debug
             };
 
-            console.log(`   Timestamp: ${timestampAtual} (${new Date(timestampAtual).toLocaleString('pt-BR')})`);
 
             // ===== MONTAR PAYLOAD DA NOTIFICAÇÃO =====
             const payload = {
@@ -131,9 +122,6 @@ class OneSignalService {
 
             // ===== PROCESSAR RESPOSTA =====
             if (response.data && response.data.id) {
-                console.log(`✅ Push enviado com sucesso!`);
-                console.log(`   ID: ${response.data.id}`);
-                console.log(`   Destinatários: ${response.data.recipients || 1}`);
                 
                 // Retornar dados completos da resposta
                 return {
@@ -145,7 +133,7 @@ class OneSignalService {
                     timestamp: timestampAtual
                 };
             } else {
-                console.log(`⚠️ Resposta inesperada do OneSignal:`, response.data);
+                console.error(`⚠️ Resposta inesperada do OneSignal:`, response.data);
                 return false;
             }
 
@@ -189,12 +177,10 @@ class OneSignalService {
     async enviarPushLote(usuariosIds, titulo, mensagem, dados = {}) {
         try {
             if (!this.appId || !this.apiKey) {
-                console.log('🔕 Push desabilitado - OneSignal não configurado');
                 return { success: false, error: 'OneSignal não configurado' };
             }
 
             if (!usuariosIds || !Array.isArray(usuariosIds) || usuariosIds.length === 0) {
-                console.log('⚠️ Lista de usuários vazia');
                 return { success: false, error: 'Nenhum usuário fornecido' };
             }
 
@@ -210,11 +196,9 @@ class OneSignalService {
                 .filter(id => id && id.length > 0);
 
             if (playerIds.length === 0) {
-                console.log('⚠️ Nenhum player_id válido encontrado');
                 return { success: false, error: 'Nenhum usuário com push habilitado' };
             }
 
-            console.log(`📤 Enviando push em lote para ${playerIds.length} dispositivos`);
 
             const payload = {
                 app_id: this.appId,
@@ -242,7 +226,6 @@ class OneSignalService {
                 }
             });
 
-            console.log(`✅ Push em lote enviado! ID: ${response.data.id}`);
             
             return {
                 success: true,

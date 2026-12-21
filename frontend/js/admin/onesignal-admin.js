@@ -61,6 +61,12 @@
     .os-form{padding:20px;display:grid;gap:14px}
     .os-form label{display:grid;gap:6px;font-size:13px;font-weight:600;color:#374151}
     .os-linha{display:flex;gap:8px;align-items:center}
+    .os-fundo{position:fixed;inset:0;background:rgba(17,24,39,.55);display:flex;align-items:center;justify-content:center;z-index:100000;padding:16px}
+    .os-caixa{background:#fff;color:#1f2937;border-radius:12px;width:100%;max-width:440px;padding:24px;display:grid;gap:14px}
+    .os-caixa h3,.os-caixa p{margin:0}
+    .os-barra{height:8px;background:#e5e7eb;border-radius:8px;overflow:hidden}
+    .os-barra div{height:100%;width:0;background:#c13b3b;transition:width .25s}
+    .os-caixa .os-btn{justify-self:end}
     @media(max-width:700px){.os{padding:12px}.os-resumo{grid-template-columns:1fr 1fr}}
     `;
 
@@ -664,28 +670,51 @@
         return null;
     },
 
-    enviarParaDispositivo(playerId, texto) {
-        return api(`/api/admin/onesignal/testar/${playerId}`, 'POST',
-            { ...texto, dados: { tipo: 'notificacao_admin', timestamp: Date.now() } });
-    },
-
-    enviarPushOneSignal(playerId) {
-        this.abrirModalOneSignal('Enviar notificação', this.formularioEnvioOneSignal(), {
-            saveText: 'Enviar',
-            onSave: async () => {
-                const texto = this.lerMensagemOneSignal();
-                if (!texto) return;
-                try {
-                    await this.enviarParaDispositivo(playerId, texto);
-                    this.showToast('Notificação enviada', 'success');
-                    this.closeModal();
-                } catch (error) {
-                    this.showToast(error.message, 'error');
-                }
+    // Janela de progresso própria: não depende do modal do painel
+    async enviarComProgressoOneSignal(titulo, ids, tamanho, enviarGrupo) {
+        this.injetarEstilosOneSignal();
+        this.enviandoOneSignal = true;
+        const fundo = document.createElement('div');
+        fundo.className = 'os-fundo';
+        fundo.innerHTML = `<div class="os-caixa" role="dialog" aria-modal="true" aria-label="${esc(titulo)}">
+            <h3>${esc(titulo)}</h3>
+            <div class="os-barra"><div></div></div>
+            <p class="os-contagem" aria-live="polite"></p>
+            <p class="os-sub">Não feche nem recarregue a página.</p>
+            <button class="os-btn" disabled>Enviando…</button>
+        </div>`;
+        document.body.appendChild(fundo);
+        const barra = fundo.querySelector('.os-barra div');
+        const contagem = fundo.querySelector('.os-contagem');
+        const botao = fundo.querySelector('button');
+        let processados = 0, enviados = 0, falhas = 0, erro = '';
+        const mostrar = () => {
+            barra.style.width = `${processados / ids.length * 100}%`;
+            contagem.textContent = `${processados} de ${ids.length}. Enviadas: ${enviados}. Falhas: ${falhas}.`;
+        };
+        mostrar();
+        for (let i = 0; i < ids.length; i += tamanho) {
+            const grupo = ids.slice(i, i + tamanho);
+            try {
+                const r = await enviarGrupo(grupo, i === 0);
+                enviados += r.enviados || 0;
+                falhas += r.erros || 0;
+            } catch (e) {
+                falhas += grupo.length;
+                erro = e.message;
             }
-        });
+            processados += grupo.length;
+            mostrar();
+        }
+        this.enviandoOneSignal = false;
+        fundo.querySelector('h3').textContent = falhas ? 'Envio concluído com falhas' : 'Envio concluído';
+        fundo.querySelector('.os-sub').textContent = erro;
+        botao.textContent = 'Fechar';
+        botao.disabled = false;
+        botao.onclick = () => fundo.remove();
     },
 
+    // ---------- Nova notificação ----------
     destinatariosOneSignal(segmento) {
         const semana = Date.now() / 1000 - 7 * 86400;
         return this.onesignalDispositivos.filter(d =>
@@ -693,51 +722,64 @@
             segmento === 'vinculados' ? d.status === 'vinculado' : true);
     },
 
-    abrirModalEnvioMassa() {
+    enviarPushOneSignal(playerId) {
+        this.abrirModalEnvioMassa(playerId);
+    },
+
+    abrirModalEnvioMassa(playerId) {
         const opcao = (v, n) => `<option value="${v}">${n} (${this.destinatariosOneSignal(v).length})</option>`;
         this.abrirModalOneSignal('Nova notificação', this.formularioEnvioOneSignal(`
-            <label>Enviar para<select class="os-campo" id="massaSegmento">
+            <label>Enviar para<select class="os-campo" id="massaSegmento" onchange="document.getElementById('massaIndividual').hidden = this.value !== 'individual'">
                 ${opcao('todos', 'Todos os dispositivos')}${opcao('ativos', 'Ativos nos últimos 7 dias')}${opcao('vinculados', 'Somente vinculados')}
-            </select></label>`), { saveText: 'Enviar notificação', onSave: () => this.enviarNotificacaoEmMassa() });
+                <option value="individual">Uma pessoa ou dispositivo</option>
+            </select></label>
+            <div id="massaIndividual" class="os-form" style="padding:0" hidden>
+                <input class="os-campo" type="search" placeholder="Buscar por nome, e-mail ou Player ID" aria-label="Buscar destinatário" oninput="admin.listarDestinatariosOneSignal(this.value)">
+                <select class="os-campo" id="massaDestino" size="6" aria-label="Destinatário"></select>
+            </div>`), { saveText: 'Enviar notificação', onSave: () => this.enviarNotificacaoEmMassa() });
+        this.listarDestinatariosOneSignal('');
+        if (typeof playerId === 'string') {
+            document.getElementById('massaSegmento').value = 'individual';
+            document.getElementById('massaIndividual').hidden = false;
+            document.getElementById('massaDestino').value = playerId;
+        }
+    },
+
+    listarDestinatariosOneSignal(busca) {
+        const termo = busca.trim().toLowerCase();
+        document.getElementById('massaDestino').innerHTML = this.onesignalDispositivos
+            .filter(d => [d.playerId, d.usuario?.nome, d.usuario?.email].some(v => v?.toLowerCase().includes(termo)))
+            .map(d => `<option value="${esc(d.playerId)}">${esc(d.usuario?.nome || 'Sem vínculo')} (${esc(this.getTipoDispositivo(d.deviceType))}, ${esc(d.playerId.substring(0, 8))})</option>`)
+            .join('');
     },
 
     async enviarNotificacaoEmMassa() {
         const texto = this.lerMensagemOneSignal();
         if (!texto || this.enviandoOneSignal) return;
-        const lista = this.destinatariosOneSignal(document.getElementById('massaSegmento').value);
-        if (!lista.length) return this.showToast('Nenhum dispositivo neste grupo', 'error');
-        if (!await this.confirmar('Confirmar envio', `Enviar <strong>${esc(texto.titulo)}</strong> para ${lista.length} dispositivo(s)?`)) return;
-
-        this.enviandoOneSignal = true;
-        this.showToast('Enviando notificação…', 'info');
-        try {
-            const r = await api('/api/admin/onesignal/enviar-massa', 'POST', {
-                ...texto, playerIds: lista.map(d => d.playerId), dados: { tipo: 'notificacao_admin' }
-            });
-            this.showToast(`Enviadas: ${r.enviados}. Falhas: ${r.erros}.`, r.erros ? 'error' : 'success');
-            if (!r.erros) this.closeModal();
-        } catch (error) {
-            this.showToast(error.message, 'error');
-        } finally {
-            this.enviandoOneSignal = false;
-        }
+        const segmento = document.getElementById('massaSegmento').value;
+        const destino = document.getElementById('massaDestino').value;
+        const ids = segmento === 'individual'
+            ? (destino ? [destino] : [])
+            : this.destinatariosOneSignal(segmento).map(d => d.playerId);
+        if (!ids.length) return this.showToast('Escolha pelo menos um destinatário', 'error');
+        if (ids.length > 1 && !await this.confirmar('Confirmar envio',
+            `Enviar <strong>${esc(texto.titulo)}</strong> para ${ids.length} dispositivos?`)) return;
+        this.closeModal();
+        await this.enviarComProgressoOneSignal('Enviando notificação', ids, Math.ceil(ids.length / 20),
+            playerIds => api('/api/admin/onesignal/enviar-massa', 'POST',
+                { ...texto, playerIds, dados: { tipo: 'notificacao_admin' } }));
     },
 
     async executarSolicitacaoVinculoMassa() {
-        const total = this.destinatariosOneSignal('todos').filter(d => d.status !== 'vinculado').length;
-        if (!total) return this.showToast('Todos os dispositivos já estão vinculados', 'success');
+        const ids = this.onesignalDispositivos.filter(d => d.status !== 'vinculado').map(d => d.playerId);
+        if (!ids.length) return this.showToast('Todos os dispositivos já estão vinculados', 'success');
         if (this.enviandoOneSignal || !await this.confirmar('Pedir vínculo',
-            `Enviar a ${total} dispositivo(s) sem vínculo uma notificação com o link? Ao tocar e entrar na conta, o vínculo é feito. Os usuários ativos sem vínculo também receberão um aviso dentro do sistema.`)) return;
-        this.enviandoOneSignal = true;
-        this.showToast('Enviando pedidos de vínculo…', 'info');
-        try {
-            const data = await api('/api/admin/onesignal/solicitar-vinculo-massa', 'POST');
-            this.showToast(`Pedidos enviados: ${data.enviados || 0}. Falhas: ${data.erros || 0}.`, data.erros ? 'info' : 'success');
-        } catch (error) {
-            this.showToast(error.message, 'error');
-        } finally {
-            this.enviandoOneSignal = false;
-        }
+            `Enviar a ${ids.length} dispositivo(s) sem vínculo uma notificação com o link? Os usuários ativos sem vínculo também receberão um aviso dentro do sistema.`)) return;
+        this.closeModal();
+        await this.enviarComProgressoOneSignal('Pedindo vínculo', ids, 3,
+            (playerIds, primeiro) => api('/api/admin/onesignal/solicitar-vinculo-massa', 'POST',
+                { playerIds, avisar: primeiro }));
+        await this.atualizarOneSignal();
     },
 
     async verDetalhesUsuario(usuarioId) {

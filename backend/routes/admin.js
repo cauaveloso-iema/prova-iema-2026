@@ -6194,6 +6194,7 @@ router.post('/onesignal/enviar-massa', authenticateTokenLocal, isSuperAdmin, asy
           headings: { en: titulo, pt: titulo },
           contents: { en: mensagem, pt: mensagem },
           data: { ...dados, timestamp: Date.now() },
+          android_intent: 'com.iema.provas.Screen1',
           android_sound: 'notification',
           android_led_color: 'FF0D6EFD',
           android_accent_color: 'FF0D6EFD',
@@ -6259,7 +6260,7 @@ router.post('/onesignal/solicitar-vinculo-massa', authenticateTokenLocal, isSupe
 
     const dispositivosOrfaos = todosDispositivos.filter(d => {
       const pid = d.id || d.playerId;
-      return pid && !playerIdsVinculados.has(pid);
+      return pid && !playerIdsVinculados.has(pid) && (!req.body?.playerIds || req.body.playerIds.includes(pid));
     });
 
     if (dispositivosOrfaos.length === 0) {
@@ -6318,7 +6319,7 @@ router.post('/onesignal/solicitar-vinculo-massa', authenticateTokenLocal, isSupe
     let notificacoesInternasCriadas = 0;
 
     try {
-      const usuariosParaNotificar = await User.find({
+      const usuariosParaNotificar = req.body?.avisar === false ? [] : await User.find({
         ativo: true,
         _id: { $ne: req.userId },
         onesignalPlayerId: { $in: [null, ''] } // só quem não tem vínculo

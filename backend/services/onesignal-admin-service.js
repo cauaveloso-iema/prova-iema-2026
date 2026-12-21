@@ -76,7 +76,6 @@ class OneSignalAdminService {
     // ============ BUSCAR DISPOSITIVO POR ID ============
     async buscarDispositivo(playerId) {
         try {
-            console.log(`🔍 Buscando dispositivo ${playerId.substring(0, 8)}...`);
             
             const response = await axios.get(`${this.baseUrl}/players/${playerId}`, {
                 params: { app_id: this.appId },
@@ -104,7 +103,6 @@ class OneSignalAdminService {
     // ============ ATUALIZAR TAGS DO DISPOSITIVO ============
     async atualizarTags(playerId, tags) {
         try {
-            console.log(`🏷️ Atualizando tags do dispositivo ${playerId.substring(0, 8)}...`);
             
             const response = await axios.put(`${this.baseUrl}/players/${playerId}`, {
                 app_id: this.appId,
@@ -134,7 +132,6 @@ class OneSignalAdminService {
     // ============ DELETAR DISPOSITIVO ============
     async deletarDispositivo(playerId) {
         try {
-            console.log(`🗑️ Deletando dispositivo ${playerId.substring(0, 8)} do OneSignal...`);
             
             const response = await axios.delete(`${this.baseUrl}/players/${playerId}`, {
                 params: { app_id: this.appId },
@@ -163,7 +160,6 @@ class OneSignalAdminService {
     // ============ ENVIAR NOTIFICAÇÃO DE TESTE (COM SUPORTE A URL) ============
     async enviarNotificacaoTeste(playerId, titulo, mensagem, adminNome = 'Administrador', extras = {}) {
         try {
-            console.log(`📤 Enviando notificação de teste para ${playerId.substring(0, 8)}...`);
             
             const timestamp = Date.now();
             
@@ -193,8 +189,6 @@ class OneSignalAdminService {
                 ttl: 86400  // ✅ Adicionado para garantir entrega
             };
             
-            // 🔍 Log de debug do payload (útil para verificar se a URL está sendo enviada)
-            console.log('📦 Payload OneSignal:', JSON.stringify(payload, null, 2));
             
             const response = await axios.post(`${this.baseUrl}/notifications`, payload, {
                 headers: {
