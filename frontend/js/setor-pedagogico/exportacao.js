@@ -151,3 +151,21 @@ Object.assign(SetorPedagogico.prototype, {
     },
 
 });
+
+// ============================================
+// BLOQUEIO: cliques repetidos não baixam o mesmo CSV várias vezes
+// ============================================
+(function () {
+    const original = SetorPedagogico.prototype.gerarBaixarCSV;
+    const recentes = new Set();
+    SetorPedagogico.prototype.gerarBaixarCSV = function (opts) {
+        const nome = opts?.nomeArquivo || 'relatorio';
+        if (recentes.has(nome)) return false;
+        const gerado = original.call(this, opts);
+        if (gerado) {
+            recentes.add(nome);
+            setTimeout(() => recentes.delete(nome), 1500);
+        }
+        return gerado;
+    };
+})();

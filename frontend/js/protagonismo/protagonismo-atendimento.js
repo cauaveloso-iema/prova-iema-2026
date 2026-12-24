@@ -1201,6 +1201,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
         if (empty) empty.style.display = 'none';
         lista.style.display = 'block';
         lista.innerHTML = '<div class="text-center py-3"><i class="fas fa-spinner fa-spin"></i> Buscando...</div>';
+        const meuPedido = ultimoPedido.alunos;
 
         try {
             const params = new URLSearchParams();
@@ -1213,6 +1214,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
             });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const data = await response.json();
+            if (meuPedido !== ultimoPedido.alunos) return;
 
             if (data.success && Array.isArray(data.alunos) && data.alunos.length > 0) {
                 state.alunosBuscados = data.alunos;
@@ -2006,6 +2008,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
             state.modoEdicao = { ativo: false, registroId: null, codigoProtocolo: null };
             esconderBannerEdicao();
 
+            versaoDados++;
             await carregarLista(1);
             resetarFormulario();
 
@@ -2105,6 +2108,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
         if (!container) return;
 
         container.innerHTML = '<div class="text-center py-5"><p>Carregando histórico...</p></div>';
+        const meuPedido = ultimoPedido.lista;
 
         try {
             const mes = document.getElementById('atendFiltroMes')?.value || '';
@@ -2122,6 +2126,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
             if (!response.ok) throw new Error(`API retornou HTTP ${response.status}`);
             const data = await response.json();
             if (!data.success) throw new Error(data.error || 'Erro na listagem');
+            if (meuPedido !== ultimoPedido.lista) return;
 
             state.registros = data.registros || [];
             state.paginacao = {
@@ -2405,8 +2410,8 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
         if (span) span.textContent = '';
     }
 
-    function cancelarEdicao() {
-        if (!window.confirm('Cancelar a edição? As alterações não salvas serão perdidas.')) return;
+    async function cancelarEdicao() {
+        if (!(await window.confirm('Cancelar a edição? As alterações não salvas serão perdidas.'))) return;
         resetarFormulario();
         showToast('Edição cancelada.', 'info');
     }
@@ -2419,7 +2424,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
         const codigo = registro?.codigoProtocolo || '';
         const nome = registro?.alunoNome || '';
 
-        if (!window.confirm(`Tem certeza que deseja EXCLUIR o atendimento ${codigo ? codigo + ' ' : ''}de ${nome}?\n\nEsta ação não pode ser desfeita.`)) return;
+        if (!(await window.confirm(`Tem certeza que deseja EXCLUIR o atendimento ${codigo ? codigo + ' ' : ''}de ${nome}?\n\nEsta ação não pode ser desfeita.`))) return;
 
         try {
             const response = await fetch(`/api/atendimento-protagonismo/${id}`, {
@@ -2429,6 +2434,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
             const data = await response.json();
             if (!data.success) throw new Error(data.error || 'Erro ao excluir');
             showToast('🗑️ Atendimento excluído com sucesso!', 'success');
+            versaoDados++;
             await carregarLista(state.paginacao.pagina || 1);
         } catch (e) {
             console.error(e);
@@ -2734,6 +2740,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
         };
 
         container.innerHTML = `<div class="text-center py-5"><div style="width:40px;height:40px;border:4px solid #f3f3f3;border-top:4px solid #7e22ce;border-radius:50%;margin:0 auto 15px;animation:spinProt 1s linear infinite;"></div><p>Gerando relatório...</p></div>`;
+        const meuPedido = ultimoPedido.relatorio;
 
         try {
             const params = new URLSearchParams();
@@ -2751,6 +2758,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const data = await response.json();
             if (!data.success) throw new Error(data.error || 'Erro no relatório');
+            if (meuPedido !== ultimoPedido.relatorio) return;
 
             state.relatorio.dados = data.registros || [];
             state.relatorio.exportavel = state.relatorio.dados.length > 0;
@@ -3034,6 +3042,108 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
         }
         init();
     }
+
+    // ============================================
+    // BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+    // ============================================
+    const emAndamento = {};
+    const ultimoPedido = {};
+    let versaoDados = 0;
+    const idsExportar = ['atendBtnExportarCSV', 'atendBtnExportarPDF'];
+    const valor = (id) => document.getElementById(id)?.value || '';
+
+    // chamada repetida não faz nova requisição: recebe a mesma promessa da que está em andamento
+    // acao: data-action do botão que mostra "Aguarde..." | desativar: id travado durante a ação
+    function travar(nome, original, { esperaMinima = 0, chave = () => nome, acao, desativar, depois } = {}) {
+        return function (...args) {
+            const id = chave(...args);
+            if (emAndamento[id]) return emAndamento[id];
+
+            const alvo = window.event?.target?.closest?.('[data-action]');
+            const botao = acao && alvo && [].concat(acao).includes(alvo.getAttribute('data-action')) ? alvo : null;
+            const conteudo = botao ? botao.innerHTML : '';
+            if (botao) {
+                botao.disabled = true;
+                botao.style.pointerEvents = 'none';
+                // botões só com ícone continuam do mesmo tamanho
+                botao.innerHTML = botao.textContent.trim()
+                    ? '<i class="fas fa-spinner fa-spin"></i> Aguarde...'
+                    : '<i class="fas fa-spinner fa-spin"></i>';
+            }
+
+            const controle = desativar ? document.getElementById(desativar) : null;
+            const desativei = controle && !controle.disabled;
+            if (desativei) controle.disabled = true;
+
+            let resultado;
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                resultado = original.apply(this, args);
+            } catch (erro) {
+                resultado = Promise.reject(erro);
+            }
+
+            const promessa = Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))])
+                .then(([retorno]) => retorno)
+                .finally(() => {
+                    delete emAndamento[id];
+                    if (botao) {
+                        botao.innerHTML = conteudo;
+                        botao.disabled = false;
+                        botao.style.pointerEvents = '';
+                    }
+                    if (desativei) controle.disabled = false;
+                    if (depois) depois();
+                });
+            emAndamento[id] = promessa;
+            return promessa;
+        };
+    }
+
+    // registrar e assinar já mostram "Salvando..." no próprio botão
+    registrarAtendimento = travar('registrarAtendimento', registrarAtendimento);
+    salvarAssinaturaInline = travar('salvarAssinaturaInline', salvarAssinaturaInline);
+    toggleAssinatura = travar('toggleAssinatura', toggleAssinatura, { desativar: 'atendNecessitaAssinatura' });
+    refazerAssinatura = travar('refazerAssinatura', refazerAssinatura, { acao: 'refazerAssinatura' });
+    cancelarSessaoAssinatura = travar('cancelarSessaoAssinatura', cancelarSessaoAssinatura, { acao: 'cancelarSessaoAssinatura' });
+
+    cancelarEdicao = travar('cancelarEdicao', cancelarEdicao);
+    verificarAtendimento = travar('verificarAtendimento', verificarAtendimento, { acao: 'verificarAtendimento' });
+    editarAtendimento = travar('editarAtendimento', editarAtendimento, { acao: 'editarAtendimento' });
+    excluirAtendimento = travar('excluirAtendimento', excluirAtendimento,
+        { acao: 'excluirAtendimento', chave: (id) => `excluir-${id}` });
+    imprimirAtendimento = travar('imprimirAtendimento', imprimirAtendimento,
+        { acao: ['imprimirAtendimento', 'imprimirDoModal'], esperaMinima: 3000, chave: (id) => `imprimir-${id}` });
+
+    // buscas: a chave inclui os filtros, então mudar o filtro continua buscando
+    buscarAlunos = travar('buscarAlunos', buscarAlunos, {
+        chave: (termo) => (ultimoPedido.alunos = JSON.stringify(['alunos', termo, valor('atendFiltroTurma'), valor('atendFiltroCurso')]))
+    });
+    carregarLista = travar('carregarLista', carregarLista, {
+        acao: 'buscarLista',
+        chave: (pagina = 1) => (ultimoPedido.lista = JSON.stringify(['lista', versaoDados, pagina, valor('atendFiltroMes'), valor('atendFiltroBusca')]))
+    });
+    carregarDashboard = travar('carregarDashboard', carregarDashboard);
+    carregarTurmasECursosAtendimento = travar('carregarTurmasECursosAtendimento', carregarTurmasECursosAtendimento);
+
+    // relatório: CSV e PDF ficam desativados durante a busca
+    const gerarRelatorioTravado = travar('gerarRelatorio', gerarRelatorio, {
+        acao: 'gerarRelatorio',
+        esperaMinima: 1500,
+        chave: () => (ultimoPedido.relatorio = JSON.stringify(['relatorio', 'DataInicio DataFim Categoria Turma Curso Busca'
+            .split(' ').map(campo => valor('atendRel' + campo))])),
+        depois: () => idsExportar.forEach(id => {
+            const b = document.getElementById(id);
+            if (b) b.disabled = !state.relatorio.exportavel;
+        })
+    });
+    gerarRelatorio = function () {
+        const promessa = gerarRelatorioTravado.apply(this, arguments);
+        idsExportar.forEach(id => { const b = document.getElementById(id); if (b) b.disabled = true; });
+        return promessa;
+    };
+    exportarCSVRelatorio = travar('exportarCSVRelatorio', exportarCSVRelatorio, { acao: 'exportarCSV', esperaMinima: 1500 });
+    exportarPDFRelatorio = travar('exportarPDFRelatorio', exportarPDFRelatorio, { acao: 'exportarPDFRelatorio', esperaMinima: 3000 });
 
     // ============================================
     // 📦 EXPORTAR API GLOBAL

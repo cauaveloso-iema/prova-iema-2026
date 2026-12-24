@@ -149,3 +149,59 @@ function habilitarBotoesRelatorio() {
     if (btnCSV) btnCSV.disabled = false;
     if (btnPDF) btnPDF.disabled = false;
 }
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const emAndamento = {};
+    const ultimoPedido = {};
+
+    // chamada repetida não faz nova requisição: recebe a mesma promessa da que está em andamento
+    function travar(nome, original, { esperaMinima = 0, chave = () => nome, exportar = [], temDados } = {}) {
+        return function (...args) {
+            const id = chave(...args);
+            if (emAndamento[id]) return emAndamento[id];
+
+            const botao = window.event?.target?.closest?.('button');
+            const usarBotao = botao && (botao.getAttribute('onclick') || '').includes(nome + '(');
+            const conteudo = usarBotao ? botao.innerHTML : '';
+            if (usarBotao) {
+                botao.disabled = true;
+                // botões só com ícone continuam do mesmo tamanho
+                botao.innerHTML = botao.textContent.trim()
+                    ? '<i class="fas fa-spinner fa-spin"></i> Aguarde...'
+                    : '<i class="fas fa-spinner fa-spin"></i>';
+            }
+
+            // durante a busca, CSV e PDF ficam desativados
+            const botoesExportar = exportar.map(i => document.getElementById(i)).filter(Boolean);
+            botoesExportar.forEach(b => { b.disabled = true; });
+
+            let resultado;
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                resultado = original.apply(this, args);
+            } catch (erro) {
+                resultado = Promise.reject(erro);
+            }
+
+            const promessa = Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))])
+                .then(([valor]) => valor)
+                .finally(() => {
+                    delete emAndamento[id];
+                    if (usarBotao) {
+                        botao.innerHTML = conteudo;
+                        botao.disabled = false;
+                    }
+                    botoesExportar.forEach(b => { b.disabled = !temDados(); });
+                });
+            emAndamento[id] = promessa;
+            return promessa;
+        };
+    }
+
+    carregarRelatorio = travar('carregarRelatorio', carregarRelatorio, { esperaMinima: 1500, exportar: ['btnExportarCSVPsicologia', 'btnExportarPDFPsicologia'], temDados: () => !!relatorioData });
+    carregarTurmasParaRelatorio = travar('carregarTurmasParaRelatorio', carregarTurmasParaRelatorio);
+    carregarAlunosParaRelatorio = travar('carregarAlunosParaRelatorio', carregarAlunosParaRelatorio);
+})();

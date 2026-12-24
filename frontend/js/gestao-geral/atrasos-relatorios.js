@@ -489,3 +489,61 @@ window.exportarCSV = exportarCSV;
 window.selecionarAlunoAutocomplete = selecionarAlunoAutocomplete;
 
 window.exportarPDFAtrasos = exportarPDFAtrasos;
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const emAndamento = {};
+
+    // chamada repetida não faz nova requisição: recebe a mesma promessa da que está em andamento
+    function travar(nome, original, { esperaMinima = 0, chave = () => nome, exportar = () => [], temDados } = {}) {
+        return function (...args) {
+            const id = chave(...args);
+            if (emAndamento[id]) return emAndamento[id];
+
+            const botao = window.event?.target?.closest?.('button');
+            const ids = exportar(...args);
+            const usarBotao = botao && (ids.includes(botao.id) || (botao.getAttribute('onclick') || '').includes(nome + '('));
+            const conteudo = usarBotao ? botao.innerHTML : '';
+            if (usarBotao) {
+                botao.disabled = true;
+                botao.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Aguarde...';
+            }
+
+            // durante a busca, CSV e PDF ficam desativados
+            const botoesExportar = temDados ? ids.map(i => document.getElementById(i)).filter(Boolean) : [];
+            botoesExportar.forEach(b => { b.disabled = true; });
+
+            let resultado;
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                resultado = original.apply(this, args);
+            } catch (erro) {
+                resultado = Promise.reject(erro);
+            }
+
+            const promessa = Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))])
+                .then(([valor]) => valor)
+                .finally(() => {
+                    delete emAndamento[id];
+                    if (usarBotao) {
+                        botao.innerHTML = conteudo;
+                        botao.disabled = false;
+                    }
+                    botoesExportar.forEach(b => { b.disabled = !temDados(...args); });
+                });
+            emAndamento[id] = promessa;
+            return promessa;
+        };
+    }
+
+    const exportar = () => ['btnExportarCSVAtrasos', 'btnExportarPDFAtrasos'];
+
+    window.carregarRelatorio = carregarRelatorio = travar('carregarRelatorio', carregarRelatorio,
+        { esperaMinima: 1500, exportar, temDados: () => !!relatorioData });
+    window.exportarCSV = exportarCSV = travar('exportarCSV', exportarCSV, { esperaMinima: 1500 });
+    window.exportarPDFAtrasos = exportarPDFAtrasos = travar('exportarPDFAtrasos', exportarPDFAtrasos, { esperaMinima: 3000 });
+    carregarTurmasParaRelatorio = travar('carregarTurmasParaRelatorio', carregarTurmasParaRelatorio);
+    carregarAlunosParaRelatorio = travar('carregarAlunosParaRelatorio', carregarAlunosParaRelatorio);
+})();

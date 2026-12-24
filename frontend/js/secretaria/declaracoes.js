@@ -1,3 +1,71 @@
+// PDF dentro do aplicativo: gera o arquivo e baixa (mesmo caminho do backup)
+window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
+    const aviso = document.createElement('div');
+    aviso.style.cssText = 'position:fixed;left:16px;right:16px;bottom:24px;z-index:2147483647;background:#0f1535;color:#fff;padding:14px;border-radius:10px;text-align:center';
+    aviso.textContent = 'Preparando o download...';
+    const quadro = document.createElement('iframe');
+    quadro.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0';
+    document.body.append(quadro, aviso);
+    const fim = (texto) => { aviso.textContent = texto; quadro.remove(); setTimeout(() => aviso.remove(), 6000); };
+    const doc = quadro.contentDocument;
+    doc.open();
+    doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace('</head>', '<style>.no-print,.btn-print{display:none!important}</style></head>'));
+    doc.close();
+    const lib = doc.createElement('script');
+    lib.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    lib.onerror = () => fim('Erro: o gerador de PDF não carregou.');
+    lib.onload = () => {
+        quadro.contentWindow.html2pdf().set({
+            margin: 6,
+            image: { type: 'jpeg', quality: 0.92 },
+            html2canvas: { scale: 1.5, useCORS: true, windowWidth: 794 },
+            jsPDF: { unit: 'mm', format: 'a4' },
+            pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' }
+        }).from(doc.body).outputPdf('blob').then((blob) => {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+            a.download = nome;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            fim('Download enviado: ' + nome);
+        }).catch((erro) => fim('Erro ao gerar o PDF: ' + erro.message));
+    };
+    doc.head.appendChild(lib);
+};
+
+// Documentos da Secretaria: a janela abre já no clique (antes de consultar o servidor) e, no app, o PDF é baixado
+window.prepararDocumento = window.prepararDocumento || function () {
+    const noApp = !!window.AppInventor;
+    const win = noApp ? null : window.open('', '_blank');
+    if (win) win.document.body.innerHTML = '<p style="font-family:Arial;padding:20px">Preparando o documento...</p>';
+
+    return {
+        cancelar() { if (win && !win.closed) win.close(); },
+        // devolve false quando não foi possível mostrar o documento
+        mostrar(html, nome, { imprimir = false, depois } = {}) {
+            if (noApp) {
+                window.baixarPdfApp(html, nome + '_' + Date.now() + '.pdf');
+                if (imprimir && depois) depois();
+                return true;
+            }
+            if (!win || win.closed) return false;
+            win.document.open();
+            win.document.write(html);
+            win.document.close();
+            if (!imprimir) return true;
+            // espera as imagens carregarem (no máximo 10 s) para imprimir
+            let tentativas = 0;
+            const espera = setInterval(() => {
+                if (win.document.readyState !== 'complete' && ++tentativas < 50) return;
+                clearInterval(espera);
+                setTimeout(() => { if (win.closed) return; win.print(); if (depois) depois(); }, 500);
+            }, 200);
+            return true;
+        }
+    };
+};
+
 // frontend/js/secretaria/declaracoes.js (extraído de secretaria.js)
 
 async function carregarOpcoesDeclaracao() {
@@ -268,6 +336,8 @@ async function buscarUsuarioDeclaracao(termo) {
             headers: { 'Authorization': `Bearer ${token}` }
         });
         const data = await response.json();
+        // a resposta de um texto antigo não substitui a do mais novo
+        if (termo !== safeGet('declBuscaUsuario')?.value.trim() && safeGet('declBuscaUsuario')) return;
 
         if (!data.success || !Array.isArray(data.usuarios) || data.usuarios.length === 0) {
             listEl.innerHTML = '<div style="padding:15px;text-align:center;color:#6b7280;">Nenhum usuário encontrado</div>';
@@ -316,6 +386,7 @@ async function carregarAlunosDeclaracaoPorTurma() {
             headers: { 'Authorization': `Bearer ${token}` }
         });
         const data = await response.json();
+        if (safeGet('declFiltroTurma')?.value !== turma) return;
 
         if (data.success && Array.isArray(data.alunos)) {
             alunosDeclaracaoPorTurma = data.alunos;
@@ -456,16 +527,15 @@ function validarDeclaracao(dados) {
 async function emitirDeclaracao(modo) {
     const dados = coletarDadosDeclaracao();
     if (!validarDeclaracao(dados)) return;
+    const documento = window.prepararDocumento();
 
     if (modo === 'preview') {
         const html = gerarHTMLDeclaracao(tipoDeclaracaoAtual, dados);
-        const win = window.open('', '_blank');
-        win.document.write(html);
-        win.document.close();
-        win.onload = () => setTimeout(() => win.print(), 500);
+        if (!documento.mostrar(html, 'declaracao', { imprimir: true })) notificar('⚠️ O navegador bloqueou a janela. Libere os pop-ups deste site e tente de novo.', 'warning', 6000);
         return;
     }
 
+    let salva = false;
     try {
         const response = await fetch('/api/secretaria/declaracoes', {
             method: 'POST',
@@ -477,15 +547,17 @@ async function emitirDeclaracao(modo) {
             })
         });
         const data = await response.json();
-        if (!data.success) { notificar('Erro ao salvar: ' + (data.error || ''), 'error'); return; }
+        if (!data.success) { documento.cancelar(); notificar('Erro ao salvar: ' + (data.error || ''), 'error'); return; }
 
+        salva = true;
         notificar('✅ Declaração salva!', 'success');
         const html = gerarHTMLDeclaracao(tipoDeclaracaoAtual, dados);
-        const win = window.open('', '_blank');
-        win.document.write(html);
-        win.document.close();
-        win.onload = () => setTimeout(() => { win.print(); marcarDeclaracaoComoImpressa(data.declaracao.id); }, 500);
-    } catch (error) { notificar('Erro ao emitir declaração', 'error'); }
+        const mostrou = documento.mostrar(html, 'declaracao', { imprimir: true, depois: () => marcarDeclaracaoComoImpressa(data.declaracao.id) });
+        if (!mostrou) notificar('⚠️ Declaração salva, mas a janela não abriu. Reimprima pelo histórico, sem emitir de novo.', 'warning', 8000);
+    } catch (error) {
+        documento.cancelar();
+        notificar(salva ? '⚠️ Declaração salva. Reimprima pelo histórico, sem emitir de novo.' : 'Erro ao emitir declaração', salva ? 'warning' : 'error');
+    }
 }
 
 async function marcarDeclaracaoComoImpressa(id) {
@@ -678,3 +750,63 @@ function gerarHTMLDeclaracao(tipo, dados) {
     </body>
     </html>`;
 }
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const emAndamento = {};
+    const ultimoPedido = {};
+
+    // chamada repetida não faz nova requisição: recebe a mesma promessa da que está em andamento
+    function travar(nome, original, { esperaMinima = 0, chave = () => nome, exportar = [], temDados } = {}) {
+        return function (...args) {
+            const id = chave(...args);
+            if (emAndamento[id]) return emAndamento[id];
+
+            const botao = window.event?.target?.closest?.('button');
+            const usarBotao = botao && (botao.getAttribute('onclick') || '').includes(nome + '(');
+            const conteudo = usarBotao ? botao.innerHTML : '';
+            if (usarBotao) {
+                botao.disabled = true;
+                // botões só com ícone continuam do mesmo tamanho
+                botao.innerHTML = botao.textContent.trim()
+                    ? '<i class="fas fa-spinner fa-spin"></i> Aguarde...'
+                    : '<i class="fas fa-spinner fa-spin"></i>';
+            }
+
+            // durante a busca, CSV e PDF ficam desativados
+            const botoesExportar = exportar.map(i => document.getElementById(i)).filter(Boolean);
+            botoesExportar.forEach(b => { b.disabled = true; });
+
+            let resultado;
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                resultado = original.apply(this, args);
+            } catch (erro) {
+                resultado = Promise.reject(erro);
+            }
+
+            const promessa = Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))])
+                .then(([valor]) => valor)
+                .finally(() => {
+                    delete emAndamento[id];
+                    if (usarBotao) {
+                        botao.innerHTML = conteudo;
+                        botao.disabled = false;
+                    }
+                    botoesExportar.forEach(b => { b.disabled = !temDados(); });
+                });
+            emAndamento[id] = promessa;
+            return promessa;
+        };
+    }
+
+    emitirDeclaracao = travar('emitirDeclaracao', emitirDeclaracao, { esperaMinima: 3000 });
+    carregarOpcoesDeclaracao = travar('carregarOpcoesDeclaracao', carregarOpcoesDeclaracao);
+    // buscas: mudar o texto ou a turma continua buscando
+    buscarUsuarioDeclaracao = travar('buscarUsuarioDeclaracao', buscarUsuarioDeclaracao,
+        { chave: (termo) => (ultimoPedido.usuario = JSON.stringify(['usuario', tipoDeclaracaoAtual, termo])) });
+    carregarAlunosDeclaracaoPorTurma = travar('carregarAlunosDeclaracaoPorTurma', carregarAlunosDeclaracaoPorTurma,
+        { chave: () => `turma-${safeGet('declFiltroTurma')?.value}` });
+})();

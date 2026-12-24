@@ -1,3 +1,41 @@
+// PDF dentro do aplicativo: gera o arquivo e baixa (mesmo caminho do backup)
+window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
+    const deitado = /@page\s*\{[^}]*landscape/i.test(html);
+    const largura = deitado ? 1123 : 794;
+    const aviso = document.createElement('div');
+    aviso.style.cssText = 'position:fixed;left:16px;right:16px;bottom:24px;z-index:2147483647;background:#0f1535;color:#fff;padding:14px;border-radius:10px;text-align:center';
+    aviso.textContent = 'Preparando o download...';
+    const quadro = document.createElement('iframe');
+    quadro.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + largura + 'px;height:1123px;border:0';
+    document.body.append(quadro, aviso);
+    const fim = (texto) => { aviso.textContent = texto; quadro.remove(); setTimeout(() => aviso.remove(), 6000); };
+    const doc = quadro.contentDocument;
+    doc.open();
+    doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace('</head>', '<style>.no-print,.btn-print{display:none!important}</style></head>'));
+    doc.close();
+    const lib = doc.createElement('script');
+    lib.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    lib.onerror = () => fim('Erro: o gerador de PDF não carregou.');
+    lib.onload = () => {
+        quadro.contentWindow.html2pdf().set({
+            margin: 6,
+            image: { type: 'jpeg', quality: 0.92 },
+            html2canvas: { scale: 1.5, useCORS: true, windowWidth: largura },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: deitado ? 'landscape' : 'portrait' },
+            pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' }
+        }).from(doc.body).outputPdf('blob').then((blob) => {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+            a.download = nome;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            fim('Download enviado: ' + nome);
+        }).catch((erro) => fim('Erro ao gerar o PDF: ' + erro.message));
+    };
+    doc.head.appendChild(lib);
+};
+
 // js/protocolo-provas-module.js
 // ============================================================================
 // MÓDULO: PROTOCOLO DE PROVAS
@@ -2552,7 +2590,7 @@ const ProtocoloProvasModule = (function() {
             showToast('✅ ' + result.message, 'success');
 
             // Perguntar se quer imprimir
-            const imprimir = confirm('Deseja IMPRIMIR o protocolo agora?');
+            const imprimir = await window.confirm('Deseja IMPRIMIR o protocolo agora?');
             if (imprimir) {
                 imprimirProtocolo(result.protocolo.id);
             }
@@ -3306,6 +3344,7 @@ const ProtocoloProvasModule = (function() {
                 </html>
             `;
 
+            if (window.AppInventor) { window.baixarPdfApp(html, 'protocolo_provas_' + Date.now() + '.pdf'); return; }
             const win = window.open('', '_blank');
             win.document.write(html);
             win.document.close();
@@ -3798,6 +3837,81 @@ const ProtocoloProvasModule = (function() {
         document.body.appendChild(toast);
         setTimeout(() => toast.remove(), 3000);
     }
+
+    // ============================================
+    // BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+    // ============================================
+    (function () {
+        const emAndamento = {};
+        const valoresDosCampos = () => Array.from(document.querySelectorAll('input, select, textarea'))
+            .map(c => c.type === 'checkbox' || c.type === 'radio' ? c.checked : c.value).join('|');
+
+        // espera: tempo mínimo travado | campos: mudar um filtro permite chamar de novo
+        // soClique: atualizações feitas pelo próprio sistema (depois de salvar ou excluir) não são bloqueadas
+        // semIcone: a função já cuida do próprio botão | desativa: botões travados junto
+        function travar(nome, original, { espera = 0, campos, soClique, semIcone, desativa } = {}) {
+            return function (...args) {
+                const evento = window.event;
+                if (soClique && evento?.type !== 'click') return original.apply(this, args);
+
+                const id = nome + JSON.stringify(args) + (campos ? valoresDosCampos() : '');
+                if (emAndamento[id]) return emAndamento[id];
+
+                const alvo = evento?.target?.closest?.('button, a');
+                const botao = alvo && (alvo.getAttribute('onclick') || '').includes(nome + '(') ? alvo : null;
+                const conteudo = botao && !semIcone ? botao.innerHTML : '';
+                if (botao) {
+                    botao.style.pointerEvents = 'none';
+                    if (!semIcone) {
+                        botao.innerHTML = botao.textContent.trim()
+                            ? '<i class="fas fa-spinner fa-spin"></i> Aguarde...'
+                            : '<i class="fas fa-spinner fa-spin"></i>';
+                    }
+                }
+
+                const travados = desativa ? Array.from(document.querySelectorAll(desativa)).filter(e => !e.disabled) : [];
+                if (evento?.target?.type === 'checkbox' && !evento.target.disabled) travados.push(evento.target);
+                travados.forEach(e => { e.disabled = true; });
+
+                let resultado;
+                try {
+                    // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                    resultado = original.apply(this, args);
+                } catch (erro) {
+                    resultado = Promise.reject(erro);
+                }
+
+                const promessa = Promise.all([resultado, new Promise(resolve => setTimeout(resolve, espera))])
+                    .then(([valor]) => valor)
+                    .finally(() => {
+                        delete emAndamento[id];
+                        if (botao) {
+                            botao.style.pointerEvents = '';
+                            if (!semIcone) botao.innerHTML = conteudo;
+                        }
+                        travados.forEach(e => { e.disabled = false; });
+                    });
+                emAndamento[id] = promessa;
+                return promessa;
+            };
+        }
+
+        registrarProtocolo = travar('registrarProtocolo', registrarProtocolo, { semIcone: true });
+        salvarEdicao = travar('salvarEdicao', salvarEdicao, { semIcone: true });
+        salvarAssinaturaInline = travar('salvarAssinaturaInline', salvarAssinaturaInline, { semIcone: true });
+        toggleAssinatura = travar('toggleAssinatura', toggleAssinatura, { semIcone: true });
+        refazerAssinatura = travar('refazerAssinatura', refazerAssinatura);
+        cancelarSessaoAssinatura = travar('cancelarSessaoAssinatura', cancelarSessaoAssinatura);
+        adicionarTurma = travar('adicionarTurma', adicionarTurma, { campos: true });
+        verProtocolo = travar('verProtocolo', verProtocolo);
+        editarProtocolo = travar('editarProtocolo', editarProtocolo);
+        excluirProtocolo = travar('excluirProtocolo', excluirProtocolo);
+        imprimirProtocolo = travar('imprimirProtocolo', imprimirProtocolo, { espera: 3000 });
+        carregarProfessores = travar('carregarProfessores', carregarProfessores);
+        carregarTurmas = travar('carregarTurmas', carregarTurmas);
+        carregarLista = travar('carregarLista', carregarLista, { soClique: true, campos: true });
+        carregarDashboard = travar('carregarDashboard', carregarDashboard, { soClique: true, campos: true });
+    })();
 
     // ============================================
     // 🌐 API PÚBLICA

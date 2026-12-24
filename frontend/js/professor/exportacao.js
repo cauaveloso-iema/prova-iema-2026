@@ -1208,3 +1208,58 @@ async function exportarDadosTurmasPDF() {
         mostrarAlerta('mostrarAlertaGeralMinhasTurmas', `❌ Erro: ${error.message}`, 'error');
     }
 }
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const emAndamento = {};
+
+    // chamada repetida não faz nova requisição: recebe a mesma promessa da que está em andamento
+    function travar(nome, original, { esperaMinima = 0, chave = () => nome, exportar = () => [], temDados } = {}) {
+        return function (...args) {
+            const id = chave(...args);
+            if (emAndamento[id]) return emAndamento[id];
+
+            const botao = window.event?.target?.closest?.('button');
+            const ids = exportar(...args);
+            const usarBotao = botao && (ids.includes(botao.id) || (botao.getAttribute('onclick') || '').includes(nome + '('));
+            const conteudo = usarBotao ? botao.innerHTML : '';
+            if (usarBotao) {
+                botao.disabled = true;
+                botao.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Aguarde...';
+            }
+
+            // durante a busca, CSV e PDF ficam desativados
+            const botoesExportar = temDados ? ids.map(i => document.getElementById(i)).filter(Boolean) : [];
+            botoesExportar.forEach(b => { b.disabled = true; });
+
+            let resultado;
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                resultado = original.apply(this, args);
+            } catch (erro) {
+                resultado = Promise.reject(erro);
+            }
+
+            const promessa = Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))])
+                .then(([valor]) => valor)
+                .finally(() => {
+                    delete emAndamento[id];
+                    if (usarBotao) {
+                        botao.innerHTML = conteudo;
+                        botao.disabled = false;
+                    }
+                    botoesExportar.forEach(b => { b.disabled = !temDados(...args); });
+                });
+            emAndamento[id] = promessa;
+            return promessa;
+        };
+    }
+
+    exportarNotasAlunosExcel = travar('exportarNotasAlunosExcel', exportarNotasAlunosExcel, { esperaMinima: 1500 });
+    exportarDadosProvasExcel = travar('exportarDadosProvasExcel', exportarDadosProvasExcel, { esperaMinima: 1500 });
+    exportarTurmasExcel = travar('exportarTurmasExcel', exportarTurmasExcel, { esperaMinima: 1500 });
+    exportarDadosProvasPDF = travar('exportarDadosProvasPDF', exportarDadosProvasPDF, { esperaMinima: 3000 });
+    exportarDadosTurmasPDF = travar('exportarDadosTurmasPDF', exportarDadosTurmasPDF, { esperaMinima: 3000 });
+})();

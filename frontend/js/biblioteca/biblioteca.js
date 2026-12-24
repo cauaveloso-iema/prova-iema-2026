@@ -820,7 +820,7 @@ async function carregarAlunosPorTurma() {
       headers: { 'Authorization': `Bearer ${token}` }
     });
     const d = await r.json();
-    if (d.success) {
+    if (d.success && safeGet('filtroTurmaManual')?.value === turma) {
       alunosPorTurma = d.alunos;
       filtrarAlunosManual();
     }
@@ -1296,6 +1296,8 @@ async function carregarListaVisitasDashboard(pagina = null) {
   const loading = safeGet('loadingVisitasDashboard');
   if (loading) loading.style.display = 'block';
   
+  const consulta = JSON.stringify([dashboardPaginaAtual, dashboardFiltros]);
+
   try {
     const params = new URLSearchParams({
       limit: 10,
@@ -1313,6 +1315,8 @@ async function carregarListaVisitasDashboard(pagina = null) {
       headers: { 'Authorization': `Bearer ${token}` }
     });
     const d = await r.json();
+    
+    if (consulta !== JSON.stringify([dashboardPaginaAtual, dashboardFiltros])) return;
     
     if (!d.success) {
       container.innerHTML = '<div class="alert alert-danger">Erro ao carregar visitas</div>';
@@ -3393,3 +3397,102 @@ document.addEventListener('DOMContentLoaded', function() {
     });
   }
 });
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const ocupado = {};
+    const pendente = {};
+
+    // chave: o que conta como "a mesma ação" | area: parte da tela que fica sem clique
+    // desativar: outros controles travados junto | repetir: atualiza de novo se o sistema pedir durante a carga
+    function travar(nome, original, { esperaMinima = 0, chave = () => nome, area, desativar, repetir } = {}) {
+        return async function executar(...args) {
+            const id = chave(...args);
+            const botao = window.event?.target?.closest?.('button, a');
+            const clicado = botao && (botao.getAttribute('onclick') || '').includes(nome + '(') ? botao : null;
+
+            if (ocupado[id]) {
+                if (repetir && !clicado) pendente[id] = () => executar.apply(this, args);
+                return;
+            }
+            ocupado[id] = true;
+
+            const conteudo = clicado ? clicado.innerHTML : '';
+            if (clicado) {
+                clicado.disabled = true;
+                clicado.style.pointerEvents = 'none';
+                clicado.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+            }
+
+            const bloco = area ? safeGet(area) : null;
+            if (bloco) { bloco.style.pointerEvents = 'none'; bloco.style.opacity = '0.6'; }
+
+            const outros = desativar ? Array.from(document.querySelectorAll(desativar)).filter(e => !e.disabled) : [];
+            outros.forEach(e => { e.disabled = true; });
+
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                const resultado = original.apply(this, args);
+                await Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))]);
+            } finally {
+                ocupado[id] = false;
+                if (clicado) {
+                    clicado.innerHTML = conteudo;
+                    clicado.disabled = false;
+                    clicado.style.pointerEvents = '';
+                }
+                if (bloco) { bloco.style.pointerEvents = ''; bloco.style.opacity = ''; }
+                outros.forEach(e => { e.disabled = false; });
+
+                const proxima = pendente[id];
+                delete pendente[id];
+                if (proxima) proxima();
+            }
+        };
+    }
+
+    // Registro e atendimentos
+    registrarEntrada = travar('registrarEntrada', registrarEntrada, { esperaMinima: 1500 });
+    registrarSaida = travar('registrarSaida', registrarSaida, { esperaMinima: 1500 });
+    buscarAluno = travar('buscarAluno', buscarAluno, { area: 'listaAlunosManual' });
+    finalizarAtendimentoAtivo = travar('finalizarAtendimentoAtivo', finalizarAtendimentoAtivo);
+    editarAtendimento = travar('editarAtendimento', editarAtendimento);
+    verDetalhesAtendimento = travar('verDetalhesAtendimento', verDetalhesAtendimento);
+    salvarEdicaoAtendimento = travar('salvarEdicaoAtendimento', salvarEdicaoAtendimento);
+    excluirAtendimento = travar('excluirAtendimento', excluirAtendimento, { chave: (id) => `excluir-${id}` });
+
+    // Listas (chave inclui a seleção, para que trocar turma, filtro ou página continue funcionando)
+    carregarAlunosPorTurma = travar('carregarAlunosPorTurma', carregarAlunosPorTurma, {
+        chave: () => `turma-${safeGet('filtroTurmaManual')?.value}`
+    });
+    carregarListaVisitasDashboard = travar('carregarListaVisitasDashboard', carregarListaVisitasDashboard, {
+        chave: (pagina) => 'lista-' + JSON.stringify([pagina ?? dashboardPaginaAtual, dashboardFiltros]),
+        repetir: true
+    });
+    carregarAtendimentosAtivos = travar('carregarAtendimentosAtivos', carregarAtendimentosAtivos, { repetir: true });
+    carregarDashboard = travar('carregarDashboard', carregarDashboard, { repetir: true });
+
+    // Relatórios, impressão e QR Code
+    carregarRelatorio = travar('carregarRelatorio', carregarRelatorio, {
+        esperaMinima: 1500,
+        desativar: '[onclick*="exportarCSV("], [onclick*="exportarPDF("]'
+    });
+    exportarCSV = travar('exportarCSV', exportarCSV, { esperaMinima: 1500 });
+    exportarPDF = travar('exportarPDF', exportarPDF, { esperaMinima: 3000 });
+    imprimirAtendimentosAtivos = travar('imprimirAtendimentosAtivos', imprimirAtendimentosAtivos, { esperaMinima: 3000 });
+    baixarQRCode = travar('baixarQRCode', baixarQRCode, { esperaMinima: 3000 });
+    imprimirQRCode = travar('imprimirQRCode', imprimirQRCode, { esperaMinima: 3000 });
+
+    // Configuração (o liga/desliga e o Salvar usam a mesma trava)
+    const travaConfig = { chave: () => 'config', desativar: '#configVisitasAbertas' };
+    atualizarConfiguracaoBiblioteca = travar('atualizarConfiguracaoBiblioteca', atualizarConfiguracaoBiblioteca, travaConfig);
+    salvarConfiguracaoBiblioteca = travar('salvarConfiguracaoBiblioteca', salvarConfiguracaoBiblioteca, travaConfig);
+
+    // Notificações ("Marcar todas" já se bloqueia sozinho)
+    carregarListaNotificacoes = travar('carregarListaNotificacoes', carregarListaNotificacoes, { repetir: true });
+    abrirNotificacao = travar('abrirNotificacao', abrirNotificacao, { chave: (id) => `abrir-${id}` });
+    excluirNotificacao = travar('excluirNotificacao', excluirNotificacao, { chave: (id) => `notificacao-${id}` });
+    limparMinhasNotificacoes = travar('limparMinhasNotificacoes', limparMinhasNotificacoes);
+})();

@@ -1,3 +1,41 @@
+// PDF dentro do aplicativo: gera o arquivo e baixa (mesmo caminho do backup)
+window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
+    const deitado = /@page\s*\{[^}]*landscape/i.test(html);
+    const largura = deitado ? 1123 : 794;
+    const aviso = document.createElement('div');
+    aviso.style.cssText = 'position:fixed;left:16px;right:16px;bottom:24px;z-index:2147483647;background:#0f1535;color:#fff;padding:14px;border-radius:10px;text-align:center';
+    aviso.textContent = 'Preparando o download...';
+    const quadro = document.createElement('iframe');
+    quadro.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + largura + 'px;height:1123px;border:0';
+    document.body.append(quadro, aviso);
+    const fim = (texto) => { aviso.textContent = texto; quadro.remove(); setTimeout(() => aviso.remove(), 6000); };
+    const doc = quadro.contentDocument;
+    doc.open();
+    doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace('</head>', '<style>.no-print,.btn-print{display:none!important}</style></head>'));
+    doc.close();
+    const lib = doc.createElement('script');
+    lib.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    lib.onerror = () => fim('Erro: o gerador de PDF não carregou.');
+    lib.onload = () => {
+        quadro.contentWindow.html2pdf().set({
+            margin: 6,
+            image: { type: 'jpeg', quality: 0.92 },
+            html2canvas: { scale: 1.5, useCORS: true, windowWidth: largura },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: deitado ? 'landscape' : 'portrait' },
+            pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' }
+        }).from(doc.body).outputPdf('blob').then((blob) => {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+            a.download = nome;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            fim('Download enviado: ' + nome);
+        }).catch((erro) => fim('Erro ao gerar o PDF: ' + erro.message));
+    };
+    doc.head.appendChild(lib);
+};
+
 // ============================================================================
 // 2chamada-pedagogico.js
 // 2ª CHAMADA — SETOR PEDAGÓGICO (com RASCUNHO AUTOMÁTICO integrado)
@@ -3740,6 +3778,7 @@ class Segunda2ChamadaPedagogico {
 
         const html = this.gerarHTMLRelatorio2Chamada(data);
 
+        if (window.AppInventor) { window.baixarPdfApp(html, 'relatorio_2chamada_' + Date.now() + '.pdf'); return; }
         const win = window.open('', '_blank');
         win.document.write(html);
         win.document.close();
@@ -4426,6 +4465,7 @@ class Segunda2ChamadaPedagogico {
                 if (qrD.success && qrD.qrCode) qr = qrD.qrCode;
             } catch (e) { console.warn('Sem QR Code'); }
 
+            if (window.AppInventor) { window.baixarPdfApp(this.gerarHTMLImpressaoSegundaChamada(a, qr), '2chamada_' + Date.now() + '.pdf'); return; }
             const win = window.open('', '_blank');
             win.document.write(this.gerarHTMLImpressaoSegundaChamada(a, qr));
             win.document.close();
@@ -5223,6 +5263,89 @@ class Segunda2ChamadaPedagogico {
         return mapa[modulo] || modulo;
     }
 }
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const emAndamento = {};
+    const valoresDosCampos = () => Array.from(document.querySelectorAll('input, select, textarea'))
+        .map(c => c.type === 'checkbox' || c.type === 'radio' ? c.checked : c.value).join('|');
+
+    // espera: tempo mínimo travado | campos: mudar um filtro permite chamar de novo
+    // soClique: atualizações feitas pelo próprio sistema (depois de salvar ou excluir) não são bloqueadas
+    // semIcone: a função já cuida do próprio botão | desativa: botões travados junto
+    function travar(nome, original, { espera = 0, campos, soClique, semIcone, desativa } = {}) {
+        return function (...args) {
+            const evento = window.event;
+            if (soClique && evento?.type !== 'click') return original.apply(this, args);
+
+            const id = nome + JSON.stringify(args) + (campos ? valoresDosCampos() : '');
+            if (emAndamento[id]) return emAndamento[id];
+
+            const alvo = evento?.target?.closest?.('button, a');
+            const botao = alvo && (alvo.getAttribute('onclick') || '').includes(nome + '(') ? alvo : null;
+            const conteudo = botao && !semIcone ? botao.innerHTML : '';
+            if (botao) {
+                botao.style.pointerEvents = 'none';
+                if (!semIcone) {
+                    botao.innerHTML = botao.textContent.trim()
+                        ? '<i class="fas fa-spinner fa-spin"></i> Aguarde...'
+                        : '<i class="fas fa-spinner fa-spin"></i>';
+                }
+            }
+
+            const travados = desativa ? Array.from(document.querySelectorAll(desativa)).filter(e => !e.disabled) : [];
+            if (evento?.target?.type === 'checkbox' && !evento.target.disabled) travados.push(evento.target);
+            travados.forEach(e => { e.disabled = true; });
+
+            let resultado;
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                resultado = original.apply(this, args);
+            } catch (erro) {
+                resultado = Promise.reject(erro);
+            }
+
+            const promessa = Promise.all([resultado, new Promise(resolve => setTimeout(resolve, espera))])
+                .then(([valor]) => valor)
+                .finally(() => {
+                    delete emAndamento[id];
+                    if (botao) {
+                        botao.style.pointerEvents = '';
+                        if (!semIcone) botao.innerHTML = conteudo;
+                    }
+                    travados.forEach(e => { e.disabled = false; });
+                });
+            emAndamento[id] = promessa;
+            return promessa;
+        };
+    }
+
+    const regras = {
+        registrarSegundaChamada: { semIcone: true },
+        salvarEdicaoSegundaChamada: { semIcone: true },
+        salvarAssinaturaInline: { semIcone: true },
+        salvarAssinaturaTela: { semIcone: true },
+        toggleNecessitaAssinatura: { semIcone: true },
+        refazerAssinatura: {},
+        cancelarSessaoAssinatura: {},
+        buscarAlunoSegundaChamada: {},
+        verDetalhesSegundaChamada: {},
+        abrirEditarSegundaChamada: {},
+        excluirSegundaChamada: {},
+        imprimirSegundaChamada: { espera: 3000 },
+        exportarCSVSegundaChamada: { espera: 1500 },
+        exportarPDF2Chamada: { espera: 3000 },
+        carregarRelatorioSegundaChamada: { campos: true, espera: 1500, desativa: '[onclick*="exportarCSVSegundaChamada("], [onclick*="exportarPDF2Chamada("]' },
+        carregarAlunosParaRelatorioSegundaChamada: {},
+        carregarListaSegundaChamada: { soClique: true, campos: true },
+        carregarDashboardSegundaChamada: { soClique: true, campos: true },
+    };
+    Object.entries(regras).forEach(([nome, regra]) => {
+        if (typeof Segunda2ChamadaPedagogico.prototype[nome] === 'function') Segunda2ChamadaPedagogico.prototype[nome] = travar(nome, Segunda2ChamadaPedagogico.prototype[nome], regra);
+    });
+})();
 
 // ============================================================================
 // INSTALADOR: copia todos os métodos (e getters) para a classe principal

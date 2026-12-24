@@ -1,3 +1,71 @@
+// PDF dentro do aplicativo: gera o arquivo e baixa (mesmo caminho do backup)
+window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
+    const aviso = document.createElement('div');
+    aviso.style.cssText = 'position:fixed;left:16px;right:16px;bottom:24px;z-index:2147483647;background:#0f1535;color:#fff;padding:14px;border-radius:10px;text-align:center';
+    aviso.textContent = 'Preparando o download...';
+    const quadro = document.createElement('iframe');
+    quadro.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0';
+    document.body.append(quadro, aviso);
+    const fim = (texto) => { aviso.textContent = texto; quadro.remove(); setTimeout(() => aviso.remove(), 6000); };
+    const doc = quadro.contentDocument;
+    doc.open();
+    doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace('</head>', '<style>.no-print,.btn-print{display:none!important}</style></head>'));
+    doc.close();
+    const lib = doc.createElement('script');
+    lib.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    lib.onerror = () => fim('Erro: o gerador de PDF não carregou.');
+    lib.onload = () => {
+        quadro.contentWindow.html2pdf().set({
+            margin: 6,
+            image: { type: 'jpeg', quality: 0.92 },
+            html2canvas: { scale: 1.5, useCORS: true, windowWidth: 794 },
+            jsPDF: { unit: 'mm', format: 'a4' },
+            pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' }
+        }).from(doc.body).outputPdf('blob').then((blob) => {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+            a.download = nome;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            fim('Download enviado: ' + nome);
+        }).catch((erro) => fim('Erro ao gerar o PDF: ' + erro.message));
+    };
+    doc.head.appendChild(lib);
+};
+
+// Documentos da Secretaria: a janela abre já no clique (antes de consultar o servidor) e, no app, o PDF é baixado
+window.prepararDocumento = window.prepararDocumento || function () {
+    const noApp = !!window.AppInventor;
+    const win = noApp ? null : window.open('', '_blank');
+    if (win) win.document.body.innerHTML = '<p style="font-family:Arial;padding:20px">Preparando o documento...</p>';
+
+    return {
+        cancelar() { if (win && !win.closed) win.close(); },
+        // devolve false quando não foi possível mostrar o documento
+        mostrar(html, nome, { imprimir = false, depois } = {}) {
+            if (noApp) {
+                window.baixarPdfApp(html, nome + '_' + Date.now() + '.pdf');
+                if (imprimir && depois) depois();
+                return true;
+            }
+            if (!win || win.closed) return false;
+            win.document.open();
+            win.document.write(html);
+            win.document.close();
+            if (!imprimir) return true;
+            // espera as imagens carregarem (no máximo 10 s) para imprimir
+            let tentativas = 0;
+            const espera = setInterval(() => {
+                if (win.document.readyState !== 'complete' && ++tentativas < 50) return;
+                clearInterval(espera);
+                setTimeout(() => { if (win.closed) return; win.print(); if (depois) depois(); }, 500);
+            }, 200);
+            return true;
+        }
+    };
+};
+
 // frontend/js/secretaria/justificativa.js (extraído de secretaria.js)
 
 // ============================================
@@ -74,12 +142,13 @@ async function verJustificativa(id) {
 // ============================================
 async function imprimirJustificativa(id) {
     if (!id) return;
+    const documento = window.prepararDocumento();
     try {
         const response = await fetch(`/api/secretaria/justificativa/${id}`, {
             headers: { 'Authorization': `Bearer ${token}` }, cache: 'no-store'
         });
         const data = await response.json();
-        if (!data.success || !data.autorizacao) { notificar('Erro ao carregar justificativa', 'error'); return; }
+        if (!data.success || !data.autorizacao) { documento.cancelar(); notificar('Erro ao carregar justificativa', 'error'); return; }
         const a = data.autorizacao;
         let qr = '';
         try {
@@ -89,11 +158,9 @@ async function imprimirJustificativa(id) {
                 if (qrD.success && qrD.qrCode) qr = qrD.qrCode;
             }
         } catch (e) { /* sem QR */ }
-        const win = window.open('', '_blank');
-        win.document.write(gerarHTMLImpressao(a, qr));
-        win.document.close();
-        win.onload = () => setTimeout(() => { win.print(); marcarComoVistoAutomatico(id); }, 500);
-    } catch (error) { notificar('Erro ao imprimir', 'error'); }
+        const mostrou = documento.mostrar(gerarHTMLImpressao(a, qr), 'justificativa', { imprimir: true, depois: () => marcarComoVistoAutomatico(id) });
+        if (!mostrou) notificar('⚠️ O navegador bloqueou a janela. Libere os pop-ups deste site e tente de novo.', 'warning', 6000);
+    } catch (error) { documento.cancelar(); notificar('Erro ao imprimir', 'error'); }
 }
 
 function gerarHTMLImpressao(a, qrCodeUrl) {
@@ -213,3 +280,58 @@ function gerarHTMLImpressao(a, qrCodeUrl) {
     </body>
     </html>`;
 }
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const emAndamento = {};
+    const ultimoPedido = {};
+
+    // chamada repetida não faz nova requisição: recebe a mesma promessa da que está em andamento
+    function travar(nome, original, { esperaMinima = 0, chave = () => nome, exportar = [], temDados } = {}) {
+        return function (...args) {
+            const id = chave(...args);
+            if (emAndamento[id]) return emAndamento[id];
+
+            const botao = window.event?.target?.closest?.('button');
+            const usarBotao = botao && (botao.getAttribute('onclick') || '').includes(nome + '(');
+            const conteudo = usarBotao ? botao.innerHTML : '';
+            if (usarBotao) {
+                botao.disabled = true;
+                // botões só com ícone continuam do mesmo tamanho
+                botao.innerHTML = botao.textContent.trim()
+                    ? '<i class="fas fa-spinner fa-spin"></i> Aguarde...'
+                    : '<i class="fas fa-spinner fa-spin"></i>';
+            }
+
+            // durante a busca, CSV e PDF ficam desativados
+            const botoesExportar = exportar.map(i => document.getElementById(i)).filter(Boolean);
+            botoesExportar.forEach(b => { b.disabled = true; });
+
+            let resultado;
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                resultado = original.apply(this, args);
+            } catch (erro) {
+                resultado = Promise.reject(erro);
+            }
+
+            const promessa = Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))])
+                .then(([valor]) => valor)
+                .finally(() => {
+                    delete emAndamento[id];
+                    if (usarBotao) {
+                        botao.innerHTML = conteudo;
+                        botao.disabled = false;
+                    }
+                    botoesExportar.forEach(b => { b.disabled = !temDados(); });
+                });
+            emAndamento[id] = promessa;
+            return promessa;
+        };
+    }
+
+    verJustificativa = travar('verJustificativa', verJustificativa, { chave: (id) => `ver-${id}` });
+    imprimirJustificativa = travar('imprimirJustificativa', imprimirJustificativa, { esperaMinima: 3000, chave: (id) => `imprimir-${id}` });
+})();

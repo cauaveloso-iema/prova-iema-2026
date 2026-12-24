@@ -786,3 +786,51 @@ function gerarHTMLRelatorioEnfermaria(data) {
     </body>
     </html>`;
 }
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const ocupado = {};
+    const idsExportar = ['btnExportarCSVPsicologia', 'btnExportarPDFPsicologia'];
+
+    function travar(nome, original, esperaMinima = 0) {
+        return async function (...args) {
+            if (ocupado[nome]) return;
+            ocupado[nome] = true;
+
+            const botao = window.event?.target?.closest?.('button');
+            const usarBotao = botao && (idsExportar.includes(botao.id) || (botao.getAttribute('onclick') || '').includes(nome + '('));
+            const conteudo = usarBotao ? botao.innerHTML : '';
+            if (usarBotao) {
+                botao.disabled = true;
+                botao.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Aguarde...';
+            }
+
+            const exportar = idsExportar.map(id => document.getElementById(id)).filter(Boolean);
+            if (nome === 'carregarRelatorio') exportar.forEach(b => { b.disabled = true; });
+
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                const resultado = original.apply(this, args);
+                await Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))]);
+            } finally {
+                ocupado[nome] = false;
+                if (usarBotao) {
+                    botao.innerHTML = conteudo;
+                    botao.disabled = false;
+                }
+                exportar.forEach(b => {
+                    const acao = b.id === 'btnExportarCSVPsicologia' ? 'exportarCSV' : 'exportarPDF';
+                    b.disabled = !relatorioData || !!ocupado.carregarRelatorio || !!ocupado[acao];
+                });
+            }
+        };
+    }
+
+    carregarRelatorio = travar('carregarRelatorio', carregarRelatorio, 1500);
+    exportarCSV = travar('exportarCSV', exportarCSV, 1500);
+    exportarPDF = travar('exportarPDF', exportarPDF, 3000);
+    carregarTurmasParaRelatorio = travar('carregarTurmasParaRelatorio', carregarTurmasParaRelatorio);
+    carregarAlunosParaRelatorio = travar('carregarAlunosParaRelatorio', carregarAlunosParaRelatorio);
+})();

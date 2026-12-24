@@ -63,13 +63,13 @@ Object.assign(window.AeeModule, {
                     </div>
 
                     <div class="aee-relatorio-botoes" style="margin-top: 20px; display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap;">
-                        <button class="aee-btn aee-btn-primary" onclick="AeeModule.gerarRelatorio()">
+                        <button class="aee-btn aee-btn-primary" onclick="AeeModule.travarClique(this, () => AeeModule.gerarRelatorio())" id="aeeBtnGerar">
                             <i class="fas fa-search"></i> Gerar
                         </button>
-                        <button class="aee-btn aee-btn-success" onclick="AeeModule.exportarCSV()" id="aeeBtnExportarCSV" disabled>
+                        <button class="aee-btn aee-btn-success" onclick="AeeModule.travarClique(this, () => AeeModule.exportarCSV())" id="aeeBtnExportarCSV" disabled>
                             <i class="fas fa-file-csv"></i> Exportar CSV
                         </button>
-                        <button class="aee-btn aee-btn-danger" onclick="AeeModule.imprimirRelatorio()" id="aeeBtnImprimir" disabled>
+                        <button class="aee-btn aee-btn-danger" onclick="AeeModule.travarClique(this, () => AeeModule.imprimirRelatorio(), 3000)" id="aeeBtnImprimir" disabled>
                             <i class="fas fa-print"></i> Imprimir / PDF
                         </button>
                     </div>
@@ -89,6 +89,37 @@ Object.assign(window.AeeModule, {
             await this.popularSelectsRelatorio();
             this.aplicarEventosRelatorio();
         }, 50);
+    },
+
+    // Bloqueia o botão enquanto a ação roda (evita requisições repetidas)
+    async travarClique(botao, acao, esperaMinima = 1500) {
+        if (botao.dataset.ocupado) return;
+        botao.dataset.ocupado = '1';
+        botao.disabled = true;
+        const conteudo = botao.innerHTML;
+        botao.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Aguarde...';
+
+        // enquanto gera um relatório novo, não deixa exportar o anterior
+        const gerando = botao.id === 'aeeBtnGerar';
+        const exportar = ['aeeBtnExportarCSV', 'aeeBtnImprimir'].map(id => this.safeGet(id)).filter(Boolean);
+        if (gerando) {
+            this.gerandoRelatorio = true;
+            exportar.forEach(b => { b.disabled = true; });
+        }
+
+        try {
+            await Promise.all([acao(), new Promise(resolve => setTimeout(resolve, esperaMinima))]);
+        } finally {
+            delete botao.dataset.ocupado;
+            botao.innerHTML = conteudo;
+            if (gerando) {
+                this.gerandoRelatorio = false;
+                botao.disabled = false;
+                exportar.forEach(b => { b.disabled = !this.relatorioAtual || !!b.dataset.ocupado; });
+            } else {
+                botao.disabled = !this.relatorioAtual || !!this.gerandoRelatorio;
+            }
+        }
     },
 
     async popularSelectsRelatorio() {

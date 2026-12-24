@@ -892,3 +892,57 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 });
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const emAndamento = {};
+
+    // chamada repetida não faz nova requisição: recebe a mesma promessa da que está em andamento
+    function travar(nome, original, { esperaMinima = 0, chave = () => nome, exportar = () => [], temDados } = {}) {
+        return function (...args) {
+            const id = chave(...args);
+            if (emAndamento[id]) return emAndamento[id];
+
+            const botao = window.event?.target?.closest?.('button');
+            const ids = exportar(...args);
+            const usarBotao = botao && (ids.includes(botao.id) || (botao.getAttribute('onclick') || '').includes(nome + '('));
+            const conteudo = usarBotao ? botao.innerHTML : '';
+            if (usarBotao) {
+                botao.disabled = true;
+                botao.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Aguarde...';
+            }
+
+            // durante a busca, CSV e PDF ficam desativados
+            const botoesExportar = temDados ? ids.map(i => document.getElementById(i)).filter(Boolean) : [];
+            botoesExportar.forEach(b => { b.disabled = true; });
+
+            let resultado;
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                resultado = original.apply(this, args);
+            } catch (erro) {
+                resultado = Promise.reject(erro);
+            }
+
+            const promessa = Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))])
+                .then(([valor]) => valor)
+                .finally(() => {
+                    delete emAndamento[id];
+                    if (usarBotao) {
+                        botao.innerHTML = conteudo;
+                        botao.disabled = false;
+                    }
+                    botoesExportar.forEach(b => { b.disabled = !temDados(...args); });
+                });
+            emAndamento[id] = promessa;
+            return promessa;
+        };
+    }
+
+    // os dados são compartilhados: quem chamar durante a carga recebe o mesmo resultado
+    carregarResultadosGerais = travar('carregarResultadosGerais', carregarResultadosGerais);
+    buscarNotasAlunos = travar('buscarNotasAlunos', buscarNotasAlunos,
+        { chave: (filtros) => 'notas-' + JSON.stringify(filtros) });
+})();

@@ -322,7 +322,7 @@ async function carregarAlunosPublico() {
   try {
     const r = await fetch(`/api/biblioteca-publica/alunos-por-turma?turma=${encodeURIComponent(turma)}`);
     const d = await r.json();
-    if (d.success) {
+    if (d.success && safeGet('entradaTurma').value === turma) {
       alunosLista.entrada = d.alunos;
       filtrarAlunosPublico();
     }
@@ -338,7 +338,7 @@ async function carregarAlunosPublicoSaida() {
   try {
     const r = await fetch(`/api/biblioteca-publica/alunos-por-turma?turma=${encodeURIComponent(turma)}`);
     const d = await r.json();
-    if (d.success) {
+    if (d.success && safeGet('saidaTurma').value === turma) {
       alunosLista.saida = d.alunos;
       filtrarAlunosPublicoSaida();
     }
@@ -458,12 +458,14 @@ async function confirmarEntradaPublico() {
   
   const atividades = Array.from(document.querySelectorAll('#formEntradaPublico .atividades-grid input:checked')).map(c => c.value);
   
+  const aluno = alunoSelecionado.entrada;
+
   try {
     const r = await fetch('/api/biblioteca-publica/entrada', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        alunoId: alunoSelecionado.entrada.id,
+        alunoId: aluno.id,
         motivoVisita: motivoSelecionado,
         motivoOutros: safeGet('motivoOutrosPublico').value,
         atividades
@@ -471,7 +473,8 @@ async function confirmarEntradaPublico() {
     });
     const d = await r.json();
     if (d.success) {
-      mostrarSucesso('Entrada Registrada!', `Bem-vindo(a), ${alunoSelecionado.entrada.nome}!`);
+      alunoSelecionado.entrada = null;
+      mostrarSucesso('Entrada Registrada!', `Bem-vindo(a), ${aluno.nome}!`);
     } else {
       if (d.fechado) {
         mostrarErro('Biblioteca Fechada', d.error);
@@ -489,18 +492,21 @@ async function confirmarEntradaPublico() {
 async function confirmarSaidaPublico() {
   if (!alunoSelecionado.saida) { mostrarErro('Atenção', 'Nenhum aluno selecionado'); return; }
   
+  const aluno = alunoSelecionado.saida;
+
   try {
     const r = await fetch('/api/biblioteca-publica/saida', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        alunoId: alunoSelecionado.saida.id,
+        alunoId: aluno.id,
         observacoes: safeGet('observacoesSaidaPublico').value
       })
     });
     const d = await r.json();
     if (d.success) {
-      mostrarSucesso('Saída Registrada!', `Até logo, ${alunoSelecionado.saida.nome}! Duração: ${d.atendimento.duracaoMinutos} min`);
+      alunoSelecionado.saida = null;
+      mostrarSucesso('Saída Registrada!', `Até logo, ${aluno.nome}! Duração: ${d.atendimento.duracaoMinutos} min`);
     } else {
       mostrarErro('Erro', d.error);
     }
@@ -544,3 +550,58 @@ window.confirmarSaidaPublico = confirmarSaidaPublico;
 window.fecharModalSucesso = fecharModalSucesso;
 window.fecharModalErro = fecharModalErro;
 window.verificarStatusAbertura = verificarStatusAbertura;
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const ocupado = {};
+
+    // chave: diz o que conta como "a mesma ação" | area: parte da tela que fica sem clique
+    function travar(nome, original, { esperaMinima = 0, chave = () => nome, area } = {}) {
+        return async function (...args) {
+            const id = chave(...args);
+            if (ocupado[id]) return;
+            ocupado[id] = true;
+
+            const botao = window.event?.target?.closest?.('button');
+            const usarBotao = botao && (botao.getAttribute('onclick') || '').includes(nome + '(');
+            const conteudo = usarBotao ? botao.innerHTML : '';
+            if (usarBotao) {
+                botao.disabled = true;
+                botao.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Aguarde...';
+            }
+
+            const bloco = area ? safeGet(area(...args)) : null;
+            if (bloco) { bloco.style.pointerEvents = 'none'; bloco.style.opacity = '0.6'; }
+
+            try {
+                const resultado = original.apply(this, args);
+                await Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))]);
+            } finally {
+                ocupado[id] = false;
+                if (usarBotao) {
+                    botao.innerHTML = conteudo;
+                    botao.disabled = false;
+                }
+                if (bloco) { bloco.style.pointerEvents = ''; bloco.style.opacity = ''; }
+            }
+        };
+    }
+
+    confirmarEntradaPublico = travar('confirmarEntradaPublico', confirmarEntradaPublico, { esperaMinima: 1500 });
+    confirmarSaidaPublico = travar('confirmarSaidaPublico', confirmarSaidaPublico, { esperaMinima: 1500 });
+
+    buscarAlunoPublico = travar('buscarAlunoPublico', buscarAlunoPublico, {
+        chave: (secao) => `buscar-${secao}`,
+        area: (secao) => secao === 'entrada' ? 'listaAlunosPublico' : 'listaAlunosPublicoSaida'
+    });
+
+    // trava por turma: trocar de turma durante o carregamento continua funcionando
+    carregarAlunosPublico = travar('carregarAlunosPublico', carregarAlunosPublico, {
+        chave: () => `entrada-${safeGet('entradaTurma').value}`
+    });
+    carregarAlunosPublicoSaida = travar('carregarAlunosPublicoSaida', carregarAlunosPublicoSaida, {
+        chave: () => `saida-${safeGet('saidaTurma').value}`
+    });
+})();

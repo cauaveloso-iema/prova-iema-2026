@@ -534,3 +534,50 @@ function gerarHTMLRelatorioAS(data) {
         <div class="footer"><p>Documento gerado automaticamente pelo EducaPleno</p><p>Setor: Assistente Social</p></div>
     </body></html>`;
 }
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const ocupado = {};
+    const idsExportar = ['btnExportarCSVAS', 'btnExportarPDFAS'];
+
+    function travar(nome, original, esperaMinima) {
+        return async function (...args) {
+            if (ocupado[nome]) return;
+            ocupado[nome] = true;
+
+            const botao = window.event?.target?.closest?.('button');
+            const usarBotao = botao && (idsExportar.includes(botao.id) || (botao.getAttribute('onclick') || '').includes(nome));
+            const conteudo = usarBotao ? botao.innerHTML : '';
+            if (usarBotao) {
+                botao.disabled = true;
+                botao.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Aguarde...';
+            }
+
+            const exportar = idsExportar.map(id => document.getElementById(id)).filter(Boolean);
+            const buscando = nome === 'carregarRelatorio';
+            if (buscando) exportar.forEach(b => { b.disabled = true; });
+
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                const resultado = original.apply(this, args);
+                await Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))]);
+            } finally {
+                ocupado[nome] = false;
+                if (usarBotao) {
+                    botao.innerHTML = conteudo;
+                    botao.disabled = false;
+                }
+                exportar.forEach(b => {
+                    const acao = b.id === 'btnExportarCSVAS' ? 'exportarCSV' : 'exportarPDF';
+                    b.disabled = !relatorioData || !!ocupado.carregarRelatorio || !!ocupado[acao];
+                });
+            }
+        };
+    }
+
+    carregarRelatorio = travar('carregarRelatorio', carregarRelatorio, 1500);
+    exportarCSV = travar('exportarCSV', exportarCSV, 1500);
+    exportarPDF = travar('exportarPDF', exportarPDF, 3000);
+})();

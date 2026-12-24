@@ -1,3 +1,39 @@
+// PDF dentro do aplicativo: gera o arquivo e baixa (mesmo caminho do backup)
+window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
+    const aviso = document.createElement('div');
+    aviso.style.cssText = 'position:fixed;left:16px;right:16px;bottom:24px;z-index:2147483647;background:#0f1535;color:#fff;padding:14px;border-radius:10px;text-align:center';
+    aviso.textContent = 'Preparando o download...';
+    const quadro = document.createElement('iframe');
+    quadro.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0';
+    document.body.append(quadro, aviso);
+    const fim = (texto) => { aviso.textContent = texto; quadro.remove(); setTimeout(() => aviso.remove(), 6000); };
+    const doc = quadro.contentDocument;
+    doc.open();
+    doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace('</head>', '<style>.no-print,.btn-print{display:none!important}</style></head>'));
+    doc.close();
+    const lib = doc.createElement('script');
+    lib.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    lib.onerror = () => fim('Erro: o gerador de PDF não carregou.');
+    lib.onload = () => {
+        quadro.contentWindow.html2pdf().set({
+            margin: 6,
+            image: { type: 'jpeg', quality: 0.92 },
+            html2canvas: { scale: 1.5, useCORS: true, windowWidth: 794 },
+            jsPDF: { unit: 'mm', format: 'a4' },
+            pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' }
+        }).from(doc.body).outputPdf('blob').then((blob) => {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+            a.download = nome;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            fim('Download enviado: ' + nome);
+        }).catch((erro) => fim('Erro ao gerar o PDF: ' + erro.message));
+    };
+    doc.head.appendChild(lib);
+};
+
 // frontend/js/gestao-geral/modulos-relatorios.js (extraído de gestao-geral.js)
 
 // ============================================
@@ -340,6 +376,7 @@ function exportarPDFModulo(modulo) {
     }
     const cfg = getCfg(modulo);
     const html = gerarHTMLRelatorioModulo(modulo, data, cfg);
+    if (window.AppInventor) { window.baixarPdfApp(html, `relatorio_${cfg.tipo}_${Date.now()}.pdf`); return; }
     const win = window.open('', '_blank');
     win.document.write(html);
     win.document.close();
@@ -865,3 +902,66 @@ window.toggleRelatorioFiltrosModulo = toggleRelatorioFiltrosModulo;
 window.selecionarAlunoAutocompleteModulo = selecionarAlunoAutocompleteModulo;
 
 window.exportarPDFModulo = exportarPDFModulo;
+
+// ============================================
+// BLOQUEIO DOS BOTÕES (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const emAndamento = {};
+
+    // chamada repetida não faz nova requisição: recebe a mesma promessa da que está em andamento
+    function travar(nome, original, { esperaMinima = 0, chave = () => nome, exportar = () => [], temDados } = {}) {
+        return function (...args) {
+            const id = chave(...args);
+            if (emAndamento[id]) return emAndamento[id];
+
+            const botao = window.event?.target?.closest?.('button');
+            const ids = exportar(...args);
+            const usarBotao = botao && (ids.includes(botao.id) || (botao.getAttribute('onclick') || '').includes(nome + '('));
+            const conteudo = usarBotao ? botao.innerHTML : '';
+            if (usarBotao) {
+                botao.disabled = true;
+                botao.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Aguarde...';
+            }
+
+            // durante a busca, CSV e PDF ficam desativados
+            const botoesExportar = temDados ? ids.map(i => document.getElementById(i)).filter(Boolean) : [];
+            botoesExportar.forEach(b => { b.disabled = true; });
+
+            let resultado;
+            try {
+                // chama a ação na hora, para o navegador não bloquear a janela de impressão
+                resultado = original.apply(this, args);
+            } catch (erro) {
+                resultado = Promise.reject(erro);
+            }
+
+            const promessa = Promise.all([resultado, new Promise(resolve => setTimeout(resolve, esperaMinima))])
+                .then(([valor]) => valor)
+                .finally(() => {
+                    delete emAndamento[id];
+                    if (usarBotao) {
+                        botao.innerHTML = conteudo;
+                        botao.disabled = false;
+                    }
+                    botoesExportar.forEach(b => { b.disabled = !temDados(...args); });
+                });
+            emAndamento[id] = promessa;
+            return promessa;
+        };
+    }
+
+    // cada módulo tem a sua trava: buscar em um não bloqueia os outros
+    const porModulo = (nome) => (modulo) => `${nome}-${modulo}`;
+    const exportar = (modulo) => [`btnExportarCSV${getPrefixo(modulo)}`, `btnExportarPDF${getPrefixo(modulo)}`];
+
+    window.carregarRelatorioModulo = carregarRelatorioModulo = travar('carregarRelatorioModulo', carregarRelatorioModulo,
+        { esperaMinima: 1500, chave: porModulo('buscar'), exportar, temDados: (modulo) => !!relatoriosModulo[modulo] });
+    window.exportarCSVModulo = exportarCSVModulo = travar('exportarCSVModulo', exportarCSVModulo,
+        { esperaMinima: 1500, chave: porModulo('csv') });
+    window.exportarPDFModulo = exportarPDFModulo = travar('exportarPDFModulo', exportarPDFModulo,
+        { esperaMinima: 3000, chave: porModulo('pdf') });
+    carregarTurmasFiltroModulo = travar('carregarTurmasFiltroModulo', carregarTurmasFiltroModulo,
+        { chave: porModulo('turmas') });
+    // a lista de alunos já tem a própria trava (state.carregando)
+})();
