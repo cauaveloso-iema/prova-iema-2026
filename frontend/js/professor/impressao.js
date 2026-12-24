@@ -1,3 +1,73 @@
+// PDF das provas dentro do aplicativo: gera um aluno por vez no mesmo arquivo
+window.baixarProvaPdfApp = async function (html, nome, frenteVerso) {
+    const aviso = document.createElement('div');
+    aviso.style.cssText = 'position:fixed;left:16px;right:16px;bottom:24px;z-index:2147483647;background:#0f1535;color:#fff;padding:14px;border-radius:10px;text-align:center';
+    aviso.textContent = 'Preparando o download...';
+    const quadro = document.createElement('iframe');
+    // 718px = largura útil do A4 com margem de 10mm
+    quadro.style.cssText = 'position:fixed;left:-10000px;top:0;width:718px;height:1047px;border:0';
+    document.body.append(quadro, aviso);
+    try {
+        const doc = quadro.contentDocument;
+        doc.open();
+        // O gerador ignora "@media print", por isso essas regras viram "@media all"
+        doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/@media\s+print/g, '@media all'));
+        doc.close();
+
+        await new Promise((ok, falha) => {
+            const lib = doc.createElement('script');
+            lib.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+            lib.onload = ok;
+            lib.onerror = () => falha(new Error('o gerador de PDF não carregou'));
+            doc.head.appendChild(lib);
+        });
+
+        // Remove a quebra solta no fim da prova (geraria página em branco)
+        doc.body.querySelectorAll('div[style*="page-break-after"]').forEach(el => el.remove());
+        const provas = Array.from(doc.querySelectorAll('.prova-aluno'));
+        const secoes = provas.length ? provas : [doc.body];
+        secoes.forEach(s => s.classList.remove('nova-prova'));
+
+        const opcoes = {
+            margin: 10,
+            image: { type: 'jpeg', quality: 0.92 },
+            html2canvas: { scale: 1.5, useCORS: true, windowWidth: 718 },
+            jsPDF: { unit: 'mm', format: 'a4' },
+            pagebreak: { mode: ['css', 'legacy'], avoid: ['.bloco-impressao', 'tr'] }
+        };
+
+        let pdf = null;
+        for (let i = 0; i < secoes.length; i++) {
+            aviso.textContent = `Gerando PDF: prova ${i + 1} de ${secoes.length}...`;
+            const tarefa = quadro.contentWindow.html2pdf().set(opcoes).from(secoes[i]);
+            let paginasAntes = 0;
+            if (pdf) {
+                paginasAntes = pdf.internal.getNumberOfPages();
+                pdf.addPage();
+                tarefa.prop.pdf = pdf;
+            }
+            await tarefa.toContainer().toCanvas().toPdf();
+            pdf = tarefa.prop.pdf;
+            // Frente e verso: a próxima prova começa sempre numa folha nova
+            const paginas = pdf.internal.getNumberOfPages() - paginasAntes;
+            if (frenteVerso && i < secoes.length - 1 && paginas % 2 === 1) pdf.addPage();
+        }
+
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([pdf.output('blob')], { type: 'application/pdf' }));
+        a.download = nome;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        aviso.textContent = 'Download enviado: ' + nome;
+    } catch (erro) {
+        aviso.textContent = 'Erro ao gerar o PDF: ' + erro.message;
+    } finally {
+        quadro.remove();
+        setTimeout(() => aviso.remove(), 6000);
+    }
+};
+
 // frontend/js/professor/impressao.js (extraído de index.js)
 
 // ============================================
@@ -1574,6 +1644,7 @@ async function gerarHTMLImpressao(prova, questoes, qrCodeDataUrl, opcoesAdaptaca
     try {
         const printHTML = gerarHTMLProva(prova, questoes, qrCodeDataUrl, opcoesAdaptacao, qrCodeAlunoUrl, alunoNome);
 
+        if (window.AppInventor) { await window.baixarProvaPdfApp(printHTML, 'prova_' + Date.now() + '.pdf', false); return; }
         const printWindow = window.open('', '_blank');
         if (!printWindow) {
             alertaImpressao('⚠️ Permita pop-ups para abrir a impressão', 'warning');
@@ -1621,6 +1692,7 @@ async function gerarImpressaoTodosAlunos(prova, questoes, qrCodeDataUrl, opcoesA
         // Junta tudo em UM documento; cada aluno começa numa folha nova
         const htmlCompleto = montarDocumentoVariosAlunos(htmls);
 
+        if (window.AppInventor) { await window.baixarProvaPdfApp(htmlCompleto, 'provas_' + Date.now() + '.pdf', frenteVerso); return; }
         const printWindow = window.open('', '_blank');
         if (!printWindow) {
             alertaImpressao('⚠️ Permita pop-ups para abrir a impressão', 'warning');

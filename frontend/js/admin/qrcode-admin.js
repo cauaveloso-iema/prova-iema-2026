@@ -990,8 +990,9 @@
             this.closeModal();
             const lista = this.qrCodesFiltrados;
             if (!lista.length) { this.showToast('❌ Nenhum QR Code para exportar', 'error'); return; }
-            const janela = window.open('', '_blank');
-            if (!janela) { this.showToast('❌ Permita pop-ups para este site.', 'error'); return; }
+            const noApp = !!window.AppInventor;
+            const janela = noApp ? null : window.open('', '_blank');
+            if (!noApp && !janela) { this.showToast('❌ Permita pop-ups para este site.', 'error'); return; }
 
             const folhas = [];
             for (let i = 0; i < lista.length; i += 20) {
@@ -1003,7 +1004,7 @@
                     </div>`).join('');
                 folhas.push(`<section class="folha">${itens}</section>`);
             }
-            janela.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>QR Codes - EducaPleno</title>
+            const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><title>QR Codes - EducaPleno</title>
 <style>
     @page { size: A4; margin: 0; }
     * { box-sizing: border-box; }
@@ -1019,7 +1020,9 @@
 </style></head><body>
 <div class="barra"><button onclick="window.print()">Imprimir / Salvar PDF</button></div>
 ${folhas.join('')}
-</body></html>`);
+</body></html>`;
+            if (noApp) { await this._baixarFolhasPDF(html, 'qrcodes', 'portrait'); return; }
+            janela.document.write(html);
             janela.document.close();
             janela.focus();
         },
@@ -1066,8 +1069,9 @@ ${folhas.join('')}
 
         _imprimirCartoes(lista, titulo = 'Cartões QR Code', grupos = [lista]) {
             if (!lista.length) { this.showToast('❌ Nenhum cartão para imprimir', 'error'); return; }
-            const janela = window.open('', '_blank');
-            if (!janela) { this.showToast('❌ O navegador bloqueou a janela. Permita pop-ups para este site.', 'error'); return; }
+            const noApp = !!window.AppInventor;
+            const janela = noApp ? null : window.open('', '_blank');
+            if (!noApp && !janela) { this.showToast('❌ O navegador bloqueou a janela. Permita pop-ups para este site.', 'error'); return; }
 
             const medida = this._medidaCartaoMM();
             const folha = this._calcularFolha(medida.largura, medida.altura);
@@ -1087,7 +1091,7 @@ ${folhas.join('')}
                 }
             }
 
-            janela.document.write(`<!DOCTYPE html>
+            const html = `<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><title>${this.escapeHtml(titulo)}</title>
 <style>${estilos}</style>
 <style>
@@ -1112,9 +1116,55 @@ ${folhas.join('')}
     <button onclick="window.print()">Imprimir / Salvar PDF</button>
 </div>
 ${paginas.join('')}
-</body></html>`);
+</body></html>`;
+            if (noApp) { this._baixarFolhasPDF(html, 'cartoes-qrcode', folha.orientacao); return; }
+            janela.document.write(html);
             janela.document.close();
             janela.focus();
+        },
+
+        // ============ PDF DENTRO DO APLICATIVO (Kodular): uma ".folha" por página ============
+        async _baixarFolhasPDF(html, prefixo, orientacao) {
+            if (this._gerandoPDF) return;
+            this._gerandoPDF = true;
+            const [pw, ph] = orientacao === 'landscape' ? [297, 210] : [210, 297];
+            const quadro = document.createElement('iframe');
+            quadro.style.cssText = `position:fixed; left:-10000px; top:0; width:${Math.ceil(pw * 96 / 25.4)}px; height:1123px; border:0;`;
+            try {
+                await this._carregarScript('html2canvas', 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
+                await this._carregarScript('jspdf', 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+                document.body.appendChild(quadro);
+                const doc = quadro.contentDocument;
+                doc.open();
+                doc.write(html.replace('</head>', '<style>.barra{display:none!important}html,body{background:#fff!important}.folha{margin:0!important}</style></head>'));
+                doc.close();
+                await Promise.all([...doc.images].map(img => img.decode().catch(() => {})));
+
+                const pdf = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: orientacao });
+                const folhas = doc.querySelectorAll('.folha');
+                for (let i = 0; i < folhas.length; i++) {
+                    if (i % 3 === 0) this.showToast(`📄 Gerando PDF: folha ${i + 1} de ${folhas.length}...`, 'info');
+                    const canvas = await window.html2canvas(folhas[i], { scale: 2, backgroundColor: '#ffffff', logging: false });
+                    if (i > 0) pdf.addPage();
+                    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pw, ph - 0.5);
+                }
+
+                const url = URL.createObjectURL(pdf.output('blob'));
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `${prefixo}-${new Date().toISOString().slice(0, 10)}.pdf`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 5000);
+                this.showToast('✅ Download do PDF enviado', 'success');
+            } catch (error) {
+                console.error('❌ Erro no PDF:', error);
+                this.showToast('❌ ' + error.message, 'error');
+            } finally {
+                quadro.remove();
+                this._gerandoPDF = false;
+            }
         },
 
         async gerarPDFCartoes() {

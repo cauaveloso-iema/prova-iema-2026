@@ -231,6 +231,90 @@
         }, 300);
     }
 
+    // PDF das provas dentro do aplicativo (Kodular): não usa window.open nem print().
+    // Cada aluno é renderizado separadamente e somado ao mesmo PDF, assim o
+    // frente e verso usa o número REAL de páginas geradas.
+    function baixarProvaPdfApp(html, nome, frenteVerso) {
+        const aviso = document.createElement('div');
+        aviso.style.cssText = 'position:fixed;left:16px;right:16px;bottom:24px;z-index:2147483647;background:#0f1535;color:#fff;padding:14px;border-radius:10px;text-align:center';
+        aviso.textContent = 'Preparando o download...';
+        const quadro = document.createElement('iframe');
+        quadro.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0';
+        document.body.append(quadro, aviso);
+        const fim = (texto) => { aviso.textContent = texto; quadro.remove(); setTimeout(() => aviso.remove(), 6000); };
+
+        // html2canvas ignora @media print: as regras de impressão são repetidas aqui
+        const css = '<style>.no-print,.btn-print{display:none!important}'
+            + 'body{margin:0!important;padding:0!important;width:auto!important}'
+            + '.questoes-container{page-break-before:always;break-before:page;margin-top:0}'
+            + '.cartao-resposta,.questao-discursiva-container{page-break-inside:avoid;break-inside:avoid}</style>';
+
+        const doc = quadro.contentDocument;
+        doc.open();
+        doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace('</head>', css + '</head>'));
+        doc.close();
+        // o quebra-página solto do fim da prova geraria uma folha em branco
+        doc.querySelectorAll('body > div[style*="page-break-after"]').forEach(el => el.remove());
+
+        const lib = doc.createElement('script');
+        lib.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+        lib.onerror = () => fim('Erro: o gerador de PDF não carregou.');
+        lib.onload = async () => {
+            try {
+                await Promise.all(Array.from(doc.images).map(img => img.complete ? null : new Promise(res => {
+                    img.onload = res;
+                    img.addEventListener('error', res, { once: true });
+                    setTimeout(res, 3000);
+                })));
+
+                const opcoes = {
+                    margin: MARGEM_PAGINA_MM,
+                    image: { type: 'jpeg', quality: 0.92 },
+                    html2canvas: { scale: 1.5, useCORS: true, windowWidth: 794 },
+                    jsPDF: { unit: 'mm', format: 'a4' },
+                    pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.bloco-impressao'] }
+                };
+
+                const secoes = Array.from(doc.querySelectorAll('.prova-aluno'));
+                if (secoes.length === 0) secoes.push(doc.body);
+
+                // alto contraste: mantém as cores do body em cada seção
+                const estilo = quadro.contentWindow.getComputedStyle(doc.body);
+                const cor = estilo.color, fundo = estilo.backgroundColor;
+
+                let pdf = null;
+                for (let i = 0; i < secoes.length; i++) {
+                    const secao = secoes[i];
+                    secao.classList.remove('nova-prova');
+                    secao.style.color = cor;
+                    secao.style.backgroundColor = fundo;
+                    aviso.textContent = `Preparando o download... (${i + 1}/${secoes.length})`;
+
+                    const tarefa = quadro.contentWindow.html2pdf().set(opcoes);
+                    if (pdf) {
+                        if (frenteVerso && pdf.internal.getNumberOfPages() % 2 === 1) pdf.addPage();
+                        pdf.addPage();
+                    }
+                    await tarefa.from(secao).toContainer().toCanvas()
+                        .then(function () { if (pdf) this.prop.pdf = pdf; })
+                        .toPdf()
+                        .then(function () { pdf = this.prop.pdf; });
+                }
+
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(new Blob([pdf.output('blob')], { type: 'application/pdf' }));
+                a.download = nome;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                fim('Download enviado: ' + nome);
+            } catch (erro) {
+                fim('Erro ao gerar o PDF: ' + erro.message);
+            }
+        };
+        doc.head.appendChild(lib);
+    }
+
     Object.assign(window.AeeModule, {
 
         // ========================================================================
@@ -506,6 +590,8 @@ ${secoes.join('\n')}
                 // Junta tudo em UM documento; cada aluno começa numa folha nova
                 const htmlCompleto = this._montarDocumentoVariosAlunosAEE(htmls);
 
+                if (window.AppInventor) { baixarProvaPdfApp(htmlCompleto, 'provas_aee_' + Date.now() + '.pdf', frenteVerso); return; }
+
                 const printWindow = window.open('', '_blank');
                 if (!printWindow) {
                     this.mostrarToast('⚠️ Permita pop-ups para abrir a impressão', 'warning');
@@ -534,6 +620,8 @@ ${secoes.join('\n')}
 
             try {
                 const printHTML = this._gerarHTMLProvaCompletaAEE(prova, questoes, qrCodeDataUrl, opcoesAdaptacao, qrCodeAlunoUrl, alunoNome);
+
+                if (window.AppInventor) { baixarProvaPdfApp(printHTML, 'prova_aee_' + Date.now() + '.pdf', false); return; }
 
                 const printWindow = window.open('', '_blank');
                 if (!printWindow) {
@@ -1107,6 +1195,8 @@ ${secoes.join('\n')}
                 ${questoesHtml}
             </body>
             </html>`;
+
+            if (window.AppInventor) { baixarProvaPdfApp(html, 'prova_aee_' + Date.now() + '.pdf', false); return; }
 
             const win = window.open('', '_blank');
             if (!win) {

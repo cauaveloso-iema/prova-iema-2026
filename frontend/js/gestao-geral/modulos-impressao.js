@@ -1,6 +1,56 @@
 // frontend/js/gestao-geral/modulos-impressao.js (extraído de gestao-geral.js)
 
 // ============================================
+// ABRIR IMPRESSÃO (computador e app Android)
+// ============================================
+function abrirImpressao(html) {
+    // Computador / navegador comum: mesmo comportamento de antes
+    if (!window.AppInventor) {
+        const win = window.open('', '_blank');
+        win.document.write(html);
+        win.document.close();
+        win.onload = () => setTimeout(() => win.print(), 500);
+        return;
+    }
+
+    // App Android: monta o documento escondido na própria tela e chama a impressão do celular
+    const doc = window.top.document;
+    ['__imp', '__imp_css'].forEach(id => doc.getElementById(id)?.remove());
+
+    const origem = new DOMParser().parseFromString(html, 'text/html');
+    let css = Array.from(origem.querySelectorAll('style'), s => s.textContent).join('\n');
+    const regrasPagina = (css.match(/@page\s*\{[^}]*\}/g) || []).join('');
+    css = css.replace(/@page\s*\{[^}]*\}/g, '')
+             .replace(/(^|[{},])(\s*)(?:html|body)(?=\s*[{,:.])/gm, '$1$2:host');
+
+    const caixa = doc.createElement('div');
+    caixa.id = '__imp';
+    const sombra = caixa.attachShadow({ mode: 'open' });
+    const estilo = doc.createElement('style');
+    estilo.textContent = ':host{all:initial;display:block;background:#fff;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}' + css;
+    sombra.appendChild(estilo);
+    Array.from(origem.body.children)
+        .filter(el => el.tagName !== 'SCRIPT' && !el.matches('.no-print, .btn-print'))
+        .forEach(el => sombra.appendChild(doc.importNode(el, true)));
+
+    const estiloPagina = doc.createElement('style');
+    estiloPagina.id = '__imp_css';
+    estiloPagina.textContent = regrasPagina +
+        '@media screen{#__imp{display:none!important}}' +
+        '@media print{html,body{display:block!important;height:auto!important;min-height:0!important;overflow:visible!important;position:static!important;margin:0!important;padding:0!important;background:#fff!important}' +
+        'body>*:not(#__imp){display:none!important}}';
+    doc.head.appendChild(estiloPagina);
+    doc.body.appendChild(caixa);
+
+    // Só imprime depois que logo, carimbo e QR Code carregarem (no máximo 4 s)
+    const imagens = Array.from(sombra.querySelectorAll('img'));
+    const carregadas = Promise.all(imagens.map(img => img.complete ? null : new Promise(ok => { img.addEventListener('load', ok); img.addEventListener('error', ok); })));
+    Promise.race([carregadas, new Promise(ok => setTimeout(ok, 4000))])
+        .then(() => setTimeout(() => window.AppInventor.print(), 300));
+}
+window.abrirImpressao = abrirImpressao;
+
+// ============================================
 // IMPRESSÃO COM ASSINATURA
 // ============================================
 async function imprimirModulo(modulo, id) {
@@ -26,10 +76,7 @@ async function imprimirModulo(modulo, id) {
             console.info('ℹ️ QR Code não pôde ser carregado');
         }
         
-        const win = window.open('', '_blank');
-        win.document.write(gerarHTMLImpressao(modulo, a, qr));
-        win.document.close();
-        win.onload = () => setTimeout(() => win.print(), 500);
+        abrirImpressao(gerarHTMLImpressao(modulo, a, qr));
     } catch (e) {
         console.error(e);
         notificar('Erro ao imprimir');

@@ -405,10 +405,7 @@ function exportarPDFAtrasos() {
         return;
     }
     const html = gerarHTMLRelatorioAtrasos(relatorioData);
-    const win = window.open('', '_blank');
-    win.document.write(html);
-    win.document.close();
-    win.onload = () => setTimeout(() => win.print(), 500);
+    abrirImpressao(html);
 }
 
 function gerarHTMLRelatorioAtrasos(data) {

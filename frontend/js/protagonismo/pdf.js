@@ -1,3 +1,39 @@
+// PDF dentro do aplicativo: gera o arquivo e baixa (mesmo caminho do backup)
+window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
+    const aviso = document.createElement('div');
+    aviso.style.cssText = 'position:fixed;left:16px;right:16px;bottom:24px;z-index:2147483647;background:#0f1535;color:#fff;padding:14px;border-radius:10px;text-align:center';
+    aviso.textContent = 'Preparando o download...';
+    const quadro = document.createElement('iframe');
+    quadro.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0';
+    document.body.append(quadro, aviso);
+    const fim = (texto) => { aviso.textContent = texto; quadro.remove(); setTimeout(() => aviso.remove(), 6000); };
+    const doc = quadro.contentDocument;
+    doc.open();
+    doc.write(html.replace(/<script[\s\S]*?<\/script>/gi, '').replace('</head>', '<style>.no-print,.btn-print{display:none!important}</style></head>'));
+    doc.close();
+    const lib = doc.createElement('script');
+    lib.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+    lib.onerror = () => fim('Erro: o gerador de PDF não carregou.');
+    lib.onload = () => {
+        quadro.contentWindow.html2pdf().set({
+            margin: 6,
+            image: { type: 'jpeg', quality: 0.92 },
+            html2canvas: { scale: 1.5, useCORS: true, windowWidth: 794 },
+            jsPDF: { unit: 'mm', format: 'a4' },
+            pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' }
+        }).from(doc.body).outputPdf('blob').then((blob) => {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
+            a.download = nome;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            fim('Download enviado: ' + nome);
+        }).catch((erro) => fim('Erro ao gerar o PDF: ' + erro.message));
+    };
+    doc.head.appendChild(lib);
+};
+
 // frontend/js/protagonismo/pdf.js (extraído de protagonismo.js)
 
 // ============================================================================
@@ -227,6 +263,7 @@ async function exportarPDFDashboard() {
             dataGeracao
         });
         
+        if (window.AppInventor) { window.baixarPdfApp(html, 'dashboard_protagonismo_' + Date.now() + '.pdf'); return; }
         const win = window.open('', '_blank');
         win.document.write(html);
         win.document.close();
@@ -328,6 +365,7 @@ async function exportarPDFClubes() {
             dataGeracao
         });
         
+        if (window.AppInventor) { window.baixarPdfApp(html, 'relatorio_clubes_' + Date.now() + '.pdf'); return; }
         const win = window.open('', '_blank');
         win.document.write(html);
         win.document.close();
@@ -440,6 +478,7 @@ async function exportarPDFInscricoes() {
             dataGeracao
         });
         
+        if (window.AppInventor) { window.baixarPdfApp(html, 'relatorio_inscricoes_' + Date.now() + '.pdf'); return; }
         const win = window.open('', '_blank');
         win.document.write(html);
         win.document.close();
@@ -536,6 +575,7 @@ async function exportarPDFTutores() {
             dataGeracao
         });
         
+        if (window.AppInventor) { window.baixarPdfApp(html, 'relatorio_tutores_' + Date.now() + '.pdf'); return; }
         const win = window.open('', '_blank');
         win.document.write(html);
         win.document.close();
@@ -647,6 +687,7 @@ async function exportarPDFCandidatos() {
             dataGeracao
         });
         
+        if (window.AppInventor) { window.baixarPdfApp(html, 'relatorio_candidatos_' + Date.now() + '.pdf'); return; }
         const win = window.open('', '_blank');
         win.document.write(html);
         win.document.close();
@@ -789,6 +830,7 @@ async function exportarPDFEleicao() {
             dataGeracao
         });
         
+        if (window.AppInventor) { window.baixarPdfApp(html, 'resultados_eleicao_' + Date.now() + '.pdf'); return; }
         const win = window.open('', '_blank');
         win.document.write(html);
         win.document.close();

@@ -5458,6 +5458,19 @@ window.EditorAdmin = EditorAdmin;
                 const blob = new Blob([byteArray], { type: 'application/pdf' });
                 const url = URL.createObjectURL(blob);
                 
+                // No aplicativo: só baixa o PDF
+                if (window.AppInventor) {
+                    const link = document.createElement('a');
+                    link.href = url;
+                    link.download = 'documento_adaptado_' + Date.now() + '.pdf';
+                    document.body.appendChild(link);
+                    link.click();
+                    link.remove();
+                    this.closeModal();
+                    this.showToast('✅ Documento adaptado! Download enviado.', 'success');
+                    return;
+                }
+
                 // Abrir para impressão
                 const novaJanela = window.open(url, '_blank');
                 if (novaJanela) {
