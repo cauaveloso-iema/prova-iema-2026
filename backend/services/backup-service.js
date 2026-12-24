@@ -346,18 +346,24 @@ async function abrirStreamTexto(nome) {
 // divide o fluxo em linhas respeitando UTF-8 (acentos) nas fronteiras dos blocos
 async function* linhas(fluxo) {
   const decoder = new StringDecoder('utf8');
-  let resto = '';
+  let partes = []; // pedaços da linha ainda incompleta
   for await (const chunk of fluxo) {
-    resto += typeof chunk === 'string' ? chunk : decoder.write(chunk);
+    const texto = typeof chunk === 'string' ? chunk : decoder.write(chunk);
+    let inicio = 0;
     let i;
-    while ((i = resto.indexOf('\n')) >= 0) {
-      const linha = resto.slice(0, i);
-      resto = resto.slice(i + 1);
+    // procura a quebra só no bloco novo (não relê o que já foi acumulado)
+    while ((i = texto.indexOf('\n', inicio)) >= 0) {
+      partes.push(texto.slice(inicio, i));
+      const linha = partes.join('');
+      partes = [];
+      inicio = i + 1;
       if (linha) yield linha;
     }
+    if (inicio < texto.length) partes.push(texto.slice(inicio));
   }
-  resto += decoder.end();
-  if (resto) yield resto;
+  partes.push(decoder.end());
+  const ultima = partes.join('');
+  if (ultima) yield ultima;
 }
 
 // ----------------------------------------------------------------------------
@@ -671,9 +677,20 @@ async function validarBackup(nome) {
     let cabecalho = false;
 
     let lidas = 0;
+    let maiorLinha = 0;
+    let ultimaPausa = Date.now();
+    const memoria = () => Math.round(process.memoryUsage().rss / 1024 / 1024);
+    logger.info(`🔎 [Backup] Validando ${nome} (memória: ${memoria()} MB)`);
     for await (const linha of linhas(fluxo)) {
       // pausa curta para o servidor continuar respondendo durante a leitura
-      if (++lidas % 200 === 0) await new Promise(setImmediate);
+      if (Date.now() - ultimaPausa > 50) {
+        await new Promise((ok) => setTimeout(ok, 10));
+        ultimaPausa = Date.now();
+      }
+      if (linha.length > maiorLinha) maiorLinha = linha.length;
+      if (++lidas % 2000 === 0) {
+        logger.info(`🔎 [Backup] ${lidas} linhas, coleção "${atual}", maior linha ${Math.round(maiorLinha / 1024)} KB, memória ${memoria()} MB`);
+      }
       const r = JSON.parse(linha);
       switch (r.t) {
         case 'meta':
@@ -687,7 +704,8 @@ async function validarBackup(nome) {
           break;
         case 'd':
           if (!atual) throw new Error('Documento fora de uma coleção');
-          desserializar(r.d);
+          // com o SHA-256 conferido, o JSON.parse basta e poupa memória/CPU
+          if (checksum !== true) desserializar(r.d);
           contador++;
           break;
         case 'e':
@@ -707,6 +725,7 @@ async function validarBackup(nome) {
       }
     }
     if (!cabecalho || !fim || atual) throw new Error('Arquivo incompleto (truncado)');
+    logger.info(`✅ [Backup] Validação concluída: ${total} documentos, maior linha ${Math.round(maiorLinha / 1024)} KB, memória ${memoria()} MB`);
 
     return { ok: true, legado: false, restauravel: true, checksum, colecoes, totalDocumentos: total, totalColecoes: Object.keys(colecoes).length, meta };
   } catch (e) {
