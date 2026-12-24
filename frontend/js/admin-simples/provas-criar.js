@@ -1262,6 +1262,27 @@ function getEditorId(questaoIndex, tipo, opcaoIndex = null) {
     return null;
 }
 
+// Reduz imagens grandes (máx. 1280px) antes do envio, para ocupar menos no banco
+async function reduzirImagemQuestao(file) {
+    if (file.type === 'image/gif') return file;
+    try {
+        const bitmap = await createImageBitmap(file);
+        const escala = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+        if (escala === 1) return file;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(bitmap.width * escala);
+        canvas.height = Math.round(bitmap.height * escala);
+        canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        const tipo = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, tipo, 0.85));
+        if (!blob || blob.size >= file.size) return file;
+        const nome = file.name.replace(/\.\w+$/, tipo === 'image/jpeg' ? '.jpg' : '.png');
+        return new File([blob], nome, { type: tipo });
+    } catch (e) {
+        return file;
+    }
+}
+
 function inserirImagemQuestao(questaoIndex, tipo, opcaoIndex = null) {
     const input = document.createElement('input');
     input.type = 'file';
@@ -1284,7 +1305,7 @@ function inserirImagemQuestao(questaoIndex, tipo, opcaoIndex = null) {
             const token = localStorage.getItem('auth_token');
             if (!token) throw new Error('Token não encontrado');
             const formData = new FormData();
-            formData.append('imagem', file);
+            formData.append('imagem', await reduzirImagemQuestao(file));
             const response = await fetch('/api/upload/imagem', {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}` },
@@ -1348,7 +1369,7 @@ async function removerImagemQuestao(questaoIndex, imgIndex) {
         }
         editores.forEach(editor => {
             if (editor) editor.querySelectorAll('img').forEach(img => {
-                if (img.src.includes(rem.url) || img.src.endsWith(rem.nomeArquivo || '') || img.src.includes(rem.nome)) img.remove();
+                if (img.getAttribute('src') === (rem.url || rem)) img.remove();
             });
         });
         atualizarGaleriaImagens(questaoIndex);

@@ -136,7 +136,7 @@ const upload = multer({
   fileFilter: function (req, file, cb) {
     const allowedTypes = /jpeg|jpg|png|gif|pdf|doc|docx|txt/;
     const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-    const mimetype = allowedTypes.test(file.mimetype);
+    const mimetype = allowedTypes.test(file.mimetype) || file.mimetype === 'text/plain';
     if (mimetype && extname) return cb(null, true);
     cb(new Error('Tipo de arquivo não permitido'));
   }
@@ -218,7 +218,30 @@ const authenticateTokenLocal = (req, res, next) => {
 // ============================================================================
 // FUNÇÃO AUXILIAR: processar anexos para IA
 // ============================================================================
-async function processarAnexosParaIA(anexos) {
+async function extrairTextoArquivo(file) {
+  const ext = path.extname(file.originalname).toLowerCase();
+  try {
+    if (ext === '.txt') return await fs.promises.readFile(file.path, 'utf8');
+    if (ext === '.docx') {
+      const mammoth = require('mammoth');
+      return (await mammoth.extractRawText({ path: file.path })).value;
+    }
+    if (ext === '.pdf') {
+      const { PDFParse } = require('pdf-parse');
+      const parser = new PDFParse({ data: await fs.promises.readFile(file.path) });
+      try {
+        return (await parser.getText({ pageJoiner: '' })).text;
+      } finally {
+        await parser.destroy();
+      }
+    }
+  } catch (e) {
+    logger.warn(`⚠️ Não foi possível ler o anexo ${file.originalname}: ${e.message}`);
+  }
+  return '';
+}
+
+async function processarAnexosParaIA(anexos, textos = {}) {
   try {
     if (!anexos || anexos.length === 0) {
       return "Nenhum anexo fornecido.";
@@ -231,10 +254,11 @@ async function processarAnexosParaIA(anexos) {
       contextoFormatado += `### ANEXO ${i + 1}: ${anexo.titulo || 'Sem título'}\n`;
       contextoFormatado += `- **Tipo:** ${anexo.tipo}\n`;
 
-      if (anexo.tipo === 'texto' && anexo.conteudo) {
-        const conteudoLimitado = anexo.conteudo.length > 5000
-          ? anexo.conteudo.substring(0, 5000) + "... [truncado]"
-          : anexo.conteudo;
+      const texto = (textos[anexo.nomeArquivo] || (anexo.tipo === 'texto' && anexo.conteudo) || '').trim();
+      if (texto) {
+        const conteudoLimitado = texto.length > 5000
+          ? texto.substring(0, 5000) + "... [truncado]"
+          : texto;
         contextoFormatado += `- **Conteúdo:**\n${conteudoLimitado}\n\n`;
       } else {
         contextoFormatado += `- **Arquivo:** ${anexo.nomeArquivo}\n\n`;
@@ -1066,20 +1090,6 @@ router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req,
             tipo = 'pdf';
           } else if (['.txt', '.doc', '.docx'].includes(ext)) {
             tipo = 'texto';
-            try {
-              const content = fs.readFileSync(file.path, 'utf8');
-              anexos.push({
-                tipo: 'texto',
-                titulo: file.originalname,
-                conteudo: content.substring(0, 50000),
-                nomeArquivo: file.filename,
-                tamanho: file.size,
-                url: `/uploads/${file.filename}`
-              });
-              return;
-            } catch (e) {
-              logger.warn('⚠️ Não foi possível ler arquivo de texto:', e.message);
-            }
           } else if (['.jpg', '.jpeg', '.png', '.gif'].includes(ext)) {
             tipo = 'imagem';
           }
@@ -1267,7 +1277,12 @@ router.post('/:id/prova-v2', authenticateTokenLocal, uploadMultiple, async (req,
         "allam-2-7b"
       ];
 
-      const contextoAnexos = await processarAnexosParaIA(anexos);
+      // Texto dos arquivos enviados: usado só pela IA, não é gravado no banco
+      const textosAnexos = {};
+      for (const file of req.files?.arquivos || []) {
+        textosAnexos[file.filename] = await extrairTextoArquivo(file);
+      }
+      const contextoAnexos = await processarAnexosParaIA(anexos, textosAnexos);
 
       const detectarArea = (conteudo) => {
         if (!conteudo || typeof conteudo !== 'string') return 'geral';

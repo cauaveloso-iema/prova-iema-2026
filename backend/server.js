@@ -2224,8 +2224,15 @@ app.post('/api/perfil/upload-foto', authenticateToken, uploadMiddleware.single('
       return res.status(400).json({ success: false, error: moderation.reason || 'Imagem não permitida.' });
     }
 
-    const fotoUrl = `/uploads/${req.file.filename}`;
+    // A foto fica no banco (Base64): o disco do Render é apagado a cada deploy
+    if (!req.file.mimetype.startsWith('image/') || req.file.size > 2 * 1024 * 1024) {
+      fs.unlink(req.file.path, () => {});
+      return res.status(400).json({ success: false, error: 'Envie uma imagem de até 2MB.' });
+    }
+    const base64 = await fs.promises.readFile(req.file.path, 'base64');
+    const fotoUrl = `data:${req.file.mimetype};base64,${base64}`;
     await User.findByIdAndUpdate(req.userId, { fotoPerfil: fotoUrl, fotoPerfilTipo: req.file.mimetype });
+    fs.unlink(req.file.path, () => {});
 
     return res.json({ success: true, fotoPerfil: fotoUrl });
   } catch (error) {
@@ -2351,6 +2358,33 @@ app.post('/api/upload/temp', authenticateToken, uploadMiddleware.single('arquivo
   }
 });
 
+// Imagens das questões ficam no banco: o disco do Render é apagado a cada deploy
+// Plano gratuito: o MongoDB apaga cada imagem sozinho após este prazo (contado do envio)
+const DIAS_GUARDAR_IMAGEM = 90;
+const ImagemQuestaoSchema = new mongoose.Schema({
+  nomeArquivo: { type: String, required: true, unique: true },
+  tipo: String,
+  dados: { type: Buffer, required: true }
+}, { timestamps: true });
+ImagemQuestaoSchema.index({ createdAt: 1 }, { expireAfterSeconds: DIAS_GUARDAR_IMAGEM * 24 * 60 * 60 });
+const ImagemQuestao = mongoose.model('ImagemQuestao', ImagemQuestaoSchema);
+// autoIndex fica desligado em produção: cria o índice do prazo ao conectar
+mongoose.connection.once('open', () => {
+  ImagemQuestao.createIndexes().catch(err => logger.error('❌ Índice das imagens:', err.message));
+});
+
+// Mesmo endereço de antes. Se não estiver no banco, tenta o arquivo em disco (next)
+app.get('/uploads/imagens-questoes/:nome', async (req, res, next) => {
+  try {
+    const imagem = await ImagemQuestao.findOne({ nomeArquivo: req.params.nome });
+    if (!imagem) return next();
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.type(imagem.tipo).send(imagem.dados);
+  } catch (error) {
+    next(error);
+  }
+});
+
 app.post(
   '/api/upload/imagem',
   authenticateToken,
@@ -2377,15 +2411,15 @@ app.post(
         return res.status(400).json({ success: false, error: 'Imagem muito grande. Máximo 5MB.' });
       }
 
-      const uploadDir = path.join(__dirname, 'uploads/imagens-questoes');
-      if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
-
-      // multer já salvou o arquivo com nome único em uploads/ — mover para a subpasta
       const safeName = imagem.originalname.replace(/[^a-zA-Z0-9.]/g, '_');
       const fileName = `questao_img_${Date.now()}_${safeName}`;
-      const filePath = path.join(uploadDir, fileName);
 
-      fs.renameSync(imagem.path, filePath);   // 👈 .path do multer, sem .mv()
+      await ImagemQuestao.create({
+        nomeArquivo: fileName,
+        tipo: imagem.mimetype,
+        dados: await fs.promises.readFile(imagem.path)
+      });
+      fs.unlink(imagem.path, () => {});
 
       const imageUrl = `/uploads/imagens-questoes/${fileName}`;
       logger.info(`✅ Imagem salva: ${imageUrl}`);

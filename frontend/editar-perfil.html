@@ -861,11 +861,37 @@
             }
         }
 
+        // Reduz a foto (máx. 400px, JPEG) antes de enviar, para ocupar pouco no banco
+        function reduzirFoto(file) {
+            return new Promise((resolve) => {
+                const url = URL.createObjectURL(file);
+                const img = new Image();
+                const terminar = (resultado) => { URL.revokeObjectURL(url); resolve(resultado); };
+                img.onerror = () => terminar(file);
+                img.onload = () => {
+                    const escala = Math.min(1, 400 / Math.max(img.width, img.height));
+                    const canvas = document.createElement('canvas');
+                    canvas.width = Math.round(img.width * escala);
+                    canvas.height = Math.round(img.height * escala);
+                    const ctx = canvas.getContext('2d');
+                    ctx.fillStyle = '#fff';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    canvas.toBlob(
+                        (blob) => terminar(blob ? new File([blob], 'foto_perfil.jpg', { type: 'image/jpeg' }) : file),
+                        'image/jpeg', 0.82
+                    );
+                };
+                img.src = url;
+            });
+        }
+
         async function uploadFotoPerfil(file) {
             if (!file) return;
+            if (file.type.startsWith('image/')) file = await reduzirFoto(file);
 
-            if (file.size > 5 * 1024 * 1024) {
-                mostrarModalAviso('A imagem deve ter no máximo 5MB.', 'error');
+            if (file.size > 2 * 1024 * 1024) {
+                mostrarModalAviso('A imagem deve ter no máximo 2MB.', 'error');
                 return;
             }
 
