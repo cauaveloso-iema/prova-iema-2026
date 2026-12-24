@@ -99,8 +99,12 @@ router.post('/criar', OP, rota(async (req, res) => {
 }));
 
 router.post('/validar/:arquivo', OP, rota(async (req, res) => {
-  const validacao = await svc.validarBackup(req.params.arquivo);
-  res.json({ success: true, validacao });
+  // Roda em segundo plano: um arquivo grande estourava o tempo da requisição (502)
+  const job = svc.executarJob('validar', req.userId, (atualizar) => {
+    atualizar({ fase: 'verificando', mensagem: 'Lendo o arquivo de backup' });
+    return svc.validarBackup(req.params.arquivo);
+  });
+  res.status(202).json({ success: true, jobId: job.id });
 }));
 
 router.post('/enviar-offsite/:arquivo', OP, rota(async (req, res) => {

@@ -670,7 +670,10 @@ async function validarBackup(nome) {
     let fim = false;
     let cabecalho = false;
 
+    let lidas = 0;
     for await (const linha of linhas(fluxo)) {
+      // pausa curta para o servidor continuar respondendo durante a leitura
+      if (++lidas % 200 === 0) await new Promise(setImmediate);
       const r = JSON.parse(linha);
       switch (r.t) {
         case 'meta':

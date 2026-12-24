@@ -657,7 +657,9 @@
     async validarBackup(arquivo) {
         try {
             this._bkProgresso('Verificando integridade...', null);
-            const { validacao } = await this._bkFetch(`/validar/${encodeURIComponent(arquivo)}`, { method: 'POST' });
+            const { jobId } = await this._bkFetch(`/validar/${encodeURIComponent(arquivo)}`, { method: 'POST' });
+            const job = await this._bkAguardarJob(jobId, (j) => this._bkProgresso('Verificando integridade...', j));
+            const validacao = job.resultado;
             this._bkFecharProgresso();
 
             if (validacao.ok) {
