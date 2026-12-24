@@ -2557,9 +2557,9 @@
                         </div>
                         
                         <div class="form-group">
-                            <label>Manter backups por (dias)</label>
-                            <input type="number" id="config_backup_retention" class="form-control" 
-                                value="${config.backups?.manterPor || 30}" min="1" max="365">
+                            <label>Retenção automática</label>
+                            <p>Guarda os backups de 7 dias, 5 semanas e 4 meses; os demais automáticos são apagados.</p>
+                            <input type="hidden" id="config_backup_retention" value="${config.backups?.manterPor || 30}">
                         </div>
                     </div>
 

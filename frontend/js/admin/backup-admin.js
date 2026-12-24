@@ -496,7 +496,7 @@
             ? `<span><i class="fas fa-check-circle"></i> Automático: diariamente às <strong>${this._bkEsc(s.horario)}</strong></span>`
             : '<span><i class="fas fa-times-circle"></i> Automático: <strong>desligado</strong></span>');
         if (s.automatico && s.proximoAutomatico) itens.push(`<span>Próximo: <strong>${this._bkEsc(this._bkFmtData(s.proximoAutomatico))}</strong></span>`);
-        itens.push(`<span>Retenção: <strong>${this._bkEsc(s.manterDias)} dias</strong></span>`);
+        itens.push(`<span>Retenção: <strong>7 diários, 5 semanais e 4 mensais</strong></span>`);
         itens.push(`<span>Cópia externa: <strong>${s.copiaExterna ? 'ativa' : 'não configurada'}</strong></span>`);
         itens.push(`<span>Criptografia: <strong>${s.criptografia ? 'ativa' : 'desligada'}</strong></span>`);
         itens.push(`<span>Lixeira: <strong>${this._bkEsc(s.lixeiraDias)} dias</strong></span>`);

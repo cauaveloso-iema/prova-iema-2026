@@ -567,6 +567,31 @@ async function excluirBackup(nome) {
   await fsp.unlink(p + '.meta.json').catch(() => {});
 }
 
+// Rodízio dos automáticos: o mais recente de cada dia, semana e mês
+const RODIZIO = { dias: 7, semanas: 5, meses: 4 };
+
+function automaticosDoRodizio(lista) { // lista: mais novos primeiro
+  const inicioDaSemana = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - d.getDay()).getTime();
+  const regras = [
+    [RODIZIO.dias, (d) => d.toDateString()],
+    [RODIZIO.semanas, inicioDaSemana],
+    [RODIZIO.meses, (d) => `${d.getFullYear()}-${d.getMonth()}`]
+  ];
+  const manter = new Set();
+  for (const [quantos, periodo] of regras) {
+    const vistos = new Set();
+    for (const b of lista) {
+      if (b.tipo !== 'automatico') continue;
+      const chave = periodo(new Date(b.data));
+      if (vistos.has(chave)) continue;
+      if (vistos.size >= quantos) break;
+      vistos.add(chave);
+      manter.add(b.nome);
+    }
+  }
+  return manter;
+}
+
 async function aplicarRetencao() {
   await carregarPreferencias();
   const lista = await listarBackups(); // mais novos primeiro
@@ -576,12 +601,16 @@ async function aplicarRetencao() {
   const removiveis = (b) =>
     !protegidos.has(b.nome) && (b.tipo === 'automatico' || b.tipo === 'pre-restauracao' || b.tipo === 'pre-exclusao');
 
+  const rodizio = automaticosDoRodizio(lista);
   const paraRemover = new Set();
   for (const b of lista) {
     if (!removiveis(b)) continue;
     const idade = agora - new Date(b.data).getTime();
-    const limite = (b.tipo === 'automatico' ? CFG.manterDias : CFG.manterPreDias) * dia;
-    if (idade > limite) paraRemover.add(b.nome);
+    if (b.tipo === 'automatico') {
+      if (!rodizio.has(b.nome)) paraRemover.add(b.nome);
+    } else if (idade > CFG.manterPreDias * dia) {
+      paraRemover.add(b.nome);
+    }
   }
 
   let restantes = lista.filter((b) => !paraRemover.has(b.nome));
@@ -1726,7 +1755,7 @@ function iniciarAgendador() {
   const t2 = setInterval(tick, 10 * 60 * 1000);    // checa a cada 10 min
   if (t1.unref) t1.unref();
   if (t2.unref) t2.unref();
-  logger.info(`✅ [Backup] Agendador iniciado (diário às ${CFG.horario}, retenção ${CFG.manterDias} dias, ${offsiteConfigurado() ? 'com' : 'SEM'} cópia externa)`);
+  logger.info(`✅ [Backup] Agendador iniciado (diário às ${CFG.horario}, rodízio ${RODIZIO.dias} diários/${RODIZIO.semanas} semanais/${RODIZIO.meses} mensais, ${offsiteConfigurado() ? 'com' : 'SEM'} cópia externa)`);
 }
 
 async function obterStatus() {
