@@ -6234,10 +6234,10 @@
             }
             
             modalBody.innerHTML = `
-                <div style="padding: 0; max-height: 85vh; overflow-y: auto;">
+                <div class="perfil-view" style="padding: 0; max-height: 85vh; overflow-y: auto;">
                     <!-- HEADER COM AVATAR -->
-                    <div style="background: linear-gradient(135deg, ${roleColor}, ${roleColor}cc); padding: 30px; color: white; text-align: center; position: sticky; top: 0; z-index: 10;">
-                        <div style="
+                    <div style="background: linear-gradient(135deg, ${roleColor}, ${roleColor}cc); padding: 30px; color: white; text-align: center;" class="perfil-view-hero">
+                        <div class="perfil-view-avatar" style="
                             width: 100px;
                             height: 100px;
                             background: white;
@@ -6270,14 +6270,14 @@
                         </div>
                     </div>
                     
-                    <div style="padding: 25px;">
+                    <div class="perfil-view-corpo" style="padding: 25px;">
                         <!-- SEÇÃO 1: INFORMAÇÕES PESSOAIS -->
                         <div style="background: #f8fafc; border-radius: 16px; padding: 20px; margin-bottom: 20px; border: 1px solid #e2e8f0;">
                             <h3 style="margin: 0 0 15px; font-size: 1rem; color: #1e293b; display: flex; align-items: center; gap: 8px;">
                                 <i class="fas fa-user" style="color: ${roleColor};"></i>
                                 Informações Pessoais
                             </h3>
-                            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
+                            <div class="perfil-view-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
                                 <div>
                                     <div style="font-size: 0.7rem; color: #64748b; margin-bottom: 2px;">Nome Completo</div>
                                     <div style="font-weight: 600; color: #0f172a;">${user.nome || '—'}</div>
@@ -6315,7 +6315,7 @@
                                 <i class="fas fa-map-marker-alt" style="color: ${roleColor};"></i>
                                 Endereço
                             </h3>
-                            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
+                            <div class="perfil-view-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
                                 <div>
                                     <div style="font-size: 0.7rem; color: #64748b; margin-bottom: 2px;">Endereço</div>
                                     <div>${user.endereco || '—'}</div>
@@ -6357,7 +6357,7 @@
                                 user.rolde === 'recepcao' ? 'Dados da Recepção' :
                                 'Dados Administrativos'}
                             </h3>
-                            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
+                            <div class="perfil-view-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
                                 ${user.role === 'aluno' ? `
                                     <div>
                                         <div style="font-size: 0.7rem; color: #64748b; margin-bottom: 2px;">Curso</div>
@@ -6488,7 +6488,7 @@
                                 <i class="fas fa-shield-alt" style="color: ${roleColor};"></i>
                                 Sistema & Segurança
                             </h3>
-                            <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
+                            <div class="perfil-view-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
                                 <div>
                                     <div style="font-size: 0.7rem; color: #64748b; margin-bottom: 2px;">Data de Cadastro</div>
                                     <div>${dataCadastro}</div>

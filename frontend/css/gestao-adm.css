@@ -997,3 +997,30 @@ textarea.form-control {
         background: #f3f4f6;
     }
 }
+
+/* ===== Celular: banner todo centralizado ===== */
+@media (max-width: 768px) {
+  .gestao-adm-banner {
+    flex-direction: column !important;
+    align-items: center !important;
+    text-align: center;
+    gap: 12px !important;
+  }
+  .gestao-adm-banner > * { margin-left: 0 !important; margin-right: 0 !important; max-width: 100%; }
+  .gestao-adm-banner .banner-text { flex: 0 0 auto; width: 100%; min-width: 0; }
+  .gestao-adm-banner .banner-welcome-area,
+  .gestao-adm-banner .ms-auto {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100%;
+    margin: 0 !important;
+    gap: 10px !important;
+  }
+  .gestao-adm-banner .banner-date {
+    width: auto !important;
+    justify-content: center !important;
+    margin: 0 !important;
+  }
+}

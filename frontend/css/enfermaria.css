@@ -839,3 +839,27 @@ body {
         right: -6px;
     }
 }
+
+/* ===== Celular: título, boas-vindas e turno empilhados ===== */
+@media (max-width: 768px) {
+  .card-header {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 8px !important;
+    font-size: 1.05rem;
+    text-align: center;
+  }
+  .card-header > *,
+  .card-header h3,
+  .card-header h4,
+  .card-header h5 { margin: 0 !important; max-width: 100%; }
+  .card-header .d-flex,
+  .card-header > div:not(:first-child) {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px !important;
+  }
+}

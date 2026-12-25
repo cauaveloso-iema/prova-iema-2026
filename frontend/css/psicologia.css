@@ -1811,3 +1811,38 @@ body {
         right: -6px;
     }
 }
+
+/* ===== Celular: título, boas-vindas e turno empilhados ===== */
+@media (max-width: 768px) {
+  .card-header:not(.bg-white),
+  .card-header-boas-vindas {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    gap: 8px !important;
+    text-align: center;
+  }
+  .card-header:not(.bg-white) > *,
+  .card-header-boas-vindas > * { margin: 0 !important; max-width: 100%; }
+  .card-header:not(.bg-white) .d-flex,
+  .card-header:not(.bg-white) > div:not(:first-child),
+  .card-header-boas-vindas .d-flex {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px !important;
+  }
+}
+
+/* ===== Celular: abas em duas colunas ===== */
+@media (max-width: 768px) {
+  .nav-tabs {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .nav-tabs > * { min-width: 0; margin: 0; }
+  .nav-tabs > *:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .nav-tabs .nav-link { width: 100%; height: 100%; white-space: normal; }
+}

@@ -112,6 +112,28 @@ function atualizarBoasVindasETurno() {
 
     if (turnoEl) turnoEl.textContent = turno;
     if (iconeEl) iconeEl.className = `fas ${icone} me-1`;
+
+    atualizarFaixaMobile(userData.nome, turno, icone);
+}
+
+// Faixa de boas-vindas e turno, visível só no celular (ver protagonismo.css)
+function atualizarFaixaMobile(nome, turno, icone) {
+    const header = document.querySelector('.header-top');
+    if (!header) return;
+
+    let faixa = document.getElementById('boasVindasMobile');
+    if (!faixa) {
+        faixa = document.createElement('div');
+        faixa.id = 'boasVindasMobile';
+        faixa.innerHTML = '<strong></strong><span><i></i> <span></span></span>';
+        header.insertAdjacentElement('afterend', faixa);
+    }
+
+    const primeiroNome = (nome || '').trim().split(' ')[0];
+    faixa.querySelector('strong').textContent =
+        primeiroNome ? `Bem-vindo(a), ${primeiroNome}!` : 'Bem-vindo(a)!';
+    faixa.querySelector('i').className = `fas ${icone} me-1`;
+    faixa.querySelector('span span').textContent = `Turno ${turno}`;
 }
 
 document.addEventListener('DOMContentLoaded', () => {

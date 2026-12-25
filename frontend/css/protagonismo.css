@@ -2002,3 +2002,87 @@ body {
         right: -6px;
     }
 }
+/* =====================================================================
+   VISUAL PROFISSIONAL (cinza frio e azul-petróleo) - só CSS.
+   Para desfazer, apague deste ponto até o fim.
+   ===================================================================== */
+:root { --primary:#0f5e73; --primary-dark:#0a3945; --primary-light:#1b809b; --ink:#123c49; --muted:#5b6773; --line:#dde2e8; }
+html body { background:#eef1f4 !important; color:var(--ink); }
+
+html body .header-top, html body .card {
+  border:1px solid var(--line) !important; border-radius:14px !important; box-shadow:0 1px 3px rgba(18,60,73,.07) !important;
+}
+
+/* faixa do título: grafite com um filete laranja */
+html body .container > .card > .card-header.d-flex {
+  background:var(--ink) !important; color:#fff !important; border:0 !important;
+   font-size:1.15rem; padding:18px 22px !important;
+}
+
+/* cabeçalhos internos claros */
+html body .card .card .card-header:not([style]), html body .tab-content .card-header:not([style]) {
+  background:#fff !important; color:var(--ink) !important; border-bottom:1px solid var(--line) !important;
+  font-size:.95rem; font-weight:600;
+}
+html body .tab-content .card-header:not([style]) i { color:#0f5e73; }
+
+/* abas em uma linha no computador */
+html body .nav-tabs { border-bottom:1px solid var(--line) !important; gap:2px; }
+html body .nav-tabs .nav-link {
+  background:transparent !important; color:var(--muted) !important; border:0 !important;
+  border-bottom:3px solid transparent !important; border-radius:0 !important;
+  font-size:.87rem; font-weight:600; padding:10px 11px !important; white-space:nowrap;
+}
+html body .nav-tabs .nav-link:hover { color:var(--ink) !important; }
+html body .nav-tabs .nav-link.active { color:#0f5e73 !important; border-bottom-color:#0f5e73 !important; }
+
+/* indicadores compactos, alinhados à esquerda */
+html body .stats-grid { display:grid !important; grid-template-columns:repeat(6,minmax(0,1fr)) !important; gap:12px !important; }
+html body .stat-card {
+  background:#fff !important; color:var(--ink) !important; text-align:left; padding:16px !important;
+  border:1px solid var(--line) !important; border-radius:12px !important; box-shadow:none !important;
+}
+html body .stat-card:hover { border-color:#0f5e73 !important; transform:none !important; }
+html body .stat-card i { font-size:1.05rem !important; color:#0f5e73 !important; margin:0 0 10px !important; opacity:1 !important; }
+html body .stat-number { color:var(--ink) !important; font-size:1.9rem !important; line-height:1.1; font-variant-numeric:tabular-nums; }
+html body .stat-label { color:var(--muted) !important; font-size:.8rem !important; }
+
+/* botões */
+html body .btn { border-radius:8px; font-weight:600; }
+html body .btn-primary { background:#0f5e73 !important; border-color:#0f5e73 !important; color:#fff !important; }
+html body .btn-primary:hover { background:#0a3945 !important; }
+html body .btn-danger[onclick^="exportarPDF"] { background:#fff !important; color:var(--ink) !important; border:1px solid #c5ced6 !important; }
+:focus-visible { outline:3px solid #1b809b; outline-offset:2px; }
+
+@media (max-width:1199px) {
+  html body .stats-grid { grid-template-columns:repeat(3,minmax(0,1fr)) !important; }
+}
+@media (max-width:768px) {
+  html body { padding:10px !important; }
+  html body .stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
+  html body .container > .card > .card-header.d-flex { flex-direction:column !important; gap:8px !important; text-align:center; }
+  html body .nav-tabs { display:grid !important; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  html body .nav-tabs .nav-link { width:100%; white-space:normal; }
+}
+
+/* estrela dourada, caixa do link e contorno do clique */
+html body .container > .card > .card-header .fa-star { color:#f2c14e !important; }
+html body .alert-info { background:#f5f7f9 !important; border:1px solid #dde2e8 !important; color:#123c49 !important; }
+html body .nav-tabs .nav-link:focus:not(:focus-visible) { outline:none !important; box-shadow:none !important; }
+/* CABEÇALHO BRANCO, com cada item em um card */
+.header-top { background: #fff !important; }
+.header-top .relogio-card, .header-top .user-trigger, .header-top :has(> select) {
+    background: #eef2f8 !important;
+    border: 1px solid #c3cee0 !important;
+    border-left: 5px solid #14213d !important;
+    border-radius: 14px !important;
+    box-shadow: 0 4px 10px rgba(20,33,61,.12) !important;
+}
+.header-top select { background-color: transparent; }
+.header-top .user-trigger:hover { border-color: #f59e0b !important; }
+
+/* MOBILE: faixa de boas-vindas e turno (criada pelo cabecalho.js) */
+#boasVindasMobile { display: none; }
+@media (max-width: 768px) {
+    #boasVindasMobile { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; background: #fff; border: 1px solid #c3cee0; border-left: 5px solid #14213d; border-radius: 14px; padding: 12px 16px; margin-bottom: 16px; color: #14213d; font-size: 14px; box-shadow: 0 4px 10px rgba(20,33,61,.12); }
+}

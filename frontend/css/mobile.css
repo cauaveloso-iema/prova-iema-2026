@@ -2394,3 +2394,14 @@
         text-overflow: ellipsis;
     }
 }
+
+/* ===== Modal "Perfil do usuário" no celular ===== */
+@media (max-width: 768px) {
+    .perfil-view-hero { padding: 18px 16px !important; }
+    .perfil-view-hero h2 { font-size: 18px !important; overflow-wrap: anywhere; }
+    .perfil-view-avatar { width: 72px !important; height: 72px !important; margin-bottom: 10px !important; font-size: 0.8em; }
+    .perfil-view-corpo { padding: 12px !important; }
+    .perfil-view-corpo > div { padding: 16px !important; margin-bottom: 12px !important; }
+    .perfil-view-grid { grid-template-columns: minmax(0, 1fr) !important; gap: 12px !important; }
+    .perfil-view-grid > div { grid-column: auto !important; min-width: 0; overflow-wrap: anywhere; }
+}

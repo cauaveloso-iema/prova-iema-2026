@@ -951,3 +951,35 @@ body {
     background: linear-gradient(135deg, #f59e0b, #d97706);
     color: white;
 }
+
+/* ===== Celular: cabeçalho azul e abas ===== */
+@media (max-width: 768px) {
+  /* título, boas-vindas e turno: um embaixo do outro, centralizados */
+  .card-header,
+  .card-header.d-flex,
+  .card-header > .d-flex {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    text-align: center;
+  }
+  .card-header > * { margin: 0 !important; max-width: 100%; }
+
+  /* abas em duas colunas do mesmo tamanho */
+  .nav-tabs {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .nav-tabs > * { min-width: 0; margin: 0; }
+  .nav-tabs > *:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .nav-tabs .nav-link {
+    width: 100%;
+    height: 100%;
+    padding: 10px 8px;
+    font-size: 15px;
+    white-space: nowrap;
+  }
+}

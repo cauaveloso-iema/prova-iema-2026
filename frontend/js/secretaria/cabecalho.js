@@ -1,14 +1,31 @@
 // frontend/js/secretaria/cabecalho.js (extraído de secretaria.js)
 
 async function carregarFotoPerfil() {
+    const avatar = document.getElementById('userAvatar');
+    if (!avatar) return;
+    const mostrarFoto = (url) => {
+        avatar.innerHTML = `<img src="${url}" alt="Foto" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">`;
+    };
+
+    // sem foto, mostra as iniciais (igual à Gestão ADM)
+    const userData = JSON.parse(localStorage.getItem('user_data') || '{}');
+    if (userData.fotoPerfil) {
+        mostrarFoto(userData.fotoPerfil);
+    } else if (userData.nome) {
+        const span = document.createElement('span');
+        span.textContent = userData.nome.trim().split(/\s+/).map(n => n[0]).join('').substring(0, 2).toUpperCase();
+        avatar.replaceChildren(span);
+    }
+
     try {
-        const response = await fetch('/api/perfil/me', { headers: { 'Authorization': `Bearer ${token}` } });
+        const response = await fetch('/api/perfil/me', {
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` }
+        });
         const data = await response.json();
-        if (data.success && data.perfil?.fotoPerfil) {
-            const avatar = safeGet('userAvatar');
-            if (avatar) avatar.innerHTML = `<img src="${data.perfil.fotoPerfil}" alt="Foto" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">`;
-        }
-    } catch (error) { /* silencioso */ }
+        if (data.success && data.perfil?.fotoPerfil) mostrarFoto(data.perfil.fotoPerfil);
+    } catch (error) {
+        console.warn('Não foi possível carregar a foto do perfil:', error.message);
+    }
 }
 
 // ============================================
@@ -100,6 +117,7 @@ function atualizarBoasVindasETurno() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    carregarFotoPerfil();
     atualizarBoasVindasETurno();
     setInterval(atualizarBoasVindasETurno, 60000);
 });
