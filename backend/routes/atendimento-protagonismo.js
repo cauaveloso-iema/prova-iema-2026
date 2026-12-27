@@ -30,6 +30,27 @@ const verificarProtagonismo = (req, res, next) => {
 };
 
 // ============================================
+// 🔒 PRIVACIDADE: super_admin só vê o conteúdo do que ele mesmo registrou
+// ============================================
+const MASCARA_TEXTO = '🔒 Conteúdo protegido (visível apenas para o profissional responsável)';
+const ROLES_MASCARADOS = ['super_admin'];
+const CAMPOS_TEXTO = ['motivoPrincipal', 'encaminhamentoRealizado', 'observacoesAdicionais', 'categoriaOutrosDescricao'];
+const CAMPOS_ASSINATURA = ['assinaturaDigitalBase64'];
+
+const podeAcessar = (criadorId, req) =>
+  !ROLES_MASCARADOS.includes(req.userRole) || String(criadorId || '') === String(req.userId);
+
+// criadorId = ID de quem registrou o atendimento
+function mascarar(item, criadorId, req) {
+  if (!item || podeAcessar(criadorId, req)) return item;
+  const obj = item.toObject ? item.toObject({ getters: true }) : { ...item };
+  CAMPOS_TEXTO.forEach(c => { if (obj[c]) obj[c] = MASCARA_TEXTO; });
+  CAMPOS_ASSINATURA.forEach(c => { if (obj[c]) obj[c] = null; });
+  obj._mascarado = true;
+  return obj;
+}
+
+// ============================================
 // HELPERS DE DATA
 // ============================================
 function inicioDoDia(d) {
@@ -342,7 +363,7 @@ router.get('/listar', authenticateToken, verificarProtagonismo, async (req, res)
 
     res.json({
       success: true,
-      registros,
+      registros: registros.map(r => mascarar(r, r.registradoPor, req)),
       paginacao: {
         paginaAtual: parseInt(paginaAtual),
         limiteRegistros: parseInt(limiteRegistros),
@@ -519,7 +540,7 @@ router.get('/relatorio', authenticateToken, verificarProtagonismo, async (req, r
 
     res.json({
       success: true,
-      registros,
+      registros: registros.map(r => mascarar(r, r.registradoPor, req)),
       total: registros.length,
       truncado: registros.length === LIMITE_SEGURANCA
     });
@@ -536,7 +557,7 @@ router.get('/detalhar/:id', authenticateToken, verificarProtagonismo, async (req
   try {
     const registro = await RegistroAtendimentoProtagonismo.findById(req.params.id);
     if (!registro) return res.status(404).json({ success: false, error: 'Atendimento não encontrado.' });
-    res.json({ success: true, registro });
+    res.json({ success: true, registro: mascarar(registro, registro.registradoPor, req) });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }
@@ -560,6 +581,10 @@ router.put('/:id', authenticateToken, verificarProtagonismo, async (req, res) =>
 
     const registro = await RegistroAtendimentoProtagonismo.findById(req.params.id);
     if (!registro) return res.status(404).json({ success: false, error: 'Atendimento não encontrado.' });
+
+    if (!podeAcessar(registro.registradoPor, req)) {
+      return res.status(403).json({ success: false, error: 'Você não pode editar atendimentos registrados por outros profissionais.' });
+    }
 
     registro.alunoNome = alunoNome;
     registro.alunoMatricula = alunoMatricula || '';
@@ -597,8 +622,12 @@ router.put('/:id', authenticateToken, verificarProtagonismo, async (req, res) =>
 // ============================================
 router.delete('/:id', authenticateToken, verificarProtagonismo, async (req, res) => {
   try {
-    const registro = await RegistroAtendimentoProtagonismo.findByIdAndDelete(req.params.id);
+    const registro = await RegistroAtendimentoProtagonismo.findById(req.params.id);
     if (!registro) return res.status(404).json({ success: false, error: 'Atendimento não encontrado.' });
+    if (!podeAcessar(registro.registradoPor, req)) {
+      return res.status(403).json({ success: false, error: 'Você não pode excluir atendimentos registrados por outros profissionais.' });
+    }
+    await registro.deleteOne();
     res.json({ success: true, message: 'Atendimento excluído com sucesso!' });
   } catch (error) {
     console.error('Erro ao excluir atendimento:', error);
@@ -614,7 +643,7 @@ router.get('/:id', authenticateToken, verificarProtagonismo, async (req, res) =>
   try {
     const registro = await RegistroAtendimentoProtagonismo.findById(req.params.id);
     if (!registro) return res.status(404).json({ success: false, error: 'Atendimento não encontrado.' });
-    res.json({ success: true, registro });
+    res.json({ success: true, registro: mascarar(registro, registro.registradoPor, req) });
   } catch (error) {
     res.status(500).json({ success: false, error: error.message });
   }

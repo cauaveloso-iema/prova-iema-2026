@@ -130,6 +130,27 @@ const verificarGestaoGeral = (req, res, next) => {
   next();
 };
 
+// ============================================
+// 🔒 PRIVACIDADE: super_admin só vê o conteúdo do que ele mesmo registrou
+// ============================================
+const MASCARA_TEXTO = '🔒 Conteúdo protegido (visível apenas para o profissional responsável)';
+const ROLES_MASCARADOS = ['super_admin'];
+const CAMPOS_TEXTO = ['descricaoMotivo', 'descricaoProvidencias', 'observacoes'];
+const CAMPOS_ASSINATURA = ['assinaturaBase64', 'assinaturaAlunoBase64'];
+
+const podeAcessar = (criadorId, req) =>
+  !ROLES_MASCARADOS.includes(req.userRole) || String(criadorId || '') === String(req.userId);
+
+// criadorId = ID de quem registrou o atendimento
+function mascarar(item, criadorId, req) {
+  if (!item || podeAcessar(criadorId, req)) return item;
+  const obj = item.toObject ? item.toObject({ getters: true }) : { ...item };
+  CAMPOS_TEXTO.forEach(c => { if (obj[c]) obj[c] = MASCARA_TEXTO; });
+  CAMPOS_ASSINATURA.forEach(c => { if (obj[c]) obj[c] = null; });
+  obj._mascarado = true;
+  return obj;
+}
+
 // Somente leitura: Gestão Geral + Supervisão (consultar e imprimir)
 const verificarLeitura = (req, res, next) => {
   if (req.userRole === 'supervisao') return next();
@@ -138,7 +159,11 @@ const verificarLeitura = (req, res, next) => {
 
 // 📎 Documentos anexados (precisa ficar antes das rotas /:id)
 const anexos = require('./anexos-atendimentos');
-router.use('/anexos', anexos(authenticateToken, verificarGestaoGeral, verificarLeitura));
+router.use('/anexos', anexos(authenticateToken, verificarGestaoGeral, verificarLeitura, async (id, req) => {
+  if (!ROLES_MASCARADOS.includes(req.userRole)) return true;
+  const a = await AtendimentoGestaoGeral.findById(id).select('registradoPor');
+  return podeAcessar(a?.registradoPor, req);
+}));
 
 
 // ============================================
@@ -1030,7 +1055,7 @@ router.get('/relatorio/aluno/:alunoId', authenticateToken, verificarGestaoGeral,
       registros: atendimentos.map(a => {
         const motivosArr = (a.motivos && a.motivos.length > 0) ? a.motivos : [a.motivo];
         const providenciasArr = (a.providenciasList && a.providenciasList.length > 0) ? a.providenciasList : [a.providencias];
-        return {
+        return mascarar({
           id: a._id,
           tipoAtendimento: a.tipoAtendimento,
           motivoLabel: AtendimentoGestaoGeral.getMotivosLabels(motivosArr),
@@ -1042,7 +1067,7 @@ router.get('/relatorio/aluno/:alunoId', authenticateToken, verificarGestaoGeral,
           registradoPor: a.registradoPorNome,
           temAssinatura: a.temAssinatura,
           temAssinaturaAluno: a.temAssinaturaAluno
-        };
+        }, a.registradoPor, req);
       })
     });
   } catch (error) {
@@ -1077,7 +1102,7 @@ router.get('/:id', authenticateToken, verificarLeitura, async (req, res) => {
 
     res.json({
       success: true,
-      atendimento: {
+      atendimento: mascarar({
         id: a._id,
         tipoAtendimento: a.tipoAtendimento,
         alunoId: a.alunoId,
@@ -1119,7 +1144,7 @@ router.get('/:id', authenticateToken, verificarLeitura, async (req, res) => {
 
         criadoEm: a.criadoEm,
         atualizadoEm: a.atualizadoEm
-      }
+      }, a.registradoPor, req)
     });
   } catch (error) {
     console.error('Erro ao buscar atendimento:', error);
@@ -1150,6 +1175,10 @@ router.put('/:id', authenticateToken, verificarGestaoGeral, async (req, res) => 
     const atendimento = await AtendimentoGestaoGeral.findById(req.params.id);
     if (!atendimento) {
       return res.status(404).json({ success: false, error: 'Atendimento não encontrado' });
+    }
+
+    if (!podeAcessar(atendimento.registradoPor, req)) {
+      return res.status(403).json({ success: false, error: 'Você não pode editar atendimentos registrados por outros profissionais.' });
     }
 
     let motivosFinal = null;
@@ -1247,10 +1276,14 @@ router.put('/:id', authenticateToken, verificarGestaoGeral, async (req, res) => 
 // ============================================
 router.delete('/:id', authenticateToken, verificarGestaoGeral, async (req, res) => {
   try {
-    const atendimento = await AtendimentoGestaoGeral.findByIdAndDelete(req.params.id);
+    const atendimento = await AtendimentoGestaoGeral.findById(req.params.id);
     if (!atendimento) {
       return res.status(404).json({ success: false, error: 'Atendimento não encontrado' });
     }
+    if (!podeAcessar(atendimento.registradoPor, req)) {
+      return res.status(403).json({ success: false, error: 'Você não pode excluir atendimentos registrados por outros profissionais.' });
+    }
+    await atendimento.deleteOne();
     await anexos.apagarDoAtendimento(req.params.id);
     console.log(`🗑️ Atendimento excluído: ${atendimento.alunoNome} (${atendimento._id}) por ${req.userNome}`);
     res.json({ success: true, message: 'Atendimento excluído com sucesso' });

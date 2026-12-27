@@ -47,8 +47,17 @@ const rota = fn => (req, res) => fn(req, res).catch(e => {
   res.status(500).json({ success: false, error: 'Erro ao processar o documento.' });
 });
 
-module.exports = (autenticar, soGestao, leitura) => {
+// podeAcessarAtendimento(atendimentoId, req): regra de privacidade definida por quem monta a rota
+module.exports = (autenticar, soGestao, leitura, podeAcessarAtendimento) => {
   const router = express.Router();
+
+  // grupo = ID do atendimento ou tmp-... (atendimento ainda não registrado)
+  async function liberado(grupo, req) {
+    const v = await Vinculo.findOne({ grupo });
+    const id = v ? String(v.atendimentoId) : String(grupo);
+    return id.startsWith('tmp-') || podeAcessarAtendimento(id, req);
+  }
+  const negar = res => res.status(403).json({ success: false, error: '🔒 Documento protegido (visível apenas para o profissional responsável).' });
 
   // ---------- PÚBLICO (link do celular) ----------
   const lerLink = (req, res, next) => {
@@ -76,15 +85,19 @@ label{background:#1e3c72;color:#fff;text-align:center}input{display:none}</style
   // ---------- GESTÃO (enviar, link, vincular, excluir) ----------
   const validarGrupo = (req, res, next) => GRUPO.test(req.params.grupo)
     ? next() : res.status(400).json({ success: false, error: 'Identificador inválido' });
+  const protegerGrupo = (req, res, next) => liberado(req.params.grupo, req)
+    .then(ok => ok ? next() : negar(res))
+    .catch(e => { console.error('Anexos:', e); res.status(500).json({ success: false, error: 'Erro ao verificar permissão.' }); });
 
-  router.post('/:grupo/link', autenticar, soGestao, validarGrupo, express.json(), rota(async (req, res) => {
+  router.post('/:grupo/link', autenticar, soGestao, validarGrupo, protegerGrupo, express.json(), rota(async (req, res) => {
     const token = jwt.sign({ g: req.params.grupo, n: String(req.body?.alunoNome || '').slice(0, 80) }, chave(), { expiresIn: '30m' });
     const url = `${req.get('x-forwarded-proto') || req.protocol}://${req.get('host')}${req.baseUrl}/publico/${token}`;
     res.json({ success: true, url, qr: QRCode ? await QRCode.toDataURL(url) : null });
   }));
-  router.post('/:grupo/vincular', autenticar, soGestao, validarGrupo, express.json(), rota(async (req, res) => {
+  router.post('/:grupo/vincular', autenticar, soGestao, validarGrupo, protegerGrupo, express.json(), rota(async (req, res) => {
     const id = String(req.body?.atendimentoId || '');
     if (!/^[a-f0-9]{24}$/.test(id)) return res.status(400).json({ success: false, error: 'ID inválido' });
+    if (!(await liberado(id, req))) return negar(res);
     await Vinculo.updateOne({ grupo: req.params.grupo }, { atendimentoId: id }, { upsert: true });
     await Anexo.updateMany({ grupo: req.params.grupo }, { $set: { grupo: id }, $unset: { expiraEm: 1 } });
     res.json({ success: true });
@@ -94,18 +107,22 @@ label{background:#1e3c72;color:#fff;text-align:center}input{display:none}</style
   router.get('/arquivo/:id', autenticar, leitura, rota(async (req, res) => {
     const a = await Anexo.findById(req.params.id);
     if (!a) return res.status(404).json({ success: false, error: 'Documento não encontrado' });
+    if (!(await liberado(a.grupo, req))) return negar(res);
     res.set({ 'Content-Type': a.mime, 'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' });
     res.send(a.dados);
   }));
   router.delete('/arquivo/:id', autenticar, soGestao, rota(async (req, res) => {
+    const a = await Anexo.findById(req.params.id).select('grupo');
+    if (a && !(await liberado(a.grupo, req))) return negar(res);
     await Anexo.findByIdAndDelete(req.params.id);
     res.json({ success: true });
   }));
   router.get('/:grupo', autenticar, leitura, validarGrupo, rota(async (req, res) => {
+    if (!(await liberado(req.params.grupo, req))) return res.json({ success: true, anexos: [], _mascarado: true });
     const anexos = await Anexo.find({ grupo: req.params.grupo }).select('-dados').sort({ criadoEm: 1 }).lean();
     res.json({ success: true, anexos });
   }));
-  router.post('/:grupo', autenticar, soGestao, validarGrupo, corpo, (req, res) => salvar(req, res, req.params.grupo, req.userNome));
+  router.post('/:grupo', autenticar, soGestao, validarGrupo, protegerGrupo, corpo, (req, res) => salvar(req, res, req.params.grupo, req.userNome));
 
   return router;
 };
