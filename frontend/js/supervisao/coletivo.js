@@ -116,6 +116,7 @@ function renderizarAlunosColetivo() {
     const container = safeGet('listaAlunosColetivo');
     const contador = safeGet('contadorAlunosColetivo');
     if (contador) contador.textContent = __alunosColetivo.length;
+    window.desenharAssinaturasColetivo?.(); // caixinha de assinatura de cada aluno
     if (!container) return;
 
     if (__alunosColetivo.length === 0) {
@@ -155,6 +156,18 @@ async function registrarOcorrenciaColetivo() {
     const descricao = (safeGet('descricao')?.value || '').trim();
     if (!descricao) { notificar('Descreva o ocorrido', 'error'); return; }
 
+    const semParticipante = __participantesAtendimento.find(p => p.precisaAssinatura && !p.assinaturaCapturada);
+    if (semParticipante) {
+        notificar(`⚠️ Aguardando assinatura de ${semParticipante.usuarioNome}`, 'warning');
+        return reabrirModalAssinaturaParticipante(semParticipante.id);
+    }
+
+    const semAssinatura = window.assinaturaColetivo?.pendente();
+    if (semAssinatura) {
+        notificar(`⚠️ Aguardando a assinatura de ${semAssinatura.nome}`, 'warning');
+        return window.assinaturaColetivo.abrir(semAssinatura.id);
+    }
+
     const btn = document.querySelector('#formRegistro .btn-primary-custom');
     if (btn) btn.disabled = true;
 
@@ -168,31 +181,46 @@ async function registrarOcorrenciaColetivo() {
             assinaturaBase64: p.assinaturaCapturada || null, sessaoId: p.sessaoId
         }));
 
-        const response = await fetch('/api/supervisao/registrar-coletivo', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({
-                alunosIds: __alunosColetivo.map(a => a.id),
-                tiposTarefa: __tiposSelecionados,
-                descricao,
-                observacoes: safeGet('observacoes')?.value || '',
-                gravidade: safeGet('gravidade')?.value || 'media',
-                prioridade: safeGet('prioridade')?.value || 'normal',
-                detalhes: coletarDetalhes(),
-                precisaAssinatura: false,
-                participantes: participantesEnvio
-            })
-        });
-        const data = await response.json();
-        if (data.success) {
-            limparRascunho();
-            mostrarToastConcluido(`✅ ${data.total} atendimento(s) registrado(s)`, 'success');
-            limparTela();
-            carregarAtendimentosAtivos();
-            carregarDashboard();
-        } else {
-            notificar('❌ ' + (data.error || 'Erro ao registrar'));
+        const comum = {
+            tiposTarefa: __tiposSelecionados,
+            descricao,
+            observacoes: safeGet('observacoes')?.value || '',
+            gravidade: safeGet('gravidade')?.value || 'media',
+            prioridade: safeGet('prioridade')?.value || 'normal',
+            detalhes: coletarDetalhes(),
+            precisaAssinatura: false,
+            participantes: participantesEnvio
+        };
+
+        // um registro por aluno, cada um só com a própria assinatura
+        const falhas = [];
+        let total = 0;
+        for (const aluno of [...__alunosColetivo]) {
+            try {
+                const response = await fetch('/api/supervisao/registrar', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                    body: JSON.stringify({ ...comum, alunoId: aluno.id, assinaturaAlunoBase64: window.assinaturaColetivo?.obter(aluno.id) || '' })
+                });
+                const data = await response.json();
+                if (!data.success) throw new Error(data.error || 'Erro ao registrar');
+                total++;
+                removerAlunoColetivo(aluno.id); // quem falhar continua na lista para tentar de novo
+            } catch (e) {
+                falhas.push(`${aluno.nome}: ${e.message}`);
+            }
         }
+
+        if (falhas.length) {
+            mostrarToastConcluido(`⚠️ ${total} registrado(s). Falhou: ${falhas.join('; ')}`, 'error', 9000);
+        } else {
+            limparRascunho();
+            mostrarToastConcluido(`✅ ${total} atendimento(s) registrado(s)`, 'success');
+            limparTela();
+        }
+        carregarAtendimentosAtivos();
+        carregarDashboard();
+        carregarLembretes(true);
     } catch (error) {
         notificar('Erro ao registrar coletivo', 'error');
     } finally {

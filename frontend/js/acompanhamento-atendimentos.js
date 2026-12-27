@@ -23,6 +23,7 @@ const MOTIVOS = {
 let modal = null, pagina = 1, timer = null, requisicao = 0;
 
 const el = id => document.getElementById(id);
+const memoria = new Map(); // últimas respostas, para mostrar na hora
 
 async function api(caminho) {
   const r = await fetch(API + caminho, {
@@ -30,6 +31,7 @@ async function api(caminho) {
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok || !d.success) throw new Error(d.error || `Erro ${r.status}`);
+  if (caminho === '/turmas' || caminho.startsWith('/listar')) memoria.set(caminho, d);
   return d;
 }
 
@@ -290,13 +292,15 @@ function mostrarLista() {
 }
 
 async function carregarTurmas() {
-  try {
-    const { turmas } = await api('/turmas');
+  const preencher = ({ turmas }) => {
     const atual = el('agTurma').value;
     el('agTurma').innerHTML = '<option value="">Todas as turmas</option>' +
       turmas.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
     el('agTurma').value = atual;
-  } catch (e) { console.warn('Turmas:', e.message); }
+  };
+  if (memoria.has('/turmas')) preencher(memoria.get('/turmas'));
+  try { preencher(await api('/turmas')); }
+  catch (e) { console.warn('Turmas:', e.message); }
 }
 
 async function listar(novaPagina = pagina) {
@@ -307,10 +311,7 @@ async function listar(novaPagina = pagina) {
   Object.entries(campos).forEach(([k, id]) => { if (el(id).value.trim()) q.set(k, el(id).value.trim()); });
 
   const alvo = el('agResultado');
-  alvo.innerHTML = '<div class="text-center py-4"><div class="spinner-border text-primary" role="status"></div></div>';
-  try {
-    const d = await api('/listar?' + q);
-    if (minha !== requisicao) return;
+  const desenhar = d => {
     if (!d.atendimentos.length) {
       alvo.innerHTML = '<p class="text-center text-muted py-4">Nenhum atendimento encontrado. Ajuste ou limpe os filtros.</p>';
       return;
@@ -334,8 +335,17 @@ async function listar(novaPagina = pagina) {
         <span class="small">Página ${d.page} de ${d.totalPages}</span>
         <button type="button" class="btn btn-sm btn-outline-primary" data-ag="pagina" data-p="${d.page + 1}" ${d.page >= d.totalPages ? 'disabled' : ''}>Próxima</button>
       </div>` : ''}`;
+  };
+
+  const chave = '/listar?' + q;
+  const guardado = memoria.get(chave);
+  if (guardado) desenhar(guardado);
+  else alvo.innerHTML = '<div class="text-center py-4"><div class="spinner-border text-primary" role="status"></div></div>';
+  try {
+    const d = await api(chave);
+    if (minha === requisicao) desenhar(d);
   } catch (e) {
-    if (minha === requisicao) alvo.innerHTML = `<div class="alert alert-danger">Não foi possível carregar: ${esc(e.message)}</div>`;
+    if (minha === requisicao && !guardado) alvo.innerHTML = `<div class="alert alert-danger">Não foi possível carregar: ${esc(e.message)}</div>`;
   }
 }
 
@@ -395,4 +405,13 @@ window.abrirAtendimentosGestao = function () {
   carregarTurmas();
   listar(1);
 };
+
+// ⏳ Pré-carrega em segundo plano, quando o navegador estiver livre
+setTimeout(() => {
+    if (!localStorage.getItem('auth_token') || navigator.connection?.saveData) return;
+    (window.requestIdleCallback || (f => f()))(() => {
+  api('/turmas').catch(() => {});
+  api('/listar?page=1&limit=12').catch(() => {});
+});
+}, 4500);
 })();

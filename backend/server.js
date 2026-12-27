@@ -155,6 +155,7 @@ app.set('trust proxy', 1);
 // vir ANTES do global: se o global rodar primeiro, ele já responde 413 e a
 // requisição nem chega ao router.
 app.use('/api/supervisao/atendimento', express.json({ limit: '10mb' }));
+app.use(['/api/psicologia/atendimento', '/api/psicologia/registrar-coletivo', '/api/supervisao/registrar-coletivo'], express.json({ limit: '10mb' }));
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));

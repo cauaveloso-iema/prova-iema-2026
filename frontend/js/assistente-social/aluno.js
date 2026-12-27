@@ -149,10 +149,10 @@ async function carregarAlunosPorTurma() {
             alunosPorTurma = data.alunos;
             filtrarAlunosManual();
         } else {
-            safeGet('listaAlunosManual').innerHTML = '<div class="mostrarToastConcluido mostrarToastConcluido-warning">Nenhum aluno</div>';
+            safeGet('listaAlunosManual').innerHTML = '<div class="alert alert-warning">Nenhum aluno</div>';
         }
     } catch (error) {
-        safeGet('listaAlunosManual').innerHTML = '<div class="mostrarToastConcluido mostrarToastConcluido-danger">Erro</div>';
+        safeGet('listaAlunosManual').innerHTML = '<div class="alert alert-danger">Erro</div>';
     }
 }
 
@@ -233,7 +233,7 @@ function exibirAluno(data) {
     if (statusDiv) {
         if (data.atendimentosAtivos && data.atendimentosAtivos.length > 0) {
             statusDiv.innerHTML = `
-                <div class="mostrarToastConcluido mostrarToastConcluido-warning">
+                <div class="alert alert-warning">
                     <i class="fas fa-clock"></i> <strong>${data.atendimentosAtivos.length} atendimento(s) em andamento</strong>
                     ${data.atendimentosAtivos.map(a => `
                         <div class="mt-2 p-2" style="background: white; border-radius: 8px;">
@@ -242,7 +242,7 @@ function exibirAluno(data) {
                         </div>`).join('')}
                 </div>`;
         } else {
-            statusDiv.innerHTML = `<div class="mostrarToastConcluido mostrarToastConcluido-info"><i class="fas fa-info-circle"></i> Nenhum atendimento em andamento</div>`;
+            statusDiv.innerHTML = `<div class="alert alert-info"><i class="fas fa-info-circle"></i> Nenhum atendimento em andamento</div>`;
         }
     }
     
@@ -259,5 +259,6 @@ function exibirAluno(data) {
         } else histDiv.innerHTML = '';
     }
     safeGet('alunoInfo').style.display = 'block';
-    safeGet('alunoInfo').scrollIntoView({ behavior: 'smooth' });
+    // desce até o formulário de registro (e não só até o nome do aluno)
+    setTimeout(() => (safeGet('formRegistro') || safeGet('alunoInfo'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
 }

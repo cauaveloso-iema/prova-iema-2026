@@ -32,6 +32,16 @@ const authenticateToken = (req, res, next) => {
   });
 };
 
+// Só os campos que a lista usa (deixa de fora assinaturas e outros dados pesados)
+const CAMPOS_LISTA = [
+  'codigo atividade descricaoAtividade local localizacao dataVisita periodo horario cidade status statusData',
+  'turmaPrincipal cursoPrincipal createdAt updatedAt',
+  'alunos.alunoId alunos.nome alunos.matricula alunos.turma alunos.curso',
+  'professores.professorId professores.nome professores.matricula professores.eixo',
+  'responsaveis.alunoId responsaveis.alunoNome responsaveis.nome responsaveis.status responsaveis.lgpdAceito',
+  'responsaveis.assinaturaData responsaveis.recusaData responsaveis.motivoRecusa'
+].join(' ');
+
 const verificarProfessor = (req, res, next) => {
   const allowedRoles = ['professor', 'admin', 'super_admin'];
   if (!allowedRoles.includes(req.userRole)) {
@@ -84,7 +94,7 @@ router.get('/minhas-visitas', authenticateToken, verificarProfessor, async (req,
     }
 
     if (busca && busca.trim() !== '') {
-      const termoBusca = busca.trim();
+      const termoBusca = busca.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       query.$or = [
         { 'alunos.nome': { $regex: termoBusca, $options: 'i' } },
         { 'alunos.matricula': { $regex: termoBusca, $options: 'i' } },
@@ -96,13 +106,22 @@ router.get('/minhas-visitas', authenticateToken, verificarProfessor, async (req,
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
-    const [termosRaw, total] = await Promise.all([
+    // Tudo em paralelo: lista, total, estatísticas e turmas
+    const base = { ativo: true, 'professores.professorId': objectIdProfessor };
+    const [termosRaw, total, porStatus, turmasRaw] = await Promise.all([
       TermoVisita.find(query)
+        .select(CAMPOS_LISTA)
         .sort({ dataVisita: 1, createdAt: -1 })
         .skip(skip)
         .limit(parseInt(limit))
         .lean(),
-      TermoVisita.countDocuments(query)
+      TermoVisita.countDocuments(query),
+      // 1 consulta no lugar de 5 contagens
+      TermoVisita.aggregate([
+        { $match: base },
+        { $group: { _id: '$status', count: { $sum: 1 } } }
+      ]),
+      TermoVisita.distinct('turmaPrincipal', { ...base, turmaPrincipal: { $nin: [null, '', 'N/A'] } })
     ]);
 
     console.log(`   ✅ ${termosRaw.length} termo(s) encontrado(s)`);
@@ -181,21 +200,10 @@ router.get('/minhas-visitas', authenticateToken, verificarProfessor, async (req,
     });
 
     // Estatísticas gerais do professor
-    const [totalGeral, pendentesGeral, parciaisGeral, autorizadosGeral, recusadosGeral] = await Promise.all([
-      TermoVisita.countDocuments({ ativo: true, 'professores.professorId': objectIdProfessor }),
-      TermoVisita.countDocuments({ ativo: true, 'professores.professorId': objectIdProfessor, status: 'pendente' }),
-      TermoVisita.countDocuments({ ativo: true, 'professores.professorId': objectIdProfessor, status: 'parcialmente_autorizado' }),
-      TermoVisita.countDocuments({ ativo: true, 'professores.professorId': objectIdProfessor, status: 'autorizado' }),
-      TermoVisita.countDocuments({ ativo: true, 'professores.professorId': objectIdProfessor, status: 'recusado' })
-    ]);
+    const contagem = Object.fromEntries(porStatus.map(x => [x._id, x.count]));
+    const totalGeral = porStatus.reduce((soma, x) => soma + x.count, 0);
 
     // Turmas do professor (para o filtro)
-    const turmasRaw = await TermoVisita.distinct('turmaPrincipal', {
-      ativo: true,
-      'professores.professorId': objectIdProfessor,
-      turmaPrincipal: { $nin: [null, '', 'N/A'] }
-    });
-
     const turmas = (turmasRaw || []).filter(Boolean).sort();
 
     res.json({
@@ -209,10 +217,10 @@ router.get('/minhas-visitas', authenticateToken, verificarProfessor, async (req,
       },
       estatisticas: {
         total: totalGeral,
-        pendentes: pendentesGeral,
-        parciais: parciaisGeral,
-        autorizados: autorizadosGeral,
-        recusados: recusadosGeral
+        pendentes: contagem.pendente || 0,
+        parciais: contagem.parcialmente_autorizado || 0,
+        autorizados: contagem.autorizado || 0,
+        recusados: contagem.recusado || 0
       },
       turmas,
       professorId,

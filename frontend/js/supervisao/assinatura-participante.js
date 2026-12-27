@@ -577,40 +577,28 @@ async function refazerAssinaturaParticipante(participanteId) {
     const confirmar = await confirm('Refazer a assinatura? A atual será descartada.');
     if (!confirmar) return;
 
+    // Uma sessão já assinada não aceita nova assinatura: descarta e cria outra
+    if (participante.sessaoId) {
+        try {
+            await fetch(`/api/sessoes-assinatura/${participante.sessaoId}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+        } catch (e) {}
+        participante.sessaoId = null;
+    }
     participante.assinaturaCapturada = null;
 
-    const canvasView = safeGet('participanteCanvasView');
-    if (canvasView) {
-        canvasView.innerHTML = `
-            <div style="background: #f0fdf4; border-radius: 12px; padding: 14px; margin-bottom: 16px; text-align: left;">
-                <div style="display: flex; gap: 8px;">
-                    <i class="fas fa-info-circle" style="color: #047857;"></i>
-                    <span style="font-size: 13px; color: #047857;">Peça para o participante assinar no espaço abaixo.</span>
-                </div>
-            </div>
-            <div id="participanteModalCanvasWrapper" style="position: relative; background: white; border: 3px dashed #cbd5e0; border-radius: 16px; overflow: hidden; height: 260px; margin-bottom: 14px; touch-action: none;">
-                <canvas id="participanteModalCanvas" style="width: 100%; height: 100%; display: block;"></canvas>
-                <div id="participanteModalPlaceholder" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; color: #94a3b8; pointer-events: none; width: 100%;">
-                    <i class="fas fa-pen-fancy" style="font-size: 28px; display: block; margin-bottom: 5px;"></i>
-                    <span style="font-size: 13px;">Assine aqui</span>
-                </div>
-            </div>
-            <div style="display: flex; gap: 10px;">
-                <button type="button" onclick="limparCanvasInlineParticipante()" style="flex: 1; padding: 12px; background: #f1f5f9; color: #475569; border: none; border-radius: 10px; font-weight: 600; font-size: 14px; cursor: pointer;">
-                    <i class="fas fa-eraser"></i> Limpar
-                </button>
-                <button type="button" id="participanteBtnConfirmarInline" onclick="salvarAssinaturaInlineParticipante('${participanteId}')" disabled style="flex: 2; padding: 12px; background: #cbd5e0; color: white; border: none; border-radius: 10px; font-weight: 600; font-size: 14px; cursor: not-allowed;">
-                    <i class="fas fa-check"></i> Confirmar Assinatura
-                </button>
-            </div>`;
-    }
+    fecharModalAssinaturaParticipante();
+    await new Promise(r => setTimeout(r, 400)); // espera o modal anterior sair
 
-    __inlineCanvasStatePart.inicializado = false;
-    setTimeout(() => inicializarCanvasInlinePart(), 100);
-
+    await toggleAssinaturaParticipante(participanteId, true);
     renderizarParticipantesAdicionados();
-    renderizarEditParticipantes();
-    mostrarToastConcluido('✏️ Assinatura apagada. Pode assinar novamente.', 'info');
+    if (safeGet('modalEditarAtendimento') && typeof renderizarEditParticipantes === 'function') {
+        renderizarEditParticipantes();
+    }
+    // volta direto para o "assinar aqui mesmo"
+    if (participante.sessaoId) setTimeout(() => mostrarCanvasAssinaturaInlineParticipante(participanteId), 400);
 }
 
 window.exportarAssinaturaCompacta = exportarAssinaturaCompacta;

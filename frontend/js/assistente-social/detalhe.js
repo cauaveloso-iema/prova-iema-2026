@@ -78,6 +78,17 @@ async function verAtendimento(atendimentoId) {
                 </div>`;
         }
         
+        if (!estaMascarado && a.entrada?.assinaturaAlunoBase64) {
+            assinaturaHTML += `<div class="section-title">✍️ Assinatura do Aluno</div><div class="assinatura-preview"><img src="${a.entrada.assinaturaAlunoBase64}" alt="Assinatura do aluno"></div>`;
+        }
+        const listaParticipantes = estaMascarado ? [] : (a.entrada?.participantes || []);
+        if (listaParticipantes.length) assinaturaHTML += `<div class="section-title">👥 Participantes (${listaParticipantes.length})</div>` + listaParticipantes.map(x => `
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;margin-bottom:8px;">
+                <strong>${escapeHTML(x.usuarioNome || '')}</strong> <span class="badge bg-info">${escapeHTML(x.tipoLabel || '')}</span>
+                ${x.assinaturaBase64
+                    ? `<div class="assinatura-preview"><img src="${x.assinaturaBase64}" alt="Assinatura"></div>`
+                    : `<div class="text-muted" style="font-size:12px;">${x.precisaAssinatura ? 'Aguardando assinatura' : 'Assinatura não solicitada'}</div>`}
+            </div>`).join('');
         let remarcacoesHTML = '';
         if (a.remarcacoes && a.remarcacoes.length > 0) {
             remarcacoesHTML = '<div class="section-title">📅 Histórico de Remarcações</div>';
@@ -269,8 +280,11 @@ async function imprimirAtendimento(atendimentoId) {
             }
         } catch (e) {}
         
+        const html = gerarHTMLImpressaoAS(a, qr);
+        // no aplicativo não existe window.print: gera o PDF e baixa
+        if (window.AppInventor) { window.baixarPdfApp(html, 'atendimento_assistente_social_' + Date.now() + '.pdf'); return; }
         const win = window.open('', '_blank');
-        win.document.write(gerarHTMLImpressaoAS(a, qr));
+        win.document.write(html);
         win.document.close();
         win.onload = () => setTimeout(() => win.print(), 500);
     } catch (e) {
@@ -399,7 +413,7 @@ function gerarHTMLImpressaoAS(a, qrCodeUrl) {
             .info-label { font-weight: bold; white-space: nowrap; }
             .info-value { flex: 1; }
             
-            .descricao-box { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 4px; padding: 5px 8px; font-size: 8.5pt; line-height: 1.3; min-height: 30px; max-height: 80px; overflow: hidden; word-wrap: break-word; }
+            .descricao-box { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 4px; padding: 5px 8px; font-size: 8.5pt; line-height: 1.3; min-height: 30px; overflow-wrap: anywhere; word-wrap: break-word; }
             
             .detalhes-compactos { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 4px; padding: 4px 6px; font-size: 8pt; line-height: 1.35; }
             .det-item { display: inline-block; margin-right: 10px; margin-bottom: 2px; }
@@ -416,7 +430,7 @@ function gerarHTMLImpressaoAS(a, qrCodeUrl) {
             .status-cancelado { background: #fee2e2; color: #991b1b; }
             
             .assinaturas { display: flex; justify-content: space-around; margin-top: 25px; gap: 20px; }
-            .assinatura { flex: 0 0 42%; text-align: center; }
+            .assinatura { flex: 0 0 30%; text-align: center; }
             
             .assinatura-container-relatorio { position: relative; min-height: 18mm; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 0; }
             .assinatura-container-relatorio::after { content: ''; position: absolute; bottom: 0; left: 0; right: 0; border-bottom: 1px solid #000; }
@@ -468,7 +482,7 @@ function gerarHTMLImpressaoAS(a, qrCodeUrl) {
             <div class="info-item"><span class="info-label">Hora:</span><span class="info-value">${horaExt}</span></div>
             <div class="info-item"><span class="info-label">Gravidade:</span><span class="info-value"><strong>${escapeHTML((a.entrada?.gravidade || 'media').toUpperCase())}</strong></span></div>
             <div class="info-item"><span class="info-label">Prioridade:</span><span class="info-value"><strong>${escapeHTML((a.prioridade || 'normal').toUpperCase())}</strong></span></div>
-            <div class="info-item"><span class="info-label">Registrado por:</span><span class="info-value">${escapeHTML(a.entrada?.registradoPor || '-')}</span></div>
+            <div class="info-item"><span class="info-label">Registrado por:</span><span class="info-value">${escapeHTML(a.entrada?.registradoPorNome || '-')}</span></div>
         </div>
         
         <div class="section-title">📝 Descrição do Ocorrido</div>
@@ -476,14 +490,18 @@ function gerarHTMLImpressaoAS(a, qrCodeUrl) {
         
         ${a.entrada?.observacoes ? `
             <div class="section-title">💬 Observações</div>
-            <div class="descricao-box" style="min-height: 20px; max-height: 40px;">${escapeHTML(a.entrada.observacoes).replace(/\n/g, '<br>')}</div>
+            <div class="descricao-box" style="min-height: 20px;">${escapeHTML(a.entrada.observacoes).replace(/\n/g, '<br>')}</div>
         ` : ''}
         
         ${detalhesHTML}
         ${saidaHTML}
         ${remarcacoesHTML}
         
-        <div class="assinaturas">
+        ${(a.entrada?.participantes || []).length ? `<div class="section-title">👥 Participantes do Atendimento</div><div>${a.entrada.participantes.map(x => `<span style="margin-right:12px;"><strong>${escapeHTML(x.usuarioNome)}</strong> (${escapeHTML(x.tipoLabel)})</span>`).join('')}</div>` : ''}
+        <div class="assinaturas" style="display:flex;flex-wrap:wrap;justify-content:center;gap:15px;">
+            ${[{ img: a.entrada?.assinaturaAlunoBase64, nome: a.alunoNome, papel: 'Aluno' },
+               ...(a.entrada?.participantes || []).filter(x => x.precisaAssinatura && x.assinaturaBase64).map(x => ({ img: x.assinaturaBase64, nome: x.usuarioNome, papel: x.tipoLabel }))]
+              .filter(x => x.img).map(x => `<div class="assinatura"><div class="assinatura-container-relatorio"><img class="assinatura-img" src="${x.img}" alt="Assinatura"></div><div class="assinatura-linha">${escapeHTML(x.nome)}<br>${escapeHTML(x.papel)}</div></div>`).join('')}
             <div class="assinatura">
                 <div class="assinatura-container-relatorio">${assinaturaHTML}</div>
                 <div class="assinatura-linha">Assinatura do Responsável</div>

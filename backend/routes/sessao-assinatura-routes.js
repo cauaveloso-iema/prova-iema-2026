@@ -54,6 +54,35 @@ const verificarGestaoGeral = (req, res, next) => {
     next();
 };
 
+// ============================================
+// SIGILO ENTRE SETORES
+// Sessões destes tipos só aparecem para quem as criou ou para o próprio setor.
+// ============================================
+const SETORES_SIGILOSOS = {
+    supervisao: ['supervisao', 'supervisão'],
+    psicologia: ['psicologia', 'psicologo', 'psicologa'],
+    assistente_social: ['assistente_social', 'assistente-social']
+};
+
+const TIPOS_SIGILOSOS = Object.keys(SETORES_SIGILOSOS)
+    .flatMap(setor => [setor, `${setor}_participante`]);
+
+function podeAcessarSessao(sessao, req) {
+    if (!TIPOS_SIGILOSOS.includes(sessao.tipo)) return true;
+    if (sessao.criadoPor && String(sessao.criadoPor) === String(req.userId)) return true;
+    const setor = sessao.tipo.replace(/_participante$/, '');
+    return SETORES_SIGILOSOS[setor].includes(req.userRole);
+}
+
+// Filtro do MongoDB equivalente a podeAcessarSessao
+function filtroPendentes(req) {
+    const tiposOcultos = TIPOS_SIGILOSOS.filter(tipo => !podeAcessarSessao({ tipo }, req));
+    return {
+        status: 'aguardando',
+        $or: [{ tipo: { $nin: tiposOcultos } }, { criadoPor: req.userId }]
+    };
+}
+
 const TIPOS_VALIDOS = [
     'autorizacao', 'justificativa', 'segunda_chamada', 'atraso', 'atraso_aluno',
     'uniforme', 'atendimento', 'atendimento_aluno',
@@ -61,6 +90,7 @@ const TIPOS_VALIDOS = [
     'psicologia',
     'psicologia_participante',
     'assistente_social',
+    'assistente_social_participante',
     'supervisao', 'supervisao_participante',
     'biblioteca',
     'tablet',
@@ -99,6 +129,9 @@ router.post('/', authenticateToken, verificarGestaoGeral, async (req, res) => {
         
         const existente = await Sessao.findOne({ sessaoId });
         if (existente) {
+            if (!podeAcessarSessao(existente, req)) {
+                return res.status(403).json({ success: false, error: 'Sem permissão para esta sessão' });
+            }
             if (existente.status === 'aguardando') {
                 existente.dadosAtendimento = dadosAtendimento || existente.dadosAtendimento;
                 existente.expiraEm = new Date(Date.now() + 30 * 60 * 1000);
@@ -139,7 +172,7 @@ router.post('/', authenticateToken, verificarGestaoGeral, async (req, res) => {
 router.get('/pendentes', authenticateToken, verificarGestaoGeral, async (req, res) => {
     try {
         const Sessao = getSessao();
-        const sessoes = await Sessao.find({ status: 'aguardando' })
+        const sessoes = await Sessao.find(filtroPendentes(req))
             .sort({ criadoEm: -1 })
             .limit(200);
         
@@ -168,7 +201,7 @@ router.get('/pendentes', authenticateToken, verificarGestaoGeral, async (req, re
 router.get('/pendentes/contador', authenticateToken, verificarGestaoGeral, async (req, res) => {
     try {
         const Sessao = getSessao();
-        const total = await Sessao.countDocuments({ status: 'aguardando' });
+        const total = await Sessao.countDocuments(filtroPendentes(req));
         res.json({ success: true, total });
     } catch (error) {
         console.error('Erro no contador:', error);
@@ -191,6 +224,9 @@ router.put('/:sessaoId/dados', authenticateToken, verificarGestaoGeral, async (r
         
         if (!sessao) {
             return res.status(404).json({ success: false, error: 'Sessão não encontrada ou já finalizada' });
+        }
+        if (!podeAcessarSessao(sessao, req)) {
+            return res.status(403).json({ success: false, error: 'Sem permissão para esta sessão' });
         }
         
         sessao.dadosAtendimento = dadosAtendimento || sessao.dadosAtendimento;
@@ -253,7 +289,7 @@ router.put('/:sessaoId/assinar', async (req, res) => {
             return res.status(400).json({ success: false, error: 'Assinatura é obrigatória' });
         }
         
-        if (!assinaturaBase64.startsWith('data:image/png;base64,')) {
+        if (!/^data:image\/png;base64,[A-Za-z0-9+\/]+={0,2}$/.test(assinaturaBase64)) {
             return res.status(400).json({ success: false, error: 'Formato de assinatura inválido' });
         }
         
@@ -342,15 +378,17 @@ router.delete('/:sessaoId', authenticateToken, verificarGestaoGeral, async (req,
     try {
         const Sessao = getSessao();
         
-        const sessao = await Sessao.findOneAndUpdate(
-            { sessaoId: req.params.sessaoId },
-            { status: 'cancelado' },
-            { new: true }
-        );
+        const sessao = await Sessao.findOne({ sessaoId: req.params.sessaoId });
         
         if (!sessao) {
             return res.status(404).json({ success: false, error: 'Sessão não encontrada' });
         }
+        if (!podeAcessarSessao(sessao, req)) {
+            return res.status(403).json({ success: false, error: 'Sem permissão para esta sessão' });
+        }
+        
+        sessao.status = 'cancelado';
+        await sessao.save();
         
         console.log(`❌ Sessão cancelada: ${sessao.sessaoId}`);
         res.json({ success: true });

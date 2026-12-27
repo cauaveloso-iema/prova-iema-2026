@@ -142,6 +142,7 @@ const AtendimentoSupervisaoSchema = new mongoose.Schema({
     registradoPor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     registradoPorNome: String,
     assinaturaBase64: { type: String, default: '', set: criptografar, get: descriptografar },
+    assinaturaAlunoBase64: { type: String, default: '', set: criptografar, get: descriptografar },
     temAssinatura: { type: Boolean, default: false, index: true },
     statusAssinatura: {
       type: String,

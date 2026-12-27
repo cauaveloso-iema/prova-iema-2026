@@ -71,11 +71,12 @@
     window.carregarAcompanhamentoVisitas = async function(forcar = false) {
         if (estado.carregando) return;
 
-        // Cache de 60s
-        const agora = Date.now();
-        if (!forcar && estado.termos.length > 0 && (agora - estado.termosCacheTime) < estado.TTL_TERMOS) {
-            console.log('📦 Usando cache de termos');
-            aplicarFiltrosVisitas();
+        // Já temos dados: mostra na hora e, se estiverem antigos, atualiza por trás
+        if (!forcar && estado.termosCacheTime) {
+            mostrarVisitas();
+            if (Date.now() - estado.termosCacheTime >= estado.TTL_TERMOS) {
+                buscarTermos().then(mostrarVisitas).catch(e => console.warn('[Visitas]', e.message));
+            }
             return;
         }
 
@@ -91,30 +92,8 @@
         }
 
         try {
-            const token = localStorage.getItem('auth_token');
-            if (!token) throw new Error('Sem token');
-
-            // 🔥 LIMITE REDUZIDO: 50 em vez de 100
-            // O backend é rápido se trouxer menos registros
-            const response = await fetchComTimeout(
-                '/api/setor-pedagogico/visitas/termos?limit=50',
-                { headers: { 'Authorization': `Bearer ${token}` } },
-                30000
-            );
-
-            if (!response.ok) throw new Error(`Erro ${response.status}`);
-
-            const data = await response.json();
-
-            if (!data.success) throw new Error(data.error || 'Erro ao carregar');
-
-            estado.termos = data.termos || [];
-            estado.termosCacheTime = Date.now();
-            console.log(`✅ ${estado.termos.length} termos carregados`);
-
-            // Carrega turmas (só 1x, com cache)
+            await buscarTermos();
             await carregarTurmasVisitas();
-
             aplicarFiltrosVisitas();
 
         } catch (error) {
@@ -134,6 +113,31 @@
             estado.carregando = false;
         }
     };
+
+    // Busca os termos sem mexer na tela (usada também no pré-carregamento)
+    function buscarTermos() {
+        if (estado.busca) return estado.busca;
+        estado.busca = (async () => {
+            const token = localStorage.getItem('auth_token');
+            if (!token) throw new Error('Sem token');
+            const response = await fetchComTimeout(
+                '/api/setor-pedagogico/visitas/termos?limit=50',
+                { headers: { 'Authorization': `Bearer ${token}` } },
+                30000
+            );
+            if (!response.ok) throw new Error(`Erro ${response.status}`);
+            const data = await response.json();
+            if (!data.success) throw new Error(data.error || 'Erro ao carregar');
+            estado.termos = data.termos || [];
+            estado.termosCacheTime = Date.now();
+        })().finally(() => { estado.busca = null; });
+        return estado.busca;
+    }
+
+    async function mostrarVisitas() {
+        await carregarTurmasVisitas();
+        aplicarFiltrosVisitas();
+    }
 
     // ============================================
     // CARREGAR TURMAS (COM CACHE)
@@ -827,4 +831,12 @@
     };
 
     console.log('✅ acompanhamento-visitas.js carregado (v2.0 - otimizado)');
+
+    // ⏳ Pré-carrega em segundo plano, quando o navegador estiver livre
+    setTimeout(() => {
+        if (!localStorage.getItem('auth_token') || navigator.connection?.saveData) return;
+        (window.requestIdleCallback || (f => f()))(() => {
+            if (document.getElementById('modalAcompanhamentoVisitas')) buscarTermos().catch(() => {});
+        });
+    }, 3500);
 })();

@@ -33,6 +33,19 @@
     <script src="/js/tema-comemorativo.js" defer></script>
 
     <link rel="stylesheet" href="css/psicologia.css">
+<style>
+    .checkbox-atendimento-coletivo, .checkbox-participantes { background:#f0fdfa; border:2px solid #99f6e4; border-radius:12px; padding:14px; }
+    .label-coletivo, .label-participantes, .titulo-participantes, .titulo-add-participante, .label-participante { color:#115e59; cursor:pointer; }
+    .participantes-container { border:1px solid #99f6e4; border-radius:12px; padding:14px; margin-bottom:16px; }
+    .form-novo-participante { background:#f8fafc; border-radius:10px; padding:12px; }
+    .participante-card { border:1px solid #e2e8f0; border-radius:10px; padding:10px; margin-bottom:10px; }
+    .participante-header { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .btn-remover-participante { border:0; background:#fee2e2; color:#dc2626; border-radius:50%; width:28px; height:28px; }
+    .participante-status-assinatura { display:flex; align-items:center; gap:8px; margin-top:8px; padding:8px; border-radius:8px; font-size:13px; }
+    .participante-status-assinatura.assinado { background:#dcfce7; color:#166534; }
+    .participante-status-assinatura.aguardando { background:#fef3c7; color:#92400e; }
+    .btn-reabrir-qr, .btn-copiar-link, .btn-refresh-perfis { border:1px solid #14b8a6; background:#fff; color:#0d9488; border-radius:8px; padding:4px 10px; }
+</style>
 </head>
 <body>
     <div class="container">
@@ -128,7 +141,7 @@
                             <span class="badge-count" id="menuNotifBadge" style="display: none;">0</span>
                         </div>
                         
-                        <a href="https://drive.google.com/file/d/1RWEg05opHYEwmftxX8P0EkEBaEr-VcIk/view?usp=sharing" target="_blank" class="dropdown-item" title="Baixar App">
+                        <a href="https://drive.google.com/file/d/1Fv-UV6JPB-aAQMqqImGYNL13v38ZBDCQ/view?usp=sharing" target="_blank" class="dropdown-item" title="Baixar App">
                             <div class="icon-box bg-green"><i class="fas fa-download"></i></div>
                             <div class="item-text">Baixar App</div>
                         </a>
@@ -221,6 +234,21 @@
                 <div class="tab-content mt-3">
                     <!-- ABA ATENDIMENTO -->
                     <div class="tab-pane fade show active" id="atendimento" role="tabpanel">
+<!-- 🆕 ATENDIMENTO COLETIVO — Checkbox no topo -->
+                        <div class="checkbox-atendimento-coletivo mb-3">
+                            <div class="form-check d-flex align-items-start">
+                                <input class="form-check-input" type="checkbox"
+                                    id="psicologiaAtendimentoColetivo"
+                                    onchange="toggleAtendimentoColetivo()">
+                                <label class="form-check-label fw-bold label-coletivo" for="psicologiaAtendimentoColetivo">
+                                    <i class="fas fa-users-cog"></i> Atendimento Coletivo (múltiplos alunos)
+                                </label>
+                            </div>
+                            <small class="text-muted d-block mt-2 ms-4">
+                                <i class="fas fa-info-circle"></i> Marque para registrar a mesma ocorrência para vários alunos de uma só vez.
+                            </small>
+                        </div>
+
                         <div id="modoAutomatico">
                             <div class="card">
                                 <div class="card-body">
@@ -236,8 +264,8 @@
                         <div id="modoManual" style="display: none;">
                             <div class="card">
                                 <div class="card-body">
-                                    <h5 class="card-title"><i class="fas fa-users me-2"></i> Selecionar Aluno por Turma</h5>
-                                    <p class="text-muted mb-3">
+                                    <h5 class="card-title" id="tituloModoManual"><i class="fas fa-users me-2"></i> Selecionar Aluno por Turma</h5>
+                                    <p class="text-muted mb-3" id="subtituloModoManual">
                                         <i class="fas fa-info-circle"></i> Selecione uma turma e clique no aluno.
                                     </p>
 
@@ -261,6 +289,29 @@
                                             <p>Selecione uma turma para ver os alunos</p>
                                         </div>
                                     </div>
+                                </div>
+                            </div>
+                        </div>
+
+<!-- 🆕 TELA DE CAPTURA DO COLETIVO (Aparece quando marca o checkbox) -->
+                        <div id="telaCapturaColetivo" style="display: none;">
+                            <div class="card shadow-sm border-0 mb-4" style="background: #f8fafc;">
+                                <div class="card-body">
+                                    <div class="d-flex justify-content-between align-items-center mb-3">
+                                        <h5 class="card-title mb-0" style="color: #115e59;">
+                                            <i class="fas fa-users-cog"></i> Alunos Capturados <span class="badge bg-primary ms-2" id="contadorAlunosColetivo">0</span>
+                                        </h5>
+                                        <button class="btn btn-success fw-bold" onclick="concluirCapturaColetivo()">
+                                            <i class="fas fa-check-circle"></i> Concluir Leitura
+                                        </button>
+                                    </div>
+                                    
+                                    <div id="listaAlunosColetivo" style="display: flex; flex-wrap: wrap; gap: 8px;">
+                                        <!-- Os chips dos alunos vão aparecer aqui -->
+                                    </div>
+                                    <p class="text-muted small mt-2 mb-0" id="avisoColetivoVazio">
+                                        <i class="fas fa-info-circle"></i> Escaneie os QR Codes ou adicione manualmente na aba "Manual".
+                                    </p>
                                 </div>
                             </div>
                         </div>
@@ -363,13 +414,63 @@
                                           placeholder="Informações complementares..."></textarea>
                             </div>
 
+<!-- Checkbox: Mais participantes -->
+                            <div class="checkbox-assinatura-box checkbox-participantes mb-3">
+                                <div class="form-check d-flex align-items-start">
+                                    <input class="form-check-input" type="checkbox" id="psicologiaMaisParticipantes" onchange="toggleMaisParticipantes()">
+                                    <label class="form-check-label fw-bold label-participantes" for="psicologiaMaisParticipantes">
+                                        <i class="fas fa-users"></i> Mais pessoas participaram do atendimento?
+                                    </label>
+                                </div>
+                                <small class="text-muted d-block mt-2 ms-4">
+                                    <i class="fas fa-info-circle"></i> Marque para adicionar outros profissionais, alunos ou responsáveis que participaram.
+                                </small>
+                            </div>
+
+                            <!-- Container de Participantes -->
+                            <div id="containerParticipantes" style="display: none;">
+                                <div class="participantes-container">
+                                    <h6 class="titulo-participantes"><i class="fas fa-user-plus"></i> Participantes do Atendimento</h6>
+                                    <div id="listaParticipantesAdicionados"></div>
+                                    <div id="formNovoParticipante" class="form-novo-participante">
+                                        <h6 class="titulo-add-participante"><i class="fas fa-plus-circle"></i> Adicionar Participante</h6>
+                                        <div class="row g-2 mb-2">
+                                            <div class="col-md-6">
+                                                <label class="form-label label-participante">Perfil <span class="text-danger">*</span></label>
+                                                <div class="input-group input-group-sm">
+                                                    <select id="participantePerfil" class="form-select form-select-sm" onchange="carregarUsuariosPorPerfil()">
+                                                        <option value="">Selecione o perfil...</option>
+                                                    </select>
+                                                    <button type="button" class="btn btn-refresh-perfis" onclick="recarregarPerfisParticipantes(event)" title="Recarregar lista de perfis"><i class="fas fa-sync-alt"></i></button>
+                                                </div>
+                                            </div>
+                                            <div class="col-md-6">
+                                                <label class="form-label label-participante">Usuário <span class="text-danger">*</span></label>
+                                                <select id="participanteUsuario" class="form-select form-select-sm" onchange="onParticipanteUsuarioChange()" disabled>
+                                                    <option value="">Selecione o perfil primeiro...</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="row g-2 mb-2" id="rowParticipanteFiltro" style="display: none;">
+                                            <div class="col-md-6">
+                                                <label class="form-label label-participante" id="labelParticipanteFiltro">Turma</label>
+                                                <select id="participanteFiltro" class="form-select form-select-sm"><option value="">Selecione...</option></select>
+                                            </div>
+                                            <div class="col-md-6 d-flex align-items-end">
+                                                <button type="button" class="btn btn-success btn-sm w-100 btn-add-participante" onclick="adicionarParticipante()"><i class="fas fa-plus"></i> Adicionar</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
                             <div class="checkbox-assinatura-box mb-3">
                                 <div class="form-check d-flex align-items-start">
                                     <input class="form-check-input" 
                                         type="checkbox" 
-                                        id="assistenteSocialNecessitaAssinatura" 
-                                        onchange="toggleNecessitaAssinatura('assistenteSocial')">
-                                    <label class="form-check-label fw-bold" for="assistenteSocialNecessitaAssinatura">
+                                        id="psicologiaNecessitaAssinatura" 
+                                        onchange="toggleNecessitaAssinatura('psicologia')">
+                                    <label class="form-check-label fw-bold" for="psicologiaNecessitaAssinatura">
                                         <i class="fas fa-signature"></i> Precisa de assinatura do responsável?
                                     </label>
                                 </div>
@@ -378,7 +479,7 @@
                                     Ao marcar, o QR Code será gerado <strong>imediatamente</strong> para o responsável escanear no celular dele.
                                 </small>
                                 
-                                <div id="assistenteSocialBlocoAssinaturaInfo" style="display: none;"></div>
+                                <div id="psicologiaBlocoAssinaturaInfo" style="display: none;"></div>
                             </div>
 
                             <div class="d-flex gap-2 mt-3">
@@ -864,12 +965,16 @@
     <script src="js/psicologia/notificacoes-navegador.js" defer></script>
     <script src="js/psicologia/sino.js" defer></script>
     <script src="js/psicologia/filtros-andamento.js" defer></script>
+    <script src="js/psicologia/participantes.js"></script>
+    <script src="js/psicologia/assinatura-participante.js"></script>
     <script src="js/psicologia/atendimento-ver.js" defer></script>
     <script src="js/psicologia/atendimento-editar.js" defer></script>
     <script src="js/psicologia/assinatura-qr.js" defer></script>
     <script src="js/psicologia/assinatura-tela.js" defer></script>
+    <script src="js/psicologia/assinatura-aluno.js"></script>
     <script src="js/psicologia/scanner-aluno.js" defer></script>
     <script src="js/psicologia/registro.js" defer></script>
+    <script src="js/psicologia/coletivo.js" defer></script>
     <script src="js/psicologia/rascunho.js" defer></script>
     <script src="js/psicologia/atendimentos-ativos.js" defer></script>
     <script src="js/psicologia/atendimentos-acoes.js" defer></script>

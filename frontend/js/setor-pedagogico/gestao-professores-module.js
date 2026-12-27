@@ -3267,3 +3267,231 @@ window.GestaoProfessoresModule = window.GestaoProfessoresModule;
         if (typeof window.GestaoProfessoresModule[nome] === 'function') window.GestaoProfessoresModule[nome] = travar(nome, window.GestaoProfessoresModule[nome], regra);
     });
 })();
+
+// ============================================
+// RASCUNHO (cadastro e edição)
+// Guarda no navegador o que ainda não foi salvo, avisa assim que a página
+// abre e volta para o campo onde a pessoa parou.
+// ============================================
+(function () {
+    const M = window.GestaoProfessoresModule;
+    const $ = (id) => document.getElementById(id);
+    const CAMPOS = 'input, select, textarea';
+    const usuario = () => {
+        try { const u = JSON.parse(localStorage.getItem('user_data') || '{}'); return u.id || u._id || u.email || u.nome || 'anon'; }
+        catch (e) { return 'anon'; }
+    };
+    const chaveCadastro = () => `gp_rascunho_cadastro_${usuario()}`;
+    const prefixoEdicao = () => `gp_rascunho_edicao_${usuario()}_`;
+
+    let edicao = null;    // { id, original, gravou } enquanto a janela de edição está aberta
+    let guardado = null;  // cadastro em andamento, protegido durante a edição
+    let restaurando = false;
+    let campoAtual = null;
+
+    const semIds = (lista) => lista.map(({ id, ...c }) => c);
+    const retrato = () => JSON.stringify([
+        M.turmasVinculadas, semIds(M.componentesFormulario),
+        $('gpEditDataColeta')?.value, $('gpEditObservacoesGerais')?.value
+    ]);
+    const escopo = (editando) => $(editando ? 'gpModalEditar' : 'gpCardComponentes');
+
+    function gravar() {
+        if (restaurando) return;
+        try {
+            if (edicao) {
+                if (!edicao.original || !$('gpEditDataColeta')) return;
+                const chave = prefixoEdicao() + edicao.id;
+                if (retrato() === edicao.original) {
+                    if (edicao.gravou) localStorage.removeItem(chave);
+                    return;
+                }
+                localStorage.setItem(chave, JSON.stringify({
+                    id: edicao.id, salvoEm: Date.now(), nome: edicao.nome, campo: campoAtual,
+                    turmas: M.turmasVinculadas, componentes: M.componentesFormulario,
+                    data: $('gpEditDataColeta').value, obs: $('gpEditObservacoesGerais').value
+                }));
+                edicao.gravou = true;
+                return;
+            }
+            const p = M.professorSelecionado;
+            const obs = $('gpObservacoesGerais')?.value || '';
+            if (!p || !$('gpObservacoesGerais')) return;
+            if (!M.turmasVinculadas.length && !M.componentesFormulario.length && !obs) return;
+            localStorage.setItem(chaveCadastro(), JSON.stringify({
+                salvoEm: Date.now(), professorId: p.id, nome: p.nome, campo: campoAtual,
+                turmas: M.turmasVinculadas, componentes: M.componentesFormulario,
+                data: $('gpDataColeta')?.value, obs
+            }));
+        } catch (e) { console.warn('[rascunho gestão de professores]', e); }
+    }
+
+    // grava a cada evento (depois que o onclick/onchange da tela rodar)
+    ['input', 'change', 'click'].forEach(t => document.addEventListener(t, () => setTimeout(gravar, 0), true));
+    ['beforeunload', 'pagehide', 'offline'].forEach(t => window.addEventListener(t, gravar));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') gravar(); });
+
+    // lembra o último campo usado
+    document.addEventListener('focusin', (e) => {
+        if (!e.target.matches?.(CAMPOS)) return;
+        const area = escopo(!!edicao);
+        const indice = area ? Array.from(area.querySelectorAll(CAMPOS)).indexOf(e.target) : -1;
+        if (indice >= 0 || /^gp(Data|Observacoes|Edit)/.test(e.target.id)) campoAtual = { id: e.target.id, indice };
+    });
+
+    function irParaCampo(campo, editando, reserva) {
+        setTimeout(() => {
+            const el = campo && (campo.id ? $(campo.id) : escopo(editando)?.querySelectorAll(CAMPOS)[campo.indice]);
+            if (!el) { reserva?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            el.focus({ preventScroll: true });
+        }, 600);
+    }
+
+    // cadastro concluído, limpo ou professor trocado → o rascunho não vale mais
+    ['resetarFormulario', 'limparProfessorSelecionado'].forEach(nome => {
+        const original = M[nome];
+        M[nome] = function (...args) {
+            localStorage.removeItem(chaveCadastro());
+            return original.apply(this, args);
+        };
+    });
+
+    // a edição não pode apagar o cadastro que está pela metade
+    function devolverCadastro() {
+        if (!guardado) return;
+        M.turmasVinculadas = guardado.turmas;
+        M.componentesFormulario = guardado.componentes;
+        guardado = null;
+        M.renderizarTurmasVinculadas();
+        M.renderizarComponentes();
+    }
+
+    const abrirOriginal = M.abrirEdicao;
+    M.abrirEdicao = async function (id) {
+        gravar();
+        if (!guardado) guardado = { turmas: M.turmasVinculadas, componentes: M.componentesFormulario };
+        edicao = { id, original: null, gravou: false };
+        campoAtual = null;
+        await abrirOriginal.apply(this, [id]);
+        if (M.editandoId !== id || !$('gpEditDataColeta')) { edicao = null; devolverCadastro(); return; }
+        edicao.nome = $('gpModalEditar').querySelector('.modal-header small')?.textContent.trim() || '';
+        edicao.original = retrato();
+    };
+
+    // fechar a janela (salvou ou cancelou) descarta o rascunho da edição
+    document.addEventListener('hidden.bs.modal', (e) => {
+        if (e.target.id !== 'gpModalEditar' || !edicao) return;
+        if (edicao.gravou) localStorage.removeItem(prefixoEdicao() + edicao.id);
+        edicao = null;
+        campoAtual = null;
+        devolverCadastro();
+    });
+
+    // ---------------- RESTAURAR ----------------
+    const visivel = (el) => {
+        for (; el && el !== document.body; el = el.parentElement) {
+            if (getComputedStyle(el).display === 'none') return false;
+        }
+        return !!el;
+    };
+    const esperar = async (pronto) => {
+        for (let i = 0; i < 50 && !pronto(); i++) await new Promise(r => setTimeout(r, 100));
+        return pronto();
+    };
+    const carregado = () => M.professores.length && M.turmas.length && M.periodos.length;
+
+    async function abrirModulo() {
+        const tela = () => visivel($('gpListaProfessores'));
+        if (!tela()) {
+            const item = document.querySelector('[onclick*="GestaoProfessores"], [onclick*="gestao-professores"]')
+                || Array.from(document.querySelectorAll('.sidebar a, .sidebar button, nav a, nav button, .menu-item, .nav-item'))
+                    .find(el => /professor/i.test(el.textContent));
+            item?.click();
+            await esperar(() => $('gpListaProfessores'));
+        }
+        if (!$('gpListaProfessores')) return false;
+        // abre a aba onde fica o formulário
+        const aba = $('gpObservacoesGerais')?.closest('.tab-pane');
+        if (aba) document.querySelector(`[data-bs-target="#${aba.id}"], [href="#${aba.id}"]`)?.click();
+        if (!await esperar(carregado)) await M.init();
+        await new Promise(r => setTimeout(r, 300));
+        return true;
+    }
+
+    async function continuarCadastro(d) {
+        if (!await abrirModulo()) return false;
+        if (!M.professores.some(p => p.id === d.professorId)) return false;
+        restaurando = true;
+        try {
+            M.selecionarProfessor(d.professorId);
+            M.turmasVinculadas = d.turmas;
+            M.componentesFormulario = d.componentes;
+            M.renderizarTurmasVinculadas();
+            M.renderizarComponentes();
+            if ($('gpDataColeta')) $('gpDataColeta').value = d.data || M.getDataLocalISO();
+            if ($('gpObservacoesGerais')) $('gpObservacoesGerais').value = d.obs || '';
+            campoAtual = d.campo;
+            irParaCampo(d.campo, false, $('gpCardComponentes'));
+        } finally { restaurando = false; }
+        return true;
+    }
+
+    async function continuarEdicao(d) {
+        if (!carregado()) {
+            await Promise.all([M.carregarTurmas(), M.carregarComponentes(), M.carregarEixos(), M.carregarPeriodos()]);
+        }
+        await M.abrirEdicao(d.id);
+        if (!edicao?.original) return false;
+        M.turmasVinculadas = d.turmas;
+        M.componentesFormulario = d.componentes;
+        M.renderizarTurmasEdicao();
+        M.renderizarComponentesEdicao();
+        $('gpEditDataColeta').value = d.data;
+        $('gpEditObservacoesGerais').value = d.obs;
+        edicao.gravou = true;
+        campoAtual = d.campo;
+        irParaCampo(d.campo, true);
+        return true;
+    }
+
+    // ---------------- AVISO ----------------
+    function ler(chave) {
+        try { return JSON.parse(localStorage.getItem(chave)); } catch (e) { return null; }
+    }
+
+    function avisar() {
+        if (!M.getToken() || $('gpAvisoRascunho')) return;
+        const edicoes = Object.keys(localStorage).filter(k => k.startsWith(prefixoEdicao()))
+            .map(k => { const d = ler(k); return d && { ...d, chave: k, editando: true }; });
+        const cadastro = ler(chaveCadastro());
+        const d = [...edicoes, cadastro && { ...cadastro, chave: chaveCadastro() }]
+            .filter(Boolean).sort((a, b) => b.salvoEm - a.salvoEm)[0];
+        if (!d) return;
+
+        const caixa = document.createElement('div');
+        caixa.id = 'gpAvisoRascunho';
+        caixa.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;max-width:640px;margin:auto;z-index:1040;background:#1e293b;color:#fff;border-radius:12px;padding:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
+        caixa.innerHTML = `<div style="flex:1;min-width:200px;"><strong>${d.editando ? 'Edição não salva' : 'Cadastro em andamento'} em: Gestão de Professores</strong><div data-info style="font-size:13px;"></div></div>
+            <button type="button" class="btn btn-light btn-sm">Restaurar</button>
+            <button type="button" class="btn btn-outline-light btn-sm">Descartar</button>`;
+        caixa.querySelector('[data-info]').textContent = `${d.nome} • ${new Date(d.salvoEm).toLocaleString('pt-BR')}`;
+        const [seguir, descartar] = caixa.querySelectorAll('button');
+        seguir.onclick = async () => {
+            seguir.disabled = true;
+            if (await (d.editando ? continuarEdicao(d) : continuarCadastro(d))) { caixa.remove(); return; }
+            seguir.disabled = false;
+            M.mostrarToast('Abra Gestão de Professores e clique em Restaurar de novo.', 'warning');
+        };
+        descartar.onclick = async () => {
+            if (!await window.confirm('Descartar os dados não salvos?')) return;
+            localStorage.removeItem(d.chave);
+            caixa.remove();
+        };
+        document.body.appendChild(caixa);
+    }
+
+    const iniciar = () => setTimeout(avisar, 1500);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
+    else iniciar();
+})();

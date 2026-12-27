@@ -553,10 +553,6 @@ function gerarHTMLRelatorioSupervisao(data) {
     const carimbo = '/icons/assinatura_supervisao.ico';
     const dataGeracao = new Date().toLocaleString('pt-BR');
 
-    let assinaturaDigital = null;
-    const lista = data.atendimentos || data.registros || [];
-    const comAssinatura = lista.find(a => a.temAssinatura && a.assinaturaBase64);
-    if (comAssinatura) assinaturaDigital = comAssinatura.assinaturaBase64;
 
     let titulo = 'Relatório de Atendimentos - Supervisão';
     let subtitulo = '';
@@ -568,7 +564,7 @@ function gerarHTMLRelatorioSupervisao(data) {
         <div class="stats">
             <div class="stat"><div class="stat-value">${data.totalAtendimentos || data.estatisticas?.totalAtendimentos || 0}</div><div class="stat-label">Total</div></div>
             <div class="stat"><div class="stat-value">${(data.porTipo || data.estatisticas?.porTipo || []).length}</div><div class="stat-label">Tipos</div></div>
-            <div class="stat"><div class="stat-value">${(data.porTurma || data.porAluno || []).length}</div><div class="stat-label">${tipo === 'aluno' ? 'Registros' : 'Turmas'}</div></div>
+            <div class="stat"><div class="stat-value">${tipo === 'aluno' ? (data.atendimentos || []).length : tipo === 'turma' ? (data.porAluno || []).length : (data.porTurma || []).length}</div><div class="stat-label">${tipo === 'aluno' ? 'Registros' : tipo === 'turma' ? 'Alunos' : 'Turmas'}</div></div>
         </div>`;
 
     const porTipo = data.porTipo || data.estatisticas?.porTipo || [];
@@ -643,7 +639,6 @@ function gerarHTMLRelatorioSupervisao(data) {
         ${subtitulo ? `<div class="subtitulo">${escapeHTML(subtitulo)}</div>` : ''}
         ${statsHTML}${tabelaHTML}
         <div class="assinaturas"><div class="assinatura"><div class="assinatura-container-relatorio">
-            ${assinaturaDigital ? `<img class="assinatura-img" src="${assinaturaDigital}" alt="Assinatura">` : ''}
             <img class="carimbo-overlay" src="${carimbo}" alt="Carimbo" onerror="this.style.display='none'">
         </div><div class="assinatura-linha">Assinatura do Responsável / Supervisão</div></div></div>
         <div class="registro-info">Relatório gerado em <strong>${dataGeracao}</strong></div>

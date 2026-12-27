@@ -177,8 +177,8 @@ const ProtocoloProvasModule = (function() {
         try {
             // Formulário não está na tela (outro módulo aberto) → não mexe
             if (!document.getElementById('protCardDados')) return;
-            // Editando protocolo existente → não é rascunho de "novo"
-            if (state.editandoId) return;
+            // Editando protocolo existente → vai para a vaga própria da edição
+            if (state.editandoId) { salvarRascunhoEdicao(); return; }
             // Sem professor = nada começou. NÃO apaga o rascunho existente
             // (assim um F5 antes de restaurar não perde o que estava salvo)
             if (!state.professorSelecionado) return;
@@ -196,6 +196,90 @@ const ProtocoloProvasModule = (function() {
                 localStorage.setItem(chaveRascunho(), JSON.stringify(dados));
             } catch (e2) {}
         }
+    }
+
+    // ---------------- RASCUNHO DA EDIÇÃO ----------------
+    const prefixoEdicao = () => `${chaveRascunho()}_edicao_`;
+
+    // o que vai para o servidor; serve para saber se algo mudou
+    function conteudoEdicao() {
+        const val = (id) => document.getElementById(id)?.value || '';
+        return JSON.stringify([
+            val('protDataRecebimento'), val('protTipoProva'), val('protTipoProvaOutros'),
+            val('protPeriodo'), val('protObservacoes'),
+            state.turmasAdicionadas.map(t => [t.turma, t.quantidadeProvas, t.alunosSelecionados.map(a => a.id).sort()])
+        ]);
+    }
+
+    function salvarRascunhoEdicao() {
+        const id = state.editandoId;
+        if (!state.edicaoOriginal || !state.professorSelecionado) return;
+        const chave = prefixoEdicao() + id;
+        if (conteudoEdicao() === state.edicaoOriginal) {
+            // desfez as mudanças: apaga só o que foi gravado agora
+            if (state.edicaoGravada) localStorage.removeItem(chave);
+            return;
+        }
+        const dados = { ...coletarDadosRascunho(), id };
+        try {
+            localStorage.setItem(chave, JSON.stringify(dados));
+        } catch (e) { // sem espaço: grava sem a lista completa de alunos
+            dados.turmas.forEach(t => { t.alunosDisponiveis = []; });
+            localStorage.setItem(chave, JSON.stringify(dados));
+        }
+        state.edicaoGravada = true;
+        atualizarIndicadorRascunho(true, dados.salvoEm);
+    }
+
+    function obterRascunhoEdicao() {
+        return Object.keys(localStorage).filter(k => k.startsWith(prefixoEdicao())).map(k => {
+            try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; }
+        }).filter(d => d && Date.now() - d.salvoEm <= RASCUNHO_VALIDADE_MS)
+          .sort((a, b) => b.salvoEm - a.salvoEm)[0];
+    }
+
+    async function continuarEdicao(d) {
+        await editarProtocolo(d.id);
+        if (state.editandoId !== d.id || !state.edicaoOriginal) return false;
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+        set('protDataRecebimento', d.data);
+        set('protTipoProva', d.tipoProva);
+        set('protTipoProvaOutros', d.tipoProvaOutros);
+        set('protPeriodo', d.periodo);
+        set('protObservacoes', d.observacoes);
+        const outros = document.getElementById('protTipoProvaOutrosDiv');
+        if (outros) outros.style.display = d.tipoProva === 'OUTROS' ? 'block' : 'none';
+        state.turmasAdicionadas = d.turmas;
+        await completarAlunos();
+        renderizarTurmasAdicionadas();
+        atualizarResumo();
+        state.edicaoGravada = true;
+        showToast('📝 Edição recuperada. Confira e clique em Salvar Alterações.', 'success');
+        return true;
+    }
+
+    function mostrarBannerEdicao() {
+        document.getElementById('protBannerRascunhoEdicao')?.remove();
+        const d = obterRascunhoEdicao();
+        if (!d) return;
+        const caixa = document.createElement('div');
+        caixa.id = 'protBannerRascunhoEdicao';
+        caixa.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;max-width:640px;margin:auto;z-index:1040;background:#1e293b;color:#fff;border-radius:12px;padding:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
+        caixa.innerHTML = `<div style="flex:1;min-width:200px;"><strong>Edição não salva em: Protocolo de Provas</strong><div data-info style="font-size:13px;"></div></div>
+            <button type="button" class="btn btn-light btn-sm">Continuar edição</button>
+            <button type="button" class="btn btn-outline-light btn-sm">Descartar</button>`;
+        caixa.querySelector('[data-info]').textContent = `${d.professor?.nome || ''} • ${new Date(d.salvoEm).toLocaleString('pt-BR')}`;
+        const [seguir, descartar] = caixa.querySelectorAll('button');
+        seguir.onclick = async () => {
+            seguir.disabled = true;
+            if (await continuarEdicao(d)) caixa.remove(); else seguir.disabled = false;
+        };
+        descartar.onclick = async () => {
+            if (!await window.confirm('Descartar as alterações não salvas?')) return;
+            localStorage.removeItem(prefixoEdicao() + d.id);
+            caixa.remove();
+        };
+        document.body.appendChild(caixa);
     }
 
     function agendarSalvarRascunho() {
@@ -284,7 +368,7 @@ const ProtocoloProvasModule = (function() {
         banner.innerHTML = `
             <div style="font-size:28px;flex-shrink:0;">📝</div>
             <div style="flex:1;min-width:0;">
-                <div style="font-weight:700;font-size:14px;margin-bottom:2px;">Você tem um protocolo em andamento</div>
+                <div style="font-weight:700;font-size:14px;margin-bottom:2px;">Cadastro em andamento em: Protocolo de Provas</div>
                 <div style="font-size:12.5px;opacity:.92;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                     <strong>${escapeHtml(nome)}</strong>${escapeHtml(tipo)} • ${escapeHtml(resumo)}
                 </div>
@@ -373,22 +457,7 @@ const ProtocoloProvasModule = (function() {
                 alunosSelecionados: t.alunosSelecionados || []
             }));
 
-            // Se faltou a lista de alunos (rascunho reduzido) e há internet, rebusca
-            for (const t of state.turmasAdicionadas) {
-                if ((!t.alunosDisponiveis || t.alunosDisponiveis.length === 0) && navigator.onLine) {
-                    try {
-                        const r = await fetch(`/api/protocolo-provas/alunos-por-turma?turma=${encodeURIComponent(t.turma)}`, {
-                            headers: { 'Authorization': `Bearer ${getToken()}` }
-                        });
-                        const d = await r.json();
-                        if (d.success) t.alunosDisponiveis = d.alunos || [];
-                    } catch (e) { console.warn('Erro ao recarregar alunos:', t.turma, e); }
-                }
-                // Garante que os já selecionados apareçam mesmo sem lista completa
-                (t.alunosSelecionados || []).forEach(sel => {
-                    if (!t.alunosDisponiveis.some(a => a.id === sel.id)) t.alunosDisponiveis.push(sel);
-                });
-            }
+            await completarAlunos();
 
             // 6) Mostra as etapas na ordem certa
             const etapa2Ok = !!(dados.data && dados.tipoProva && dados.periodo &&
@@ -482,6 +551,7 @@ const ProtocoloProvasModule = (function() {
         // 🆕 Se houver rascunho salvo, oferece restaurar
         const rascunho = obterRascunho();
         if (rascunho) mostrarBannerRascunho(rascunho);
+        mostrarBannerEdicao();
     }
 
     // ============================================
@@ -1590,6 +1660,25 @@ const ProtocoloProvasModule = (function() {
     // ============================================
     // 🎨 RENDERIZAR TURMAS ADICIONADAS
     // ============================================
+    async function completarAlunos() {
+    // Se faltou a lista de alunos (rascunho reduzido) e há internet, rebusca
+    for (const t of state.turmasAdicionadas) {
+        if ((!t.alunosDisponiveis || t.alunosDisponiveis.length === 0) && navigator.onLine) {
+            try {
+                const r = await fetch(`/api/protocolo-provas/alunos-por-turma?turma=${encodeURIComponent(t.turma)}`, {
+                    headers: { 'Authorization': `Bearer ${getToken()}` }
+                });
+                const d = await r.json();
+                if (d.success) t.alunosDisponiveis = d.alunos || [];
+            } catch (e) { console.warn('Erro ao recarregar alunos:', t.turma, e); }
+        }
+        // Garante que os já selecionados apareçam mesmo sem lista completa
+        (t.alunosSelecionados || []).forEach(sel => {
+            if (!t.alunosDisponiveis.some(a => a.id === sel.id)) t.alunosDisponiveis.push(sel);
+        });
+    }
+    }
+
     function renderizarTurmasAdicionadas() {
         const container = document.getElementById('protTurmasAdicionadas');
         if (!container) return;
@@ -2627,6 +2716,7 @@ const ProtocoloProvasModule = (function() {
         state.professorSelecionado = null;
         state.turmasAdicionadas = [];
         state.editandoId = null;
+        state.edicaoOriginal = null;
         state.sessaoAssinatura.assinaturaCapturada = null;
 
         if (state.sessaoAssinatura.intervaloMonitoramento) {
@@ -3426,7 +3516,7 @@ const ProtocoloProvasModule = (function() {
             state.turmasAdicionadas = (p.turmas || []).map(t => ({
                 turma: t.turma,
                 quantidadeProvas: t.quantidadeProvas,
-                alunosDisponiveis: [], // Será carregado
+                alunosDisponiveis: [], // carregado logo abaixo
                 alunosSelecionados: (t.alunos || []).map(a => ({
                     id: a.alunoId?.toString() || a.alunoId,
                     nome: a.nome,
@@ -3434,6 +3524,8 @@ const ProtocoloProvasModule = (function() {
                     curso: a.curso
                 }))
             }));
+
+            await completarAlunos();
 
             // Mostrar etapas
             document.getElementById('protCardDados').style.display = 'block';
@@ -3449,6 +3541,9 @@ const ProtocoloProvasModule = (function() {
                 btn.innerHTML = '<i class="fas fa-save me-2"></i> Salvar Alterações';
                 btn.onclick = () => salvarEdicao(id);
             }
+
+            state.edicaoOriginal = conteudoEdicao(); // a partir daqui, mudanças são guardadas
+            state.edicaoGravada = false;
 
             showToast('✅ Protocolo carregado para edição', 'success');
 
@@ -3520,6 +3615,8 @@ const ProtocoloProvasModule = (function() {
                 throw new Error(result.error || 'Erro ao salvar');
             }
 
+            localStorage.removeItem(prefixoEdicao() + id);
+            state.edicaoOriginal = null;
             showToast('✅ Protocolo atualizado!', 'success');
 
             await carregarLista();
@@ -3540,6 +3637,7 @@ const ProtocoloProvasModule = (function() {
             // 🆕 Se havia um rascunho guardado antes da edição, oferece restaurar de novo
             const rascunho = obterRascunho();
             if (rascunho) mostrarBannerRascunho(rascunho);
+            mostrarBannerEdicao();
 
         } catch (error) {
             console.error('❌ Erro:', error);

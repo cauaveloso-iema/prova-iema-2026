@@ -38,6 +38,36 @@ const RemarcacaoSchema = new mongoose.Schema({
 });
 
 // ============================================
+// SUB-SCHEMA: PARTICIPANTE
+// ============================================
+const ParticipanteSchema = new mongoose.Schema({
+  usuarioId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  usuarioNome: { type: String, required: true },
+  usuarioMatricula: { type: String, default: null },
+  usuarioFoto: { type: String, default: null },
+  tipo: { type: String, required: true },
+  tipoLabel: { type: String, required: true },
+  turma: { type: String, default: null },
+  eixo: { type: String, default: null },
+  filtroValor: { type: String, default: '' },
+  precisaAssinatura: { type: Boolean, default: false },
+  assinaturaBase64: { 
+    type: String, 
+    default: '',
+    set: criptografar,
+    get: descriptografar
+  },
+  temAssinatura: { type: Boolean, default: false },
+  assinadaEm: { type: Date, default: null },
+  assinadaPorNome: { type: String, default: null },
+  sessaoAssinaturaId: { type: String, default: null }
+}, {
+  _id: true,
+  toJSON: { getters: true },
+  toObject: { getters: true }
+});
+
+// ============================================
 // 🆕 SUB-SCHEMA: DETALHES (corrige criptografia dupla)
 // ============================================
 const DetalhesSchema = new mongoose.Schema({
@@ -137,6 +167,7 @@ const AtendimentoPsicologiaSchema = new mongoose.Schema({
       type: String, default: '',
       set: criptografar, get: descriptografar
     },
+    assinaturaAlunoBase64: { type: String, default: '', set: criptografar, get: descriptografar },
     temAssinatura: { type: Boolean, default: false, index: true },
     statusAssinatura: {
       type: String,
@@ -147,7 +178,8 @@ const AtendimentoPsicologiaSchema = new mongoose.Schema({
     assinadaEm: { type: Date, default: null },
     assinadaPor: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     assinadaPorNome: { type: String, default: null },
-    sessaoAssinaturaId: { type: String, default: null }
+    sessaoAssinaturaId: { type: String, default: null },
+    participantes: { type: [ParticipanteSchema], default: [] }
   },
   
   // 🆕 SubSchema real (era objeto inline)
@@ -225,6 +257,14 @@ AtendimentoPsicologiaSchema.pre('save', function(next) {
       if (!this.entrada.assinadaEm) this.entrada.assinadaEm = new Date();
     } else if (this.entrada.statusAssinatura !== 'pendente') {
       this.entrada.statusAssinatura = 'nao_necessaria';
+    }
+    
+    if (Array.isArray(this.entrada.participantes)) {
+      this.entrada.participantes.forEach(p => {
+        const temAssinaturaPart = !!(p.assinaturaBase64 && p.assinaturaBase64.length > 100);
+        p.temAssinatura = temAssinaturaPart;
+        if (temAssinaturaPart && !p.assinadaEm) p.assinadaEm = new Date();
+      });
     }
   }
   

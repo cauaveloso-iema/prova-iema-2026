@@ -5,6 +5,7 @@
 
 let __tutoriaDados = null;
 let __tutoriaModal = null;
+let __tutoriaBusca = null; // busca em andamento (compartilhada)
 let __tutoriaFiltros = {
     turma: '',
     busca: '',
@@ -28,7 +29,12 @@ async function abrirAcompanhamentoTutoria() {
     
     __tutoriaModal.show();
     
-    // Carrega os dados
+    // Já temos dados: mostra na hora e atualiza por trás
+    if (__tutoriaDados) {
+        mostrarTutoria();
+        buscarTutoresTutoria().then(mostrarTutoria).catch(e => console.warn('[Tutoria]', e.message));
+        return;
+    }
     await carregarAcompanhamentoTutoria();
 }
 
@@ -165,24 +171,7 @@ async function carregarAcompanhamentoTutoria() {
     }
     
     try {
-        const response = await fetch('/api/protagonismo/tutores', {
-            headers: { 'Authorization': `Bearer ${token}` }
-        });
-        
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
-        
-        const data = await response.json();
-        
-        if (!data.success) {
-            throw new Error(data.error || 'Erro ao carregar tutores');
-        }
-        
-        __tutoriaDados = {
-            tutores: data.tutores || [],
-            porTurma: data.porTurma || {}
-        };
+        await buscarTutoresTutoria();
         
         console.log(`✅ [Tutoria] ${__tutoriaDados.tutores.length} tutor(es) carregado(s)`);
         
@@ -197,6 +186,27 @@ async function carregarAcompanhamentoTutoria() {
         console.error('❌ [Tutoria] Erro:', error);
         mostrarErroTutoria(error.message);
     }
+}
+
+// Busca os dados sem mexer na tela (usada também no pré-carregamento)
+function buscarTutoresTutoria() {
+    if (__tutoriaBusca) return __tutoriaBusca;
+    __tutoriaBusca = (async () => {
+        const response = await fetch('/api/protagonismo/tutores', {
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` }
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        if (!data.success) throw new Error(data.error || 'Erro ao carregar tutores');
+        __tutoriaDados = { tutores: data.tutores || [], porTurma: data.porTurma || {} };
+    })().finally(() => { __tutoriaBusca = null; });
+    return __tutoriaBusca;
+}
+
+function mostrarTutoria() {
+    preencherFiltrosTutoria();
+    renderizarEstatisticasTutoria();
+    renderizarListaTutoria();
 }
 
 // ============================================
@@ -727,3 +737,8 @@ window.limparFiltrosTutoria = limparFiltrosTutoria;
 window.exportarPDFTutoria = exportarPDFTutoria;
 
 console.log('✅ [acompanhamento-tutoria.js] Carregado');
+// ⏳ Pré-carrega em segundo plano, quando o navegador estiver livre
+setTimeout(() => {
+    if (!localStorage.getItem('auth_token') || navigator.connection?.saveData) return;
+    (window.requestIdleCallback || (f => f()))(() => buscarTutoresTutoria().catch(() => {}));
+}, 2500);

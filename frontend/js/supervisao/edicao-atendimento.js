@@ -198,6 +198,7 @@ async function abrirEditarAtendimento(atendimentoId) {
         preencherCamposEspecificosEdicao(tiposDoAtendimento, a.detalhes || {});
         renderizarEditParticipantes();
         carregarPerfisEditParticipante();
+        window.assinaturaAlunoSup?.naEdicao(a);
     } catch (error) {
         notificar('Erro ao carregar para edição', 'error');
     }
@@ -631,7 +632,8 @@ async function salvarEdicaoAtendimento() {
             tiposTarefa: __tiposSelecionados,
             descricao, gravidade, prioridade, observacoes,
             detalhes: detalhesEnviados,
-            participantes: participantesParaEnvio
+            participantes: participantesParaEnvio,
+            assinaturaAlunoBase64: window.assinaturaAlunoSup?.daEdicao()
         });
         console.log(`💾 Salvando edição do atendimento (${Math.round(corpo.length / 1024)} KB)`);
 

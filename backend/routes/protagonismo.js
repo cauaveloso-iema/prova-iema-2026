@@ -404,7 +404,7 @@ router.get('/tutores', authenticateToken, verificarProtagonismo, async (req, res
     let query = {};
     if (turma) query.turma = turma;
 
-    const tutores = await Tutor.find(query).sort({ turma: 1, nomeProfessor: 1 });
+    const tutores = await Tutor.find(query).sort({ turma: 1, nomeProfessor: 1 }).lean();
 
     const porTurma = {};
     tutores.forEach(t => {

@@ -92,7 +92,11 @@ function gerarHTMLImpressaoSupervisao(a, qrCodeUrl) {
     const participantes = a.entrada?.participantes || [];
     const participantesComAssinatura = participantes.filter(p => p.precisaAssinatura && p.assinaturaBase64);
 
-    const assinaturasParticipantesHTML = participantesComAssinatura.map(p => `
+    const assinaturaAlunoHTML = a.entrada?.assinaturaAlunoBase64
+        ? `<div class="assinatura"><div class="assinatura-container-relatorio"><img class="assinatura-img" src="${a.entrada.assinaturaAlunoBase64}" alt="Assinatura do aluno"></div><div class="assinatura-linha">${escapeHTML(a.alunoNome)}<br><small>Aluno</small></div></div>`
+        : '';
+
+    const assinaturasParticipantesHTML = assinaturaAlunoHTML + participantesComAssinatura.map(p => `
         <div class="assinatura">
             <div class="assinatura-container-relatorio">
                 <img class="assinatura-img" src="${p.assinaturaBase64}" alt="Assinatura ${escapeHTML(p.usuarioNome)}">
@@ -150,7 +154,7 @@ function gerarHTMLImpressaoSupervisao(a, qrCodeUrl) {
     }
 
     const temResp = !!assinaturaRespHTML;
-    const temParticipantes = participantesComAssinatura.length > 0;
+    const temParticipantes = participantesComAssinatura.length > 0 || !!assinaturaAlunoHTML;
 
     let assinaturasHTML = '';
     if (temResp && temParticipantes) {
@@ -202,7 +206,7 @@ function gerarHTMLImpressaoSupervisao(a, qrCodeUrl) {
         .info-item { display: flex; gap: 4px; }
         .info-label { font-weight: bold; white-space: nowrap; }
         .info-value { flex: 1; }
-        .descricao-box { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 4px; padding: 5px 8px; font-size: 8.5pt; min-height: 30px; max-height: 80px; overflow: hidden; }
+        .descricao-box { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 4px; padding: 5px 8px; font-size: 8.5pt; min-height: 30px; overflow-wrap: anywhere; }
         .detalhes-compactos { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 4px; padding: 4px 6px; font-size: 8pt; line-height: 1.35; }
         .det-item { display: inline-block; margin-right: 10px; margin-bottom: 2px; }
         .linha-compacta { display: flex; justify-content: space-between; gap: 10px; padding: 3px 6px; background: #f9fafb; border-radius: 4px; font-size: 8.5pt; }
@@ -242,7 +246,7 @@ function gerarHTMLImpressaoSupervisao(a, qrCodeUrl) {
         </div>
         <div class="section-title">📝 Descrição</div>
         <div class="descricao-box">${escapeHTML(a.entrada?.descricao || '-').replace(/\n/g, '<br>')}</div>
-        ${a.entrada?.observacoes ? `<div class="section-title">💬 Observações</div><div class="descricao-box" style="min-height: 20px; max-height: 40px;">${escapeHTML(a.entrada.observacoes)}</div>` : ''}
+        ${a.entrada?.observacoes ? `<div class="section-title">💬 Observações</div><div class="descricao-box" style="min-height: 20px;">${escapeHTML(a.entrada.observacoes).replace(/\n/g, '<br>')}</div>` : ''}
         ${detalhesHTML}
         ${participantesHTML}
         ${saidaHTML}

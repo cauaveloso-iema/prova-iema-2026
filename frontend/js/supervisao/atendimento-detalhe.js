@@ -55,6 +55,12 @@ async function verAtendimento(atendimentoId) {
                 <div class="assinatura-preview"><img src="${a.entrada.assinaturaBase64}" alt="Assinatura"></div>`;
         }
 
+        if (!estaMascarado && a.entrada?.assinaturaAlunoBase64) {
+            assinaturaHTML += `
+                <div class="section-title">✍️ Assinatura do Aluno</div>
+                <div class="assinatura-preview"><img src="${a.entrada.assinaturaAlunoBase64}" alt="Assinatura do aluno"></div>`;
+        }
+
         let participantesHTML = '';
         if (!estaMascarado && a.entrada?.participantes && a.entrada.participantes.length > 0) {
             participantesHTML = '<div class="section-title">👥 Participantes do Atendimento</div>';

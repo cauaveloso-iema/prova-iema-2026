@@ -480,3 +480,146 @@ window.salvarEdicaoModulo = salvarEdicaoModulo;
 window.toggleEditMotivoOutros = toggleEditMotivoOutros;
 
 window.toggleEditTipoProvaOutros = toggleEditTipoProvaOutros;
+
+// ============================================
+// RASCUNHO DA EDIÇÃO (atendimentos, módulos e atrasos)
+// Guarda no navegador o que ainda não foi salvo
+// (queda de internet, computador desligado, página fechada).
+// ============================================
+(function () {
+    const PREFIXO = 'rascunho_gestao_edicao_';
+    const TELAS = {
+        modalEditarAtendimento: {
+            prefixoCampo: 'editAtend',
+            abrir: d => window.abrirEditarAtendimento(d.id),
+            atualizar: m => {
+                // os cards de motivo/providência seguem os campos ocultos
+                ['Motivos', 'Providencias'].forEach(nome => {
+                    const marcados = (m.querySelector('#editAtend' + nome)?.value || '').split(',');
+                    m.querySelectorAll(`#editAtend${nome}Grid .tipo-card`)
+                        .forEach(c => c.classList.toggle('selected', marcados.includes(c.dataset.tipo)));
+                });
+            }
+        },
+        modalEditarAtraso: {
+            prefixoCampo: 'editAtraso',
+            abrir: d => window.editarAtraso(d.id),
+            atualizar: m => {
+                const marcados = (m.querySelector('#editAtrasoMotivos')?.value || '').split(',');
+                m.querySelectorAll('#editMotivosGrid .tipo-card')
+                    .forEach(c => c.classList.toggle('selected', marcados.includes(c.dataset.tipo)));
+                const outros = m.querySelector('#editAtrasoCampoOutros');
+                if (outros) outros.style.display = marcados.includes('outros') ? 'block' : 'none';
+            }
+        },
+        modalEditarModulo: {
+            prefixoCampo: 'editModulo',
+            abrir: d => window.abrirEditarModulo(d.modulo, d.id),
+            atualizar: () => { toggleEditMotivoOutros(); toggleEditTipoProvaOutros(); }
+        }
+    };
+    let alterado = false; // só grava se a pessoa mexeu em algo
+
+    const usuario = () => {
+        try { const u = JSON.parse(localStorage.getItem('user_data') || '{}'); return String(u.id || u._id || u.email || u.nome || ''); }
+        catch (e) { return ''; }
+    };
+    const chave = (tela, id) => `${PREFIXO}${tela}_${id}`;
+    const idDe = m => m.querySelector(`#${TELAS[m.id].prefixoCampo}Id`)?.value;
+    const telaAberta = () => document.querySelector('#modalEditarAtendimento.show, #modalEditarModulo.show, #modalEditarAtraso.show');
+
+    function gravar() {
+        const m = telaAberta();
+        if (!m || !alterado) return;
+        const id = idDe(m);
+        if (!id) return;
+        const p = TELAS[m.id].prefixoCampo;
+        const campos = {};
+        m.querySelectorAll(`[id^="${p}"]`).forEach(el => {
+            if (!el.matches('input, select, textarea') || el.disabled || el.type === 'file') return;
+            campos[el.id] = el.type === 'checkbox' ? el.checked : el.value;
+        });
+        try {
+            localStorage.setItem(chave(m.id, id), JSON.stringify({
+                tela: m.id, id, usuario: usuario(), salvoEm: Date.now(),
+                titulo: m.querySelector('.modal-title')?.textContent.trim().replace(/^Editar\s+/, '') || '',
+                modulo: m.querySelector('#editModuloTipo')?.value || null,
+                nome: m.querySelector('.modal-body h5')?.textContent.trim()
+                    || m.querySelector('.modal-body input[type="text"]:disabled')?.value || '',
+                campos
+            }));
+        } catch (e) { console.warn('[rascunho da edição]', e); }
+    }
+
+    function pendente() {
+        return Object.keys(localStorage).filter(k => k.startsWith(PREFIXO)).map(k => {
+            try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; }
+        }).filter(d => d && TELAS[d.tela] && d.usuario === usuario())
+          .sort((a, b) => b.salvoEm - a.salvoEm)[0];
+    }
+
+    async function continuar(d) {
+        await TELAS[d.tela].abrir(d);
+        const m = document.getElementById(d.tela);
+        if (!m || idDe(m) !== String(d.id)) {
+            notificar('Não foi possível abrir a edição agora. O rascunho continua guardado.', 'warning');
+            return false;
+        }
+        Object.entries(d.campos).forEach(([id, v]) => {
+            const el = m.querySelector('#' + id);
+            if (!el) return;
+            if (el.type === 'checkbox') el.checked = v; else el.value = v;
+        });
+        TELAS[d.tela].atualizar(m);
+        alterado = true;
+        notificar('📝 Edição recuperada. Confira e clique em Salvar.', 'success');
+        return true;
+    }
+
+    function avisar() {
+        const d = pendente();
+        if (!d || document.getElementById('bannerRascunhoEdicao')) return;
+        const caixa = document.createElement('div');
+        caixa.id = 'bannerRascunhoEdicao';
+        caixa.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;max-width:640px;margin:auto;z-index:1040;background:#1e293b;color:#fff;border-radius:12px;padding:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
+        caixa.innerHTML = `<div style="flex:1;min-width:200px;"><strong data-titulo></strong><div data-info style="font-size:13px;"></div></div>
+            <button type="button" class="btn btn-light btn-sm">Continuar edição</button>
+            <button type="button" class="btn btn-outline-light btn-sm">Descartar</button>`;
+        caixa.querySelector('[data-info]').textContent = `${d.nome} • ${new Date(d.salvoEm).toLocaleString('pt-BR')}`;
+        // rascunhos gravados antes não têm o título: usa o nome da tela
+        const modulo = d.titulo || (d.tela === 'modalEditarModulo' ? d.modulo : d.tela.replace('modalEditar', ''));
+        caixa.querySelector('[data-titulo]').textContent = `Edição não salva em: ${modulo}`;
+        const [seguir, descartar] = caixa.querySelectorAll('button');
+        seguir.onclick = async () => {
+            seguir.disabled = true;
+            if (await continuar(d)) caixa.remove(); else seguir.disabled = false;
+        };
+        descartar.onclick = async () => {
+            if (!await confirm('Descartar as alterações não salvas?')) return;
+            localStorage.removeItem(chave(d.tela, d.id));
+            caixa.remove();
+        };
+        document.body.appendChild(caixa);
+    }
+
+    // grava a cada evento dentro da edição (depois que o onclick dos cards rodar)
+    ['input', 'change', 'click'].forEach(tipo => document.addEventListener(tipo, e => {
+        if (!e.target.closest?.('#modalEditarAtendimento .modal-body, #modalEditarModulo .modal-body, #modalEditarAtraso .modal-body')) return;
+        alterado = true;
+        setTimeout(gravar, 0);
+    }, true));
+    ['beforeunload', 'pagehide', 'offline'].forEach(tipo => window.addEventListener(tipo, gravar));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') gravar(); });
+
+    // fechar a janela (salvou ou cancelou) descarta o rascunho
+    document.addEventListener('hidden.bs.modal', e => {
+        if (!TELAS[e.target.id]) return;
+        const id = idDe(e.target);
+        if (alterado && id) localStorage.removeItem(chave(e.target.id, id));
+        alterado = false;
+    });
+
+    const iniciar = () => setTimeout(avisar, 1500);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
+    else iniciar();
+})();

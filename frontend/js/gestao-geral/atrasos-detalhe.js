@@ -263,7 +263,7 @@ async function editarAtraso(atrasoId) {
                                 </div>
                             </div>
                             
-                            <div class="mb-3" id="editCampoOutros" style="display: ${temOutros ? 'block' : 'none'};">
+                            <div class="mb-3" id="editAtrasoCampoOutros" style="display: ${temOutros ? 'block' : 'none'};">
                                 <label class="form-label">Especifique o Motivo "Outros"</label>
                                 <input type="text" id="editAtrasoMotivoOutros" class="form-control" value="${escapeHTML(motivoOutrosVal)}">
                             </div>
@@ -273,7 +273,7 @@ async function editarAtraso(atrasoId) {
                                 <input type="datetime-local" 
                                        id="editAtrasoDataHora" 
                                        class="form-control" 
-                                       value="${a.dataHora ? new Date(a.dataHora).toISOString().slice(0, 16) : ''}">
+                                       value="${a.dataHora ? new Date(new Date(a.dataHora) - new Date(a.dataHora).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ''}">
                             </div>
                             
                             <div class="mb-3">
@@ -350,7 +350,7 @@ function toggleMotivoEdicao(motivo) {
         else c.classList.remove('selected');
     });
     
-    const campoOutros = safeGet('editCampoOutros');
+    const campoOutros = safeGet('editAtrasoCampoOutros');
     if (campoOutros) {
         campoOutros.style.display = selecionados.includes('outros') ? 'block' : 'none';
     }

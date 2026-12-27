@@ -6,6 +6,7 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const anoSvc = require('../services/ano-letivo-service'); // 🆕 ano letivo (configurado pelo admin)
 const AtendimentoAssistenteSocial = require('../models/AtendimentoAssistenteSocial');
+const PerfilParticipante = require('../models/PerfilParticipante');
 const SessaoAssinatura = require('../models/SessaoAssinatura');
 const Notificacao = require('../models/Notificacao');
 
@@ -87,8 +88,15 @@ function mascararItem(item, req) {
     if (obj.entrada.descricao) obj.entrada.descricao = MASCARA_TEXTO;
     if (obj.entrada.observacoes) obj.entrada.observacoes = MASCARA_TEXTO;
     if (obj.entrada.assinaturaBase64) obj.entrada.assinaturaBase64 = null;
+    if (obj.entrada.assinaturaAlunoBase64) obj.entrada.assinaturaAlunoBase64 = null;
+    if (Array.isArray(obj.entrada.participantes)) {
+      obj.entrada.participantes = obj.entrada.participantes.map(p => ({ ...p, assinaturaBase64: null }));
+    }
   }
   if (obj.descricao) obj.descricao = MASCARA_TEXTO;
+  if (obj.assinaturaBase64) obj.assinaturaBase64 = null;
+  if (obj.motivoRemarcacao) obj.motivoRemarcacao = MASCARA_TEXTO;
+  if (obj.observacoesRemarcacao) obj.observacoesRemarcacao = MASCARA_TEXTO;
   if (obj.saida) {
     if (obj.saida.resultadoTexto) obj.saida.resultadoTexto = MASCARA_TEXTO;
     if (obj.saida.observacoesFinais) obj.saida.observacoesFinais = MASCARA_TEXTO;
@@ -276,6 +284,11 @@ const verificarAssistenteSocial = (req, res, next) => {
   next();
 };
 
+const apenasSuperAdmin = (req, res, next) => {
+  if (req.userRole !== 'super_admin') return res.status(403).json({ success: false, error: 'Acesso restrito ao administrador.' });
+  next();
+};
+
 function inicioDoDiaBrasil(dataStr) { return new Date(dataStr + 'T00:00:00.000-03:00'); }
 function fimDoDiaBrasil(dataStr) { return new Date(dataStr + 'T23:59:59.999-03:00'); }
 
@@ -336,6 +349,11 @@ function anoSomenteConsulta(req, res) {
 }
 
 // 🆕 Define req.anoLetivo a partir de ?anoLetivo= (só se o admin habilitou o recurso)
+// Só aceita imagem em base64 (o valor é exibido em <img src="..."> no painel e na impressão)
+function ehImagemAssinatura(v) {
+  return typeof v === 'string' && v.length < 500000 && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+\/]+={0,2}$/.test(v);
+}
+
 router.use(anoSvc.middleware);
 
 router.get('/health', (req, res) => {
@@ -348,7 +366,7 @@ router.get('/health', (req, res) => {
 // ============================================
 // MIGRAÇÃO
 // ============================================
-router.post('/admin/migrar-alertas-24h', async (req, res) => {
+router.post('/admin/migrar-alertas-24h', authenticateToken, apenasSuperAdmin, async (req, res) => {
   try {
     const resultado = await AtendimentoAssistenteSocial.updateMany(
       { status: 'em_andamento', alerta24hReconhecido: { $exists: false } },
@@ -409,24 +427,26 @@ router.get('/aluno/:id', authenticateToken, verificarAssistenteSocial, async (re
         id: aluno._id, nome: aluno.nome, matricula: aluno.matricula,
         turma: exibirTurma(aluno.turma, req), curso: aluno.curso, fotoPerfil: aluno.fotoPerfil || null
       },
-      atendimentosAtivos: atendimentosAtivos.map(a => {
+      atendimentosAtivos: mascararParaAdmin(atendimentosAtivos.map(a => {
         const tipos = extrairTiposTarefa(a);
         return {
           id: a._id, tipoTarefa: a.tipoTarefa,
           tiposTarefa: tipos,
           tipoTarefaLabel: labelTiposTarefa(tipos),
-          descricao: a.entrada.descricao, dataHoraEntrada: a.entrada.dataHora, prioridade: a.prioridade
+          descricao: a.entrada.descricao, dataHoraEntrada: a.entrada.dataHora, prioridade: a.prioridade,
+          registradoPorId: a.entrada?.registradoPor
         };
-      }),
-      historicoRecente: historicoRecente.map(a => {
+      }), req),
+      historicoRecente: mascararParaAdmin(historicoRecente.map(a => {
         const tipos = extrairTiposTarefa(a);
         return {
           id: a._id, tipoTarefa: a.tipoTarefa,
           tiposTarefa: tipos,
           tipoTarefaLabel: labelTiposTarefa(tipos),
-          descricao: a.entrada.descricao, dataHora: a.entrada.dataHora, resultado: a.saida?.resultado
+          descricao: a.entrada.descricao, dataHora: a.entrada.dataHora, resultado: a.saida?.resultado,
+          registradoPorId: a.entrada?.registradoPor
         };
-      })
+      }), req)
     });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
@@ -466,7 +486,7 @@ router.post('/registrar', authenticateToken, verificarAssistenteSocial, async (r
       alunoId, 
       tiposTarefa, tipoTarefa,
       descricao, observacoes, gravidade, prioridade, detalhes, 
-      assinaturaBase64, precisaAssinatura = false
+      assinaturaBase64, precisaAssinatura = false, assinaturaAlunoBase64, participantes
     } = req.body;
     
     let tiposFinal = Array.isArray(tiposTarefa) && tiposTarefa.length > 0
@@ -501,9 +521,37 @@ router.post('/registrar', authenticateToken, verificarAssistenteSocial, async (r
     
     const assistente = await User.findById(req.userId).select('nome');
     
+    const participantesProcessados = (Array.isArray(participantes) ? participantes : [])
+      .filter(p => p && p.usuarioId && p.usuarioNome)
+      .map(p => {
+        let assinaturaPartValida = '';
+        if (p.assinaturaBase64 && typeof p.assinaturaBase64 === 'string') {
+          if (ehImagemAssinatura(p.assinaturaBase64)) {
+            assinaturaPartValida = p.assinaturaBase64;
+          }
+        }
+        return {
+          usuarioId: p.usuarioId,
+          usuarioNome: p.usuarioNome,
+          usuarioMatricula: p.usuarioMatricula || null,
+          usuarioFoto: p.usuarioFoto || null,
+          tipo: p.tipo || 'outros',
+          tipoLabel: p.tipoLabel || p.tipo || 'Outros',
+          turma: p.turma || null,
+          eixo: p.eixo || null,
+          filtroValor: p.filtroValor || '',
+          precisaAssinatura: !!p.precisaAssinatura,
+          assinaturaBase64: assinaturaPartValida,
+          temAssinatura: assinaturaPartValida.length > 100,
+          assinadaEm: assinaturaPartValida.length > 100 ? new Date() : null,
+          assinadaPorNome: assinaturaPartValida.length > 100 ? p.usuarioNome : null,
+          sessaoAssinaturaId: p.sessaoId || null
+        };
+      });
+
     let assinaturaValida = '';
     if (assinaturaBase64 && typeof assinaturaBase64 === 'string') {
-      if (assinaturaBase64.startsWith('data:image/') && assinaturaBase64.length < 500000) {
+      if (ehImagemAssinatura(assinaturaBase64)) {
         assinaturaValida = assinaturaBase64;
       }
     }
@@ -529,6 +577,8 @@ router.post('/registrar', authenticateToken, verificarAssistenteSocial, async (r
         gravidade: gravidade || 'media',
         registradoPor: req.userId,
         registradoPorNome: assistente?.nome || req.userNome || 'Assistente Social',
+        participantes: participantesProcessados,
+        assinaturaAlunoBase64: (typeof assinaturaAlunoBase64 === 'string' && ehImagemAssinatura(assinaturaAlunoBase64)) ? assinaturaAlunoBase64 : '',
         assinaturaBase64: assinaturaValida,
         temAssinatura: assinaturaValida.length > 100,
         statusAssinatura: statusAssinatura,
@@ -571,6 +621,91 @@ router.post('/registrar', authenticateToken, verificarAssistenteSocial, async (r
 // ============================================
 // APLICAR ASSINATURA
 // ============================================
+router.get('/perfis-participantes', authenticateToken, verificarAssistenteSocial, async (req, res) => {
+  try {
+    const perfis = await PerfilParticipante.listarAtivos();
+    res.json({ success: true, perfis });
+  } catch (error) {
+    console.error('Erro ao buscar perfis:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.get('/eixos', authenticateToken, verificarAssistenteSocial, async (req, res) => {
+  try {
+    const eixos = await User.distinct('eixo', { 
+      role: 'professor', ativo: true, eixo: { $nin: [null, '', 'Não informado'] } 
+    });
+    res.json({ success: true, eixos: eixos.filter(Boolean).sort() });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.get('/professores-por-eixo', authenticateToken, verificarAssistenteSocial, async (req, res) => {
+  try {
+    const { eixo } = req.query;
+    if (!eixo) return res.status(400).json({ success: false, error: 'Eixo é obrigatório' });
+    
+    const professores = await User.find({ 
+      role: 'professor', ativo: true, eixo: eixo 
+    }).select('nome matricula eixo fotoPerfil').sort({ nome: 1 });
+    
+    res.json({
+      success: true,
+      total: professores.length,
+      usuarios: professores.map(u => ({
+        id: u._id, nome: u.nome, matricula: u.matricula || '',
+        eixo: u.eixo || '', fotoPerfil: u.fotoPerfil || null
+      }))
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.get('/usuarios-por-perfil', authenticateToken, verificarAssistenteSocial, async (req, res) => {
+  try {
+    const { perfil } = req.query;
+    if (!perfil) {
+      return res.status(400).json({ success: false, error: 'Perfil é obrigatório' });
+    }
+    
+    const perfilLower = perfil.toLowerCase().trim();
+    const perfilConfig = await PerfilParticipante.buscarPorValor(perfilLower);
+    if (!perfilConfig) {
+      return res.status(400).json({ 
+        success: false, 
+        error: `Perfil "${perfilLower}" não cadastrado. Cadastre em /admin/perfis` 
+      });
+    }
+    
+    if (perfilConfig.temFiltro) {
+      return res.status(400).json({
+        success: false,
+        error: `Este perfil requer filtro por ${perfilConfig.filtroLabel}. Use o endpoint específico.`
+      });
+    }
+    
+    const usuarios = await User.find({ 
+      role: perfilLower, ativo: true 
+    }).select('nome matricula fotoPerfil').sort({ nome: 1 }).lean();
+    
+    res.json({
+      success: true,
+      total: usuarios.length,
+      usuarios: usuarios.map(u => ({
+        id: u._id, nome: u.nome,
+        matricula: u.matricula || '',
+        fotoPerfil: u.fotoPerfil || null
+      }))
+    });
+  } catch (error) {
+    console.error('[USUARIOS-PERFIL] Erro:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 router.post('/aplicar-assinatura', authenticateToken, verificarAssistenteSocial, async (req, res) => {
   try {
     const { atendimentoId, sessaoId } = req.body;
@@ -750,7 +885,8 @@ router.get('/remarcacoes/pendentes', authenticateToken, verificarAssistenteSocia
           status: rem.status,
           atrasado: rem.dataRemarcacao < hojeBR,
           hoje: rem.dataRemarcacao === hojeBR,
-          criadaEm: rem.criadaEm, criadaPorNome: rem.criadaPorNome
+          criadaEm: rem.criadaEm, criadaPorNome: rem.criadaPorNome,
+          registradoPorId: atendimento.entrada?.registradoPor
         });
       });
     });
@@ -763,7 +899,7 @@ router.get('/remarcacoes/pendentes', authenticateToken, verificarAssistenteSocia
       return new Date(a.dataRemarcacao) - new Date(b.dataRemarcacao);
     });
     
-    res.json({ success: true, total: remarcacoes.length, remarcacoes });
+    res.json({ success: true, total: remarcacoes.length, remarcacoes: mascararParaAdmin(remarcacoes, req) });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
 
@@ -777,7 +913,8 @@ router.get('/remarcacoes/:id', authenticateToken, verificarAssistenteSocial, asy
     
     res.json({
       success: true,
-      remarcacao: {
+      remarcacao: mascararParaAdmin({
+        registradoPorId: atendimento.entrada?.registradoPor,
         id: remarcacao.id.toString(), atendimentoId: atendimento._id,
         alunoId: atendimento.alunoId, alunoNome: atendimento.alunoNome,
         alunoTurma: atendimento.alunoTurma,
@@ -786,7 +923,7 @@ router.get('/remarcacoes/:id', authenticateToken, verificarAssistenteSocial, asy
         motivoRemarcacao: remarcacao.motivoRemarcacao,
         observacoesRemarcacao: remarcacao.observacoesRemarcacao,
         status: remarcacao.status, criadaEm: remarcacao.criadaEm
-      }
+      }, req)
     });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
@@ -951,7 +1088,7 @@ router.post('/atendimento/:id/verificar-24h', authenticateToken, verificarAssist
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
 
-router.post('/processar-alertas-24h', async (req, res) => {
+router.post('/processar-alertas-24h', authenticateToken, apenasSuperAdmin, async (req, res) => {
   try {
     const resultado = await processarAlertas24h();
     res.json({ success: true, ...resultado });
@@ -1293,6 +1430,8 @@ router.get('/atendimento/:id', authenticateToken, verificarAssistenteSocial, asy
         temAssinatura: !!(atendimento.entrada?.assinaturaBase64),
         statusAssinatura: atendimento.entrada?.statusAssinatura || 'nao_necessaria',
         assinaturaBase64: atendimento.entrada?.assinaturaBase64 || null,
+        assinaturaAlunoBase64: atendimento.entrada?.assinaturaAlunoBase64 || null,
+        participantes: (req.userRole === 'super_admin' && String(atendimento.entrada?.registradoPor) !== String(req.userId)) ? [] : (atendimento.entrada?.participantes || []).map(x => x.toObject({ getters: true })),
         assinadaEm: atendimento.entrada?.assinadaEm || null,
         assinadaPorNome: atendimento.entrada?.assinadaPorNome || null
       },
@@ -1361,7 +1500,48 @@ router.put('/atendimento/:id', authenticateToken, verificarAssistenteSocial, asy
     if (observacoes !== undefined) atendimento.entrada.observacoes = observacoes;
     if (gravidade) atendimento.entrada.gravidade = gravidade;
     if (prioridade) atendimento.prioridade = prioridade;
+
+    const { participantes } = req.body;
+    const imagemValida = v => typeof v === 'string' && ehImagemAssinatura(v);
+    if (imagemValida(req.body.assinaturaAlunoBase64)) atendimento.entrada.assinaturaAlunoBase64 = req.body.assinaturaAlunoBase64;
+    if (imagemValida(req.body.assinaturaBase64)) {
+      atendimento.entrada.assinaturaBase64 = req.body.assinaturaBase64;
+      atendimento.entrada.assinadaEm = new Date();
+      // sem isto a assinatura incluída na edição não aparecia nos detalhes nem na impressão
+      atendimento.entrada.temAssinatura = true;
+      atendimento.entrada.statusAssinatura = 'assinada';
+      atendimento.entrada.assinadaPorNome = atendimento.entrada.assinadaPorNome || 'Responsável';
+    }
+    if (Array.isArray(participantes)) {
+      const participantesProcessados = participantes
+        .filter(p => p && p.usuarioId && p.usuarioNome)
+        .map(p => {
+          let assinaturaPartValida = '';
+          if (p.assinaturaBase64 && typeof p.assinaturaBase64 === 'string') {
+            if (ehImagemAssinatura(p.assinaturaBase64)) {
+              assinaturaPartValida = p.assinaturaBase64;
+            }
+          }
+          return {
+            _id: p._id || undefined,
+            usuarioId: p.usuarioId, usuarioNome: p.usuarioNome,
+            usuarioMatricula: p.usuarioMatricula || null,
+            usuarioFoto: p.usuarioFoto || null,
+            tipo: p.tipo || 'outros', tipoLabel: p.tipoLabel || p.tipo || 'Outros',
+            turma: p.turma || null, eixo: p.eixo || null,
+            filtroValor: p.filtroValor || '',
+            precisaAssinatura: !!p.precisaAssinatura,
+            assinaturaBase64: assinaturaPartValida,
+            temAssinatura: assinaturaPartValida.length > 100,
+            assinadaEm: assinaturaPartValida.length > 100 ? (p.assinadaEm || new Date()) : null,
+            assinadaPorNome: assinaturaPartValida.length > 100 ? (p.assinadaPorNome || p.usuarioNome) : null,
+            sessaoAssinaturaId: p.sessaoId || p.sessaoAssinaturaId || null
+          };
+        });
+      atendimento.entrada.participantes = participantesProcessados;
+    }
     
+        
     const detalhesParaSalvar = { ...detalhesAtuaisLimpos };
     if (detalhes && typeof detalhes === 'object') {
       Object.entries(detalhes).forEach(([k, v]) => {
@@ -1527,9 +1707,10 @@ router.get('/relatorio/aluno/:alunoId', authenticateToken, verificarAssistenteSo
           dataSaida: a.saida?.dataHora || null, resultado: a.saida?.resultado || null,
           tempoTexto: tempo.texto,
           temAssinatura: !!(a.entrada?.assinaturaBase64),
-          assinaturaBase64: a.entrada?.assinaturaBase64 || null
+          assinaturaBase64: a.entrada?.assinaturaBase64 || null,
+          registradoPorId: a.entrada?.registradoPor
         };
-      })
+      }).map(item => mascararParaAdmin(item, req))
     });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
@@ -1589,9 +1770,10 @@ router.get('/relatorio/turma/:turma', authenticateToken, verificarAssistenteSoci
           tipoTarefaLabel: labelTiposTarefa(tipos),
           dataEntrada: a.entrada.dataHora, descricao: a.entrada.descricao,
           gravidade: a.entrada.gravidade, status: a.status,
-          tempoTexto: tempo.texto
+          tempoTexto: tempo.texto,
+          registradoPorId: a.entrada?.registradoPor
         };
-      })
+      }).map(item => mascararParaAdmin(item, req))
     });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
@@ -1672,9 +1854,10 @@ router.get('/relatorio/geral', authenticateToken, verificarAssistenteSocial, asy
           tempoTexto: tempo.texto,
           temAssinatura: !!(a.entrada?.assinaturaBase64),
           assinaturaBase64: a.entrada?.assinaturaBase64 || null,
-          registradoPorNome: a.entrada?.registradoPorNome
+          registradoPorNome: a.entrada?.registradoPorNome,
+          registradoPorId: a.entrada?.registradoPor
         };
-      }),
+      }).map(item => mascararParaAdmin(item, req)),
       atendimentos: atendimentos.slice(0, 100).map(a => {
         const tempo = formatarTempoAtendimento(a.entrada.dataHora);
         const tipos = extrairTiposTarefa(a);
@@ -1688,9 +1871,10 @@ router.get('/relatorio/geral', authenticateToken, verificarAssistenteSocial, asy
           gravidade: a.entrada.gravidade, status: a.status,
           tempoTexto: tempo.texto,
           temAssinatura: !!(a.entrada?.assinaturaBase64),
-          assinaturaBase64: a.entrada?.assinaturaBase64 || null
+          assinaturaBase64: a.entrada?.assinaturaBase64 || null,
+          registradoPorId: a.entrada?.registradoPor
         };
-      })
+      }).map(item => mascararParaAdmin(item, req))
     });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });

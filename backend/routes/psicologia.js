@@ -6,6 +6,7 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const AtendimentoPsicologia = require('../models/AtendimentoPsicologia');
 const SessaoAssinatura = require('../models/SessaoAssinatura');
+const PerfilParticipante = require('../models/PerfilParticipante');
 const Notificacao = require('../models/Notificacao');
 const anoSvc = require('../services/ano-letivo-service'); // 🆕 ano letivo (configurado pelo admin)
 
@@ -106,6 +107,10 @@ function mascararItem(item, req) {
     if (obj.entrada.descricao) obj.entrada.descricao = MASCARA_TEXTO;
     if (obj.entrada.observacoes) obj.entrada.observacoes = MASCARA_TEXTO;
     if (obj.entrada.assinaturaBase64) obj.entrada.assinaturaBase64 = null;
+    if (obj.entrada.assinaturaAlunoBase64) obj.entrada.assinaturaAlunoBase64 = null;
+    if (Array.isArray(obj.entrada.participantes)) {
+      obj.entrada.participantes = obj.entrada.participantes.map(p => ({ ...p, assinaturaBase64: null }));
+    }
   }
   if (obj.descricao) obj.descricao = MASCARA_TEXTO;
   if (obj.saida) {
@@ -553,13 +558,15 @@ router.post('/registrar', authenticateToken, verificarPsicologia, async (req, re
         gravidade: gravidade || 'media',
         registradoPor: req.userId,
         registradoPorNome: psicologo?.nome || req.userNome || 'Psicologia',
+        assinaturaAlunoBase64: (ehImagemAssinatura(req.body.assinaturaAlunoBase64) ? req.body.assinaturaAlunoBase64 : ''),
         assinaturaBase64: '',
         temAssinatura: false,
         statusAssinatura: statusAssinatura,
         assinadaEm: null,
         assinadaPor: null,
         assinadaPorNome: null,
-        sessaoAssinaturaId: null
+        sessaoAssinaturaId: null,
+        participantes: processarParticipantes(req.body.participantes)
       },
       detalhes: detalhesFinal,
       prioridade: prioridade || 'normal',
@@ -592,6 +599,307 @@ router.post('/registrar', authenticateToken, verificarPsicologia, async (req, re
     console.error('[POST /registrar] Erro:', error);
     res.status(500).json({ success: false, error: error.message });
   }
+});
+
+function ehImagemAssinatura(v) {
+  return typeof v === 'string' && v.length < 500000 && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+\/]+={0,2}$/.test(v);
+}
+
+function processarParticipantes(participantes) {
+    const participantesProcessados = (Array.isArray(participantes) ? participantes : [])
+      .filter(p => p && p.usuarioId && p.usuarioNome)
+      .map(p => {
+        let assinaturaPartValida = '';
+        if (p.assinaturaBase64 && typeof p.assinaturaBase64 === 'string') {
+          if (ehImagemAssinatura(p.assinaturaBase64)) {
+            assinaturaPartValida = p.assinaturaBase64;
+          }
+        }
+        return {
+          usuarioId: p.usuarioId,
+          usuarioNome: p.usuarioNome,
+          usuarioMatricula: p.usuarioMatricula || null,
+          usuarioFoto: p.usuarioFoto || null,
+          tipo: p.tipo || 'outros',
+          tipoLabel: p.tipoLabel || p.tipo || 'Outros',
+          turma: p.turma || null,
+          eixo: p.eixo || null,
+          filtroValor: p.filtroValor || '',
+          precisaAssinatura: !!p.precisaAssinatura,
+          assinaturaBase64: assinaturaPartValida,
+          temAssinatura: assinaturaPartValida.length > 100,
+          assinadaEm: assinaturaPartValida.length > 100 ? new Date() : null,
+          assinadaPorNome: assinaturaPartValida.length > 100 ? p.usuarioNome : null,
+          sessaoAssinaturaId: p.sessaoId || null
+        };
+      });
+    return participantesProcessados;
+}
+
+router.get('/perfis-participantes', authenticateToken, verificarPsicologia, async (req, res) => {
+  try {
+    const perfis = await PerfilParticipante.listarAtivos();
+    res.json({ success: true, perfis });
+  } catch (error) {
+    console.error('Erro ao buscar perfis:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.get('/usuarios-por-perfil', authenticateToken, verificarPsicologia, async (req, res) => {
+  try {
+    const { perfil } = req.query;
+    if (!perfil) {
+      return res.status(400).json({ success: false, error: 'Perfil é obrigatório' });
+    }
+    
+    const perfilLower = perfil.toLowerCase().trim();
+    const perfilConfig = await PerfilParticipante.buscarPorValor(perfilLower);
+    if (!perfilConfig) {
+      return res.status(400).json({ 
+        success: false, 
+        error: `Perfil "${perfilLower}" não cadastrado. Cadastre em /admin/perfis` 
+      });
+    }
+    
+    if (perfilConfig.temFiltro) {
+      return res.status(400).json({
+        success: false,
+        error: `Este perfil requer filtro por ${perfilConfig.filtroLabel}. Use o endpoint específico.`
+      });
+    }
+    
+    const usuarios = await User.find({ 
+      role: perfilLower, ativo: true 
+    }).select('nome matricula fotoPerfil').sort({ nome: 1 }).lean();
+    
+    res.json({
+      success: true,
+      total: usuarios.length,
+      usuarios: usuarios.map(u => ({
+        id: u._id, nome: u.nome,
+        matricula: u.matricula || '',
+        fotoPerfil: u.fotoPerfil || null
+      }))
+    });
+  } catch (error) {
+    console.error('[USUARIOS-PERFIL] Erro:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.get('/eixos', authenticateToken, verificarPsicologia, async (req, res) => {
+  try {
+    const eixos = await User.distinct('eixo', { 
+      role: 'professor', ativo: true, eixo: { $nin: [null, '', 'Não informado'] } 
+    });
+    res.json({ success: true, eixos: eixos.filter(Boolean).sort() });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.get('/professores-por-eixo', authenticateToken, verificarPsicologia, async (req, res) => {
+  try {
+    const { eixo } = req.query;
+    if (!eixo) return res.status(400).json({ success: false, error: 'Eixo é obrigatório' });
+    
+    const professores = await User.find({ 
+      role: 'professor', ativo: true, eixo: eixo 
+    }).select('nome matricula eixo fotoPerfil').sort({ nome: 1 });
+    
+    res.json({
+      success: true,
+      total: professores.length,
+      usuarios: professores.map(u => ({
+        id: u._id, nome: u.nome, matricula: u.matricula || '',
+        eixo: u.eixo || '', fotoPerfil: u.fotoPerfil || null
+      }))
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.post('/registrar-coletivo', authenticateToken, verificarPsicologia, async (req, res) => {
+  try {
+    if (anoSomenteConsulta(req, res)) return;
+    const { 
+      alunosIds = [],
+      tiposTarefa = [],
+      tipoTarefa,
+      descricao, observacoes, gravidade, prioridade, 
+      detalhes, assinaturaBase64, precisaAssinatura = false,
+      participantes = []
+    } = req.body;
+    
+    // Validação básica
+    if (!Array.isArray(alunosIds) || alunosIds.length === 0) {
+      return res.status(400).json({ success: false, error: 'Selecione pelo menos um aluno' });
+    }
+    if (alunosIds.length > 50) {
+      return res.status(400).json({ success: false, error: 'Máximo de 50 alunos por atendimento coletivo' });
+    }
+    
+    let tiposFinal = Array.isArray(tiposTarefa) && tiposTarefa.length > 0
+      ? tiposTarefa
+      : (tipoTarefa ? [tipoTarefa] : []);
+    tiposFinal = [...new Set(tiposFinal.filter(Boolean))];
+    
+    if (tiposFinal.length === 0) {
+      return res.status(400).json({ success: false, error: 'Selecione pelo menos um tipo de tarefa' });
+    }
+    if (!descricao || descricao.trim() === '') {
+      return res.status(400).json({ success: false, error: 'A descrição é obrigatória' });
+    }
+    
+    const tiposValidos = [
+      'escuta_acolhimento', 'manejo_crises_emocionais', 'atividades_grupos',
+      'acoes_atividades_saude', 'acoes_socioemocionais_culturais', 'outros'
+    ];
+    
+    for (const t of tiposFinal) {
+      if (!tiposValidos.includes(t)) {
+        return res.status(400).json({ success: false, error: `Tipo de tarefa inválido: ${t}` });
+      }
+    }
+    
+    // Buscar todos os alunos
+    const alunos = await User.find({ _id: { $in: alunosIds }, role: 'aluno', ativo: true });
+    if (alunos.length !== alunosIds.length) {
+      return res.status(404).json({ 
+        success: false, 
+        error: `Alguns alunos não foram encontrados (${alunosIds.length - alunos.length} ausentes)` 
+      });
+    }
+    
+    const psicologo = await User.findById(req.userId).select('nome');
+    const nomePsicologo = psicologo?.nome || req.userNome || 'Psicologia';
+    
+    let assinaturaValida = '';
+    if (assinaturaBase64 && typeof assinaturaBase64 === 'string') {
+      if (ehImagemAssinatura(assinaturaBase64)) {
+        assinaturaValida = assinaturaBase64;
+      }
+    }
+    
+    const statusAssinatura = precisaAssinatura && !assinaturaValida
+      ? 'pendente'
+      : (assinaturaValida.length > 100 ? 'assinada' : 'nao_necessaria');
+    
+    // Processar participantes UMA VEZ (compartilhado)
+    const participantesProcessados = processarParticipantes(participantes);
+    
+    const tipoPrincipal = tiposFinal[0];
+    const detalhesFinal = { ...(detalhes || {}) };
+    if (tiposFinal.length > 1) {
+      detalhesFinal.tiposTarefaAdicionais = tiposFinal.slice(1);
+    }
+    
+    // Criar N atendimentos
+    const criados = [];
+    const falhas = [];
+    
+    for (const aluno of alunos) {
+      try {
+        const atendimento = new AtendimentoPsicologia({
+          alunoId: aluno._id,
+          alunoNome: aluno.nome,
+          alunoMatricula: aluno.matricula,
+          anoLetivo: req.anoLetivo || undefined,
+      alunoTurma: turmaParaAno(aluno.turma, req) || 'Não informada',
+          alunoCurso: aluno.curso || 'Não informado',
+          alunoFoto: aluno.fotoPerfil,
+          tipoTarefa: tipoPrincipal,
+          entrada: {
+            dataHora: new Date(),
+            descricao: descricao.trim(),
+            observacoes: observacoes || '',
+            gravidade: gravidade || 'media',
+            registradoPor: req.userId,
+            registradoPorNome: nomePsicologo,
+            assinaturaBase64: assinaturaValida,
+            assinaturaAlunoBase64: (ehImagemAssinatura(req.body.assinaturasAlunos?.[String(aluno._id)]) ? req.body.assinaturasAlunos?.[String(aluno._id)] : ''),
+            temAssinatura: assinaturaValida.length > 100,
+            statusAssinatura: statusAssinatura,
+            assinadaEm: assinaturaValida.length > 100 ? new Date() : null,
+            assinadaPor: assinaturaValida.length > 100 ? req.userId : null,
+            assinadaPorNome: assinaturaValida.length > 100 ? nomePsicologo : null,
+            participantes: participantesProcessados
+          },
+          detalhes: detalhesFinal,
+          prioridade: prioridade || 'normal',
+          status: 'em_andamento',
+          ultimoAlerta24h: null,
+          alerta24hReconhecido: false,
+          totalAlertas24h: 0
+        });
+        
+        await atendimento.save();
+        criados.push({
+          id: atendimento._id,
+          alunoId: aluno._id,
+          alunoNome: aluno.nome
+        });
+      } catch (err) {
+        console.error(`[REGISTRAR-COLETIVO] Falha ao salvar aluno ${aluno.nome}:`, err.message);
+        falhas.push({ alunoId: aluno._id, alunoNome: aluno.nome, error: err.message });
+      }
+    }
+    
+    const labelTiposStr = labelTiposTarefa(tiposFinal);
+    
+    res.json({
+      success: criados.length > 0,
+      message: `${criados.length} atendimento(s) registrado(s)${falhas.length > 0 ? ` (${falhas.length} falha(s))` : ''}`,
+      total: criados.length,
+      falhas: falhas.length,
+      criados,
+      tiposTarefa: tiposFinal,
+      tiposTarefaLabel: labelTiposStr,
+      detalhesFalhas: falhas.length > 0 ? falhas : undefined
+    });
+    
+  } catch (error) {
+    console.error('[REGISTRAR-COLETIVO] Erro:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+router.post('/aplicar-assinatura-participante', authenticateToken, verificarPsicologia, async (req, res) => {
+  try {
+    const { atendimentoId, participanteId, sessaoId } = req.body;
+    if (!atendimentoId || !participanteId || !sessaoId) {
+      return res.status(400).json({ success: false, error: 'atendimentoId, participanteId e sessaoId são obrigatórios' });
+    }
+    
+    const sessao = await SessaoAssinatura.findOne({ sessaoId });
+    if (!sessao) return res.status(404).json({ success: false, error: 'Sessão não encontrada' });
+    if (sessao.status !== 'assinado') return res.status(400).json({ success: false, error: 'Sessão ainda não foi assinada' });
+    
+    const atendimento = await AtendimentoPsicologia.findById(atendimentoId);
+    if (!atendimento) return res.status(404).json({ success: false, error: 'Atendimento não encontrado' });
+    
+    const check = adminPodeModificar(atendimento, req);
+    if (!check.permitido) return res.status(403).json({ success: false, error: check.motivo });
+    
+    const participante = atendimento.entrada.participantes.id(participanteId);
+    if (!participante) return res.status(404).json({ success: false, error: 'Participante não encontrado' });
+    
+    participante.assinaturaBase64 = sessao.assinaturaBase64;
+    participante.temAssinatura = true;
+    participante.assinadaEm = sessao.assinadaEm;
+    participante.assinadaPorNome = sessao.assinadaPorNome;
+    participante.sessaoAssinaturaId = sessaoId;
+    atendimento.updatedAt = new Date();
+    await atendimento.save();
+    
+    res.json({
+      success: true,
+      message: 'Assinatura do participante aplicada com sucesso!',
+      participante: { id: participante._id, usuarioNome: participante.usuarioNome, temAssinatura: true }
+    });
+  } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
 
 // ============================================
@@ -1362,7 +1670,9 @@ router.get('/atendimento/:id', authenticateToken, verificarPsicologia, async (re
         assinaturaBase64: atendimento.entrada?.assinaturaBase64 || null,
         assinadaEm: atendimento.entrada?.assinadaEm || null,
         assinadaPorNome: atendimento.entrada?.assinadaPorNome || null,
-        sessaoAssinaturaId: atendimento.entrada?.sessaoAssinaturaId || null
+        sessaoAssinaturaId: atendimento.entrada?.sessaoAssinaturaId || null,
+        assinaturaAlunoBase64: atendimento.entrada?.assinaturaAlunoBase64 || null,
+        participantes: (atendimento.entrada?.participantes || []).map(p => p.toObject({ getters: true }))
       },
       detalhes: detalhesLimpos,
       saida: atendimento.saida ? {
@@ -1407,7 +1717,7 @@ router.put('/atendimento/:id', authenticateToken, verificarPsicologia, async (re
     const { 
       tiposTarefa, tipoTarefa,
       descricao, observacoes, gravidade, prioridade, 
-      detalhes, status, saida
+      detalhes, status, saida, participantes
     } = req.body;
     
     let tiposFinal = null;
@@ -1462,6 +1772,17 @@ router.put('/atendimento/:id', authenticateToken, verificarPsicologia, async (re
     });
     atendimento.markModified('detalhes');
     
+    if (Array.isArray(participantes)) {
+      atendimento.entrada.participantes = processarParticipantes(participantes)
+        .map((p, i) => {
+          const id = participantes.filter(x => x && x.usuarioId && x.usuarioNome)[i]._id;
+          return id ? { _id: id, ...p } : p;
+        });
+    }
+    
+    if (ehImagemAssinatura(req.body.assinaturaAlunoBase64)) {
+      atendimento.entrada.assinaturaAlunoBase64 = req.body.assinaturaAlunoBase64;
+    }
     if (status) atendimento.status = status;
     if (saida) {
       atendimento.saida = { 
@@ -1599,7 +1920,7 @@ router.get('/relatorio/aluno/:alunoId', authenticateToken, verificarPsicologia, 
       atendimentos: atendimentos.map(a => {
         const tempo = formatarTempoAtendimento(a.entrada.dataHora);
         const tipos = extrairTiposTarefa(a);
-        return {
+        return { participantesTexto: (a.entrada.participantes || []).map(p => `${p.usuarioNome} (${p.tipoLabel})`).join('; '),
           id: a._id, tipoTarefa: a.tipoTarefa,
           tiposTarefa: tipos,
           tipoTarefaLabel: labelTiposTarefa(tipos),
@@ -1665,7 +1986,7 @@ router.get('/relatorio/turma/:turma', authenticateToken, verificarPsicologia, as
       atendimentos: atendimentos.map(a => {
         const tempo = formatarTempoAtendimento(a.entrada.dataHora);
         const tipos = extrairTiposTarefa(a);
-        return {
+        return { participantesTexto: (a.entrada.participantes || []).map(p => `${p.usuarioNome} (${p.tipoLabel})`).join('; '),
           id: a._id, alunoNome: a.alunoNome,
           tipoTarefa: a.tipoTarefa,
           tiposTarefa: tipos,
@@ -1748,7 +2069,7 @@ router.get('/relatorio/geral', authenticateToken, verificarPsicologia, async (re
       registros: atendimentos.map(a => {
         const tempo = formatarTempoAtendimento(a.entrada.dataHora);
         const tipos = extrairTiposTarefa(a);
-        return {
+        return { participantesTexto: (a.entrada.participantes || []).map(p => `${p.usuarioNome} (${p.tipoLabel})`).join('; '),
           id: a._id, alunoNome: a.alunoNome, alunoMatricula: a.alunoMatricula,
           alunoTurma: a.alunoTurma, tipoTarefa: a.tipoTarefa,
           tiposTarefa: tipos,
@@ -1766,7 +2087,7 @@ router.get('/relatorio/geral', authenticateToken, verificarPsicologia, async (re
       atendimentos: atendimentos.slice(0, 100).map(a => {
         const tempo = formatarTempoAtendimento(a.entrada.dataHora);
         const tipos = extrairTiposTarefa(a);
-        return {
+        return { participantesTexto: (a.entrada.participantes || []).map(p => `${p.usuarioNome} (${p.tipoLabel})`).join('; '),
           id: a._id, alunoNome: a.alunoNome, alunoTurma: a.alunoTurma,
           tipoTarefa: a.tipoTarefa,
           tiposTarefa: tipos,

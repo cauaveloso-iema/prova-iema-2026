@@ -13,6 +13,8 @@ function gerarUUID() {
 }
 
 async function toggleNecessitaAssinatura(modulo) {
+    if (!['aluno', 'editAluno', 'editResp'].includes(modulo) && !String(modulo).startsWith('aluno_')) modulo = 'assistenteSocial';
+    if (!estadoSessaoAssinatura[modulo]) limparEstadoSessaoAssinatura(modulo);
     const check = safeGet(`${modulo}NecessitaAssinatura`);
     if (!check) return;
     
@@ -32,7 +34,7 @@ async function toggleNecessitaAssinatura(modulo) {
             const response = await fetch('/api/sessoes-assinatura', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                body: JSON.stringify({ sessaoId, tipo: 'assistente_social', dadosAtendimento: snapshot })
+                body: JSON.stringify({ sessaoId, tipo: 'assistente_social', dadosAtendimento: { ...snapshot, assinanteNome: quemAssina(modulo) } })
             });
             const data = await response.json();
             if (!data.success) throw new Error(data.error || 'Erro ao criar sessão');
@@ -61,7 +63,8 @@ async function toggleNecessitaAssinatura(modulo) {
             
             mostrarToastConcluido('📱 QR Code gerado!', 'info');
         } catch (e) {
-            mostrarToastConcluido('❌ Erro ao criar sessão', 'error');
+            console.error('[QR assinatura]', e);
+            mostrarToastConcluido('❌ Erro ao criar sessão: ' + e.message, 'error', 8000);
             check.checked = false;
             estadoSessaoAssinatura[modulo].sessaoId = null;
         }
@@ -79,6 +82,8 @@ async function toggleNecessitaAssinatura(modulo) {
 }
 
 function montarSnapshotAtendimento(modulo) {
+    const e = modulo.startsWith('edit') ? __atendimentoEmEdicao : null;
+    const aluno = e ? { id: e.alunoId, nome: e.alunoNome, matricula: e.alunoMatricula, turma: e.alunoTurma, curso: e.alunoCurso } : (window.alunoColetivo?.(modulo) || currentAluno);
     const labels = {
         'evasao_escolar': 'Evasão Escolar', 'desinteresse_aprendizado': 'Desinteresse pelo Aprendizado',
         'problemas_disciplina': 'Problemas com Disciplina', 'insubordinacao_limites': 'Insubordinação a Limites/Regras',
@@ -90,19 +95,22 @@ function montarSnapshotAtendimento(modulo) {
     const labelTipos = __tiposSelecionados.map(t => labels[t] || t).join(' + ');
     
     return {
-        alunoId: currentAluno?.id, alunoNome: currentAluno?.nome, alunoMatricula: currentAluno?.matricula,
-        alunoTurma: currentAluno?.turma, alunoCurso: currentAluno?.curso, alunoFoto: currentAluno?.fotoPerfil,
+        alunoId: aluno?.id, alunoNome: aluno?.nome, alunoMatricula: aluno?.matricula,
+        alunoTurma: aluno?.turma, alunoCurso: aluno?.curso, alunoFoto: aluno?.fotoPerfil,
         tiposTarefa: __tiposSelecionados, tipoTarefa: __tiposSelecionados[0], tipoTarefaLabel: labelTipos,
         motivo: __tiposSelecionados[0], motivoLabel: labelTipos,
-        descricao: safeGet('descricao')?.value || '', observacoes: safeGet('observacoes')?.value || '',
-        gravidade: safeGet('gravidade')?.value || 'media', prioridade: safeGet('prioridade')?.value || 'normal',
+        descricao: safeGet(e ? 'editDescricao' : 'descricao')?.value || '', observacoes: safeGet(e ? 'editObservacoes' : 'observacoes')?.value || '',
+        gravidade: safeGet(e ? 'editGravidade' : 'gravidade')?.value || 'media', prioridade: safeGet(e ? 'editPrioridade' : 'prioridade')?.value || 'normal',
         data: new Date().toISOString().split('T')[0]
     };
 }
 
 function abrirModalAssinatura(modulo, urlAssinatura) {
     const antigo = safeGet('modalAssinaturaQR');
-    if (antigo) antigo.remove();
+    if (antigo) {
+        bootstrap.Modal.getInstance(antigo)?.dispose(); // remove também o fundo escuro
+        antigo.remove();
+    }
     
     const qrUrl = estadoSessaoAssinatura[modulo].qrCodeDataUrl || 
         `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(urlAssinatura)}`;
@@ -124,7 +132,7 @@ function abrirModalAssinatura(modulo, urlAssinatura) {
                                     <div style="width: 40px; height: 40px; border-radius: 50%; border: 4px solid #f59e0b; border-top-color: transparent; animation: spinQR 1s linear infinite; flex-shrink: 0;"></div>
                                     <div>
                                         <strong style="color: #92400e;">Aguardando assinatura...</strong>
-                                        <p style="margin: 3px 0 0; font-size: 13px; color: #78350f;">Peça para o responsável escanear o QR Code</p>
+                                        <p style="margin: 3px 0 0; font-size: 13px; color: #78350f;">Peça para ${/aluno/i.test(modulo) ? 'o aluno' : 'o responsável'} escanear o QR Code</p>
                                     </div>
                                 </div>
                             </div>
@@ -133,7 +141,7 @@ function abrirModalAssinatura(modulo, urlAssinatura) {
                                 <p style="margin: 12px 0 0; font-size: 13px; color: #64748b;"><i class="fas fa-mobile-alt"></i> Aponte a câmera</p>
                             </div>
                             <div style="margin-top: 20px; padding: 14px; background: #f5f3ff; border-radius: 12px; font-size: 13px; color: #5b21b6; text-align: left;">
-                                <div style="display: flex; gap: 8px; margin-bottom: 6px;"><i class="fas fa-info-circle"></i><span><strong>O responsável assina direto no celular dele.</strong></span></div>
+                                <div style="display: flex; gap: 8px; margin-bottom: 6px;"><i class="fas fa-info-circle"></i><span><strong>${/aluno/i.test(modulo) ? 'O aluno' : 'O responsável'} assina direto no celular dele.</strong></span></div>
                                 <div style="display: flex; gap: 8px;"><i class="fas fa-clock"></i><span>Sessão válida por <strong>30 minutos</strong>.</span></div>
                             </div>
                             <div style="margin-top: 16px;">
@@ -148,7 +156,7 @@ function abrirModalAssinatura(modulo, urlAssinatura) {
                         </div>
                         <div id="assistenteCanvasView" style="display: none;">
                             <div style="background: #f5f3ff; border-radius: 12px; padding: 14px; margin-bottom: 16px; text-align: left;">
-                                <div style="display: flex; gap: 8px;"><i class="fas fa-info-circle" style="color: #5b21b6;"></i><span style="font-size: 13px; color: #5b21b6;">Peça para o responsável assinar abaixo.</span></div>
+                                <div style="display: flex; gap: 8px;"><i class="fas fa-info-circle" style="color: #5b21b6;"></i><span style="font-size: 13px; color: #5b21b6;">Peça para ${/aluno/i.test(modulo) ? 'o aluno' : 'o responsável'} assinar abaixo.</span></div>
                             </div>
                             <div id="assistenteModalCanvasWrapper" style="position: relative; background: white; border: 3px dashed #cbd5e0; border-radius: 16px; overflow: hidden; height: 260px; margin-bottom: 14px; touch-action: none;">
                                 <canvas id="assistenteModalCanvas" style="width: 100%; height: 100%; display: block;"></canvas>
@@ -175,6 +183,7 @@ function abrirModalAssinatura(modulo, urlAssinatura) {
         <style>@keyframes spinQR { to { transform: rotate(360deg); } } @keyframes fadeInCanvas { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }</style>`;
     
     document.body.insertAdjacentHTML('beforeend', modalHtml);
+    safeGet('modalAssinaturaQR').dataset.modulo = modulo; // de quem é o modal aberto
     estadoSessaoAssinatura[modulo].modalInstance = new bootstrap.Modal(safeGet('modalAssinaturaQR'));
     estadoSessaoAssinatura[modulo].modalInstance.show();
 }
@@ -232,8 +241,9 @@ function inicializarCanvasInlineAS() {
     if (placeholder) placeholder.style.opacity = '1';
     if (wrapper) { wrapper.style.borderColor = '#cbd5e0'; wrapper.style.borderStyle = 'dashed'; }
     
-    if (__inlineCanvasStateAS.inicializado) return;
-    __inlineCanvasStateAS.inicializado = true;
+    // os eventos são ligados uma vez por canvas (cada modal cria um canvas novo)
+    if (canvas.dataset.eventosInit === 'true') return;
+    canvas.dataset.eventosInit = 'true';
     
     const getPos = (e) => {
         const rect = canvas.getBoundingClientRect();
@@ -296,6 +306,17 @@ function limparCanvasInline() {
     if (btn) { btn.disabled = true; btn.style.background = '#cbd5e0'; btn.style.cursor = 'not-allowed'; }
 }
 
+// Reduz a imagem da assinatura para não estourar o limite de envio (HTTP 413)
+function compactarCanvasAS(canvas, larguraMax = 600) {
+    const escala = Math.min(1, larguraMax / canvas.width);
+    if (escala >= 1) return canvas.toDataURL('image/png');
+    const c = document.createElement('canvas');
+    c.width = Math.round(canvas.width * escala);
+    c.height = Math.round(canvas.height * escala);
+    c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+    return c.toDataURL('image/png');
+}
+
 async function salvarAssinaturaInline(modulo) {
     if (!__inlineCanvasStateAS.temAssinatura || !__inlineCanvasStateAS.canvas) { mostrarToastConcluido('⚠️ Assine antes de confirmar', 'warning'); return; }
     const sessaoId = estadoSessaoAssinatura[modulo]?.sessaoId;
@@ -305,10 +326,10 @@ async function salvarAssinaturaInline(modulo) {
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Salvando...'; }
     
     try {
-        const base64 = __inlineCanvasStateAS.canvas.toDataURL('image/png');
+        const base64 = compactarCanvasAS(__inlineCanvasStateAS.canvas);
         const response = await fetch(`/api/sessoes-assinatura/${sessaoId}/assinar`, {
             method: 'PUT', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ assinaturaBase64: base64, assinanteNome: 'Responsável' })
+            body: JSON.stringify({ assinaturaBase64: base64, assinanteNome: quemAssina(modulo) })
         });
         const data = await response.json();
         if (!data.success) throw new Error(data.error || 'Erro ao salvar');
@@ -338,7 +359,7 @@ async function salvarAssinaturaInline(modulo) {
         }
         
         pararMonitoramentoSessao(modulo);
-        atualizarStatusAssinado(modulo, { assinaturaBase64: base64, assinadaPorNome: 'Responsável', assinadaEm: new Date().toISOString() });
+        atualizarStatusAssinado(modulo, { assinaturaBase64: base64, assinadaPorNome: quemAssina(modulo), assinadaEm: new Date().toISOString() });
         mostrarToastConcluido('✅ Assinatura registrada!', 'success');
         
     } catch (e) {
@@ -350,10 +371,10 @@ async function salvarAssinaturaInline(modulo) {
 function fecharModalAssinatura(modulo) {
     if (estadoSessaoAssinatura[modulo].modalInstance) estadoSessaoAssinatura[modulo].modalInstance.hide();
     const modalEl = safeGet('modalAssinaturaQR');
-    if (modalEl) setTimeout(() => modalEl.remove(), 300);
+    if (modalEl?.dataset.modulo === modulo) setTimeout(() => modalEl.remove(), 300);
     
     if (estadoSessaoAssinatura[modulo].assinaturaCapturada) {
-        atualizarStatusAssinado(modulo, { assinaturaBase64: estadoSessaoAssinatura[modulo].assinaturaCapturada, assinadaPorNome: 'Responsável', assinadaEm: new Date().toISOString() });
+        atualizarStatusAssinado(modulo, { assinaturaBase64: estadoSessaoAssinatura[modulo].assinaturaCapturada, assinadaPorNome: quemAssina(modulo), assinadaEm: new Date().toISOString() });
     } else {
         mostrarBlocoCompactoAssinatura(modulo);
     }
@@ -372,7 +393,7 @@ function mostrarBlocoCompactoAssinatura(modulo) {
         <div class="alert alert-warning" style="font-size: 13px; border-radius: 10px; border-left: 4px solid #f59e0b; margin-top: 10px;">
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                 <i class="fas fa-clock"></i>
-                <div style="flex: 1;"><strong>Aguardando assinatura...</strong><p style="margin: 3px 0 0; font-size: 12px;">O responsável precisa escanear o QR Code</p></div>
+                <div style="flex: 1;"><strong>Aguardando assinatura...</strong><p style="margin: 3px 0 0; font-size: 12px;">${/aluno/i.test(modulo) ? 'O aluno' : 'O responsável'} precisa escanear o QR Code</p></div>
                 <button type="button" class="btn btn-sm btn-warning" onclick="assistenteSocial.reabrirModalAssinatura('${modulo}')" style="border-radius: 8px;"><i class="fas fa-qrcode"></i> Mostrar QR</button>
             </div>
         </div>`;
@@ -420,7 +441,7 @@ function iniciarMonitoramentoSessao(modulo, sessaoId) {
                 
                 if (estadoSessaoAssinatura[modulo].modalInstance) estadoSessaoAssinatura[modulo].modalInstance.hide();
                 const modalEl = safeGet('modalAssinaturaQR');
-                if (modalEl) setTimeout(() => modalEl.remove(), 300);
+                if (modalEl?.dataset.modulo === modulo) setTimeout(() => modalEl.remove(), 300);
                 
                 mostrarToastConcluido(`✅ Assinatura capturada!`, 'success');
             } else if (data.sessao.status === 'cancelado') {
@@ -507,4 +528,10 @@ function limparEstadoSessaoAssinatura(modulo) {
         monitoramentoInterval: null,
         modalInstance: null
     };
+}
+
+function quemAssina(modulo) {
+    const doColetivo = window.alunoColetivo?.(modulo);
+    if (doColetivo) return doColetivo.nome;
+    return /aluno/i.test(modulo) ? ((modulo === 'editAluno' ? __atendimentoEmEdicao?.alunoNome : currentAluno?.nome) || 'Aluno') : 'Responsável';
 }

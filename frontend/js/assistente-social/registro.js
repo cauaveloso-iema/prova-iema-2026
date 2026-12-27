@@ -24,6 +24,7 @@ function mostrarFormRegistro() {
     limparAssinatura();
     
     limparEstadoSessaoAssinatura('assistenteSocial');
+    limparParticipantesCompleto();
     const checkAssinatura = safeGet('assistenteSocialNecessitaAssinatura');
     if (checkAssinatura) checkAssinatura.checked = false;
     const blocoInfo = safeGet('assistenteSocialBlocoAssinaturaInfo');
@@ -212,7 +213,7 @@ async function registrarOcorrencia() {
     const precisaAssinatura = safeGet('assistenteSocialNecessitaAssinatura')?.checked || false;
     const assinaturaQRCapturada = estadoSessaoAssinatura.assistenteSocial?.assinaturaCapturada || '';
     const assinaturaCanvas = obterAssinaturaBase64();
-    const assinaturaFinal = assinaturaQRCapturada || assinaturaCanvas;
+    const assinaturaFinal = assinaturaQRCapturada; // responsável (QR Code)
     
     if (precisaAssinatura && !assinaturaQRCapturada) {
         mostrarToastConcluido('⚠️ Aguardando assinatura! O responsável ainda não assinou o QR Code.', 'error', 5000);
@@ -220,6 +221,13 @@ async function registrarOcorrencia() {
         return;
     }
     
+    const pendentes = __participantesAtendimento.filter(x => x.precisaAssinatura && !x.assinaturaCapturada);
+    if (pendentes.length) {
+        mostrarToastConcluido('⚠️ Aguardando assinatura de: ' + pendentes.map(x => x.usuarioNome).join(', '), 'error', 5000);
+        reabrirModalAssinaturaParticipante(pendentes[0].id);
+        return;
+    }
+
     const btn = document.querySelector('#formRegistro .btn-primary-custom');
     if (btn) btn.disabled = true;
     
@@ -237,6 +245,8 @@ async function registrarOcorrencia() {
                 prioridade: safeGet('prioridade')?.value || 'normal',
                 detalhes: coletarDetalhes(),
                 assinaturaBase64: assinaturaFinal,
+                assinaturaAlunoBase64: assinaturaCanvas,
+                participantes: participantesParaEnvio(),
                 precisaAssinatura: precisaAssinatura
             })
         });
@@ -292,6 +302,7 @@ function limparTela() {
     document.querySelectorAll('.tipo-card').forEach(c => c.classList.remove('selected'));
     
     limparAssinatura();
+    limparParticipantesCompleto();
     
     const sessaoId = estadoSessaoAssinatura.assistenteSocial?.sessaoId;
     if (sessaoId) {
@@ -308,6 +319,13 @@ function limparTela() {
     if (checkAssinatura) checkAssinatura.checked = false;
     const blocoInfo = safeGet('assistenteSocialBlocoAssinaturaInfo');
     if (blocoInfo) { blocoInfo.style.display = 'none'; blocoInfo.innerHTML = ''; }
+
+    // esvazia o formulário: senão o salvamento ao sair/atualizar a página recria o rascunho
+    safeGet('descricao').value = '';
+    safeGet('observacoes').value = '';
+    safeGet('gravidade').value = 'media';
+    safeGet('prioridade').value = 'normal';
+    safeGet('camposEspecificos').innerHTML = '';
 
     // 🆕 Cancela o rascunho ao sair do formulário
     limparRascunho();

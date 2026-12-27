@@ -1285,6 +1285,7 @@ class Segunda2ChamadaPedagogico {
         }
 
         const precisaAssinatura = document.getElementById('segundaChamadaNecessitaAssinatura')?.checked || false;
+        if (precisaAssinatura && !est.assinaturaCapturada) await this.sincronizarAssinatura('segundaChamada');
         const assinaturaBase64 = est.assinaturaCapturada || '';
 
         if (precisaAssinatura && !assinaturaBase64) {
@@ -1513,7 +1514,8 @@ class Segunda2ChamadaPedagogico {
             responsavelTelefone: val('segundaChamadaResponsavelTelefone'),
             observacoes: val('segundaChamadaObservacoes'),
             precisaAssinatura: document.getElementById('segundaChamadaNecessitaAssinatura')?.checked || false,
-            assinaturaBase64: est.assinaturaCapturada || null
+            assinaturaBase64: est.assinaturaCapturada || null,
+            sessaoAssinaturaId: est.sessaoAssinaturaId || null
         };
     }
 
@@ -1728,6 +1730,19 @@ class Segunda2ChamadaPedagogico {
                     assinadaPorNome: 'Responsável',
                     assinadaEm: new Date(dados.salvoEm).toISOString()
                 });
+            } else if (dados.precisaAssinatura && dados.sessaoAssinaturaId) {
+                // o responsável pode ter assinado enquanto a página estava fechada
+                est.sessaoAssinaturaId = dados.sessaoAssinaturaId;
+                if (check) check.checked = true;
+                const situacao = await this.sincronizarAssinatura('segundaChamada');
+                if (situacao === 'expirada') {
+                    est.sessaoAssinaturaId = null;
+                    if (check) check.checked = false;
+                    this.showToast('O QR Code expirou. Marque "Necessita de assinatura" para gerar outro.', 'info');
+                } else if (situacao !== 'assinado') {
+                    this.iniciarMonitoramentoSessao('segundaChamada', dados.sessaoAssinaturaId);
+                    this.mostrarBlocoCompactoAssinatura();
+                }
             } else if (dados.precisaAssinatura) {
                 // A sessão/QR anterior não existe mais → precisa marcar de novo
                 if (check) check.checked = false;
@@ -2337,7 +2352,13 @@ class Segunda2ChamadaPedagogico {
 
     abrirModalAssinatura(modulo, urlAssinatura) {
         const antigo = document.getElementById('modalAssinaturaQR');
-        if (antigo) antigo.remove();
+        if (antigo) {
+            if (antigo.classList.contains('show')) {
+                bootstrap.Modal.getInstance(antigo)?.dispose();
+                document.querySelector('.modal-backdrop')?.remove();
+            }
+            antigo.remove();
+        }
 
         const qrUrl = this.estadoSegundaChamada.qrCodeDataUrl ||
             `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(urlAssinatura)}`;
@@ -2374,7 +2395,8 @@ class Segunda2ChamadaPedagogico {
                                     <img src="${qrUrl}"
                                         alt="QR Code para assinatura"
                                         style="width: 260px; height: 260px; display: block;"
-                                        id="qrCodeImage">
+                                        id="qrCodeImage"
+                                        onerror="this.alt='O QR Code não carregou. Use Assinar aqui mesmo ou Copiar link.'; this.style.height='auto'">
                                     <p style="margin: 12px 0 0; font-size: 13px; color: #64748b;">
                                         <i class="fas fa-mobile-alt"></i>
                                         Aponte a câmera do celular
@@ -2397,6 +2419,11 @@ class Segunda2ChamadaPedagogico {
                                             class="btn btn-sm btn-outline-secondary"
                                             style="border-radius: 10px; padding: 8px 16px; font-size: 13px;">
                                         <i class="fas fa-link"></i> Copiar link de assinatura
+                                    </button>
+                                    <button type="button" onclick="setorPedagogico.conferirAssinaturaAgora('${modulo}')"
+                                            class="btn btn-sm btn-outline-success"
+                                            style="border-radius: 10px; padding: 8px 16px; font-size: 13px;">
+                                        <i class="fas fa-sync"></i> Já assinou? Conferir
                                     </button>
                                 </div>
 
@@ -2568,8 +2595,9 @@ class Segunda2ChamadaPedagogico {
             wrapper.style.borderStyle = 'dashed';
         }
 
-        if (state.inicializado) return;
-        state.inicializado = true;
+        // cada vez que a janela abre o canvas é novo e precisa dos eventos
+        if (canvas.dataset.eventos) return;
+        canvas.dataset.eventos = '1';
 
         const getPos = (e) => {
             const rect = canvas.getBoundingClientRect();
@@ -2656,9 +2684,8 @@ class Segunda2ChamadaPedagogico {
             return;
         }
 
-        const sessaoId = this.estadoSegundaChamada.sessaoAssinaturaId;
-        if (!sessaoId) {
-            this.showToast('⚠️ Sessão não encontrada', 'error');
+        if (!this.estadoSegundaChamada.sessaoAssinaturaId && !await this.criarSessaoAssinatura(modulo)) {
+            this.showToast('❌ Sem conexão com o servidor. Tente confirmar de novo.', 'error');
             return;
         }
 
@@ -2671,16 +2698,24 @@ class Segunda2ChamadaPedagogico {
         try {
             const base64 = state.canvas.toDataURL('image/png');
 
-            const response = await fetch(`/api/sessoes-assinatura/${sessaoId}/assinar`, {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    assinaturaBase64: base64,
-                    assinanteNome: 'Responsável'
-                })
-            });
+            const enviar = async () => {
+                const response = await fetch(`/api/sessoes-assinatura/${this.estadoSegundaChamada.sessaoAssinaturaId}/assinar`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        assinaturaBase64: base64,
+                        assinanteNome: 'Responsável'
+                    })
+                });
+                return response.json();
+            };
 
-            const data = await response.json();
+            let data = await enviar();
+            if (!data.success) {
+                const situacao = await this.sincronizarAssinatura(modulo);
+                if (situacao === 'assinado') return; // já tinha sido assinada no celular
+                if (situacao === 'expirada' && await this.criarSessaoAssinatura(modulo)) data = await enviar();
+            }
             if (!data.success) throw new Error(data.error || 'Erro ao salvar');
 
             this.estadoSegundaChamada.assinaturaCapturada = base64;
@@ -2786,6 +2821,11 @@ class Segunda2ChamadaPedagogico {
                             style="border-radius: 8px;">
                         <i class="fas fa-qrcode"></i> Mostrar QR
                     </button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                            onclick="setorPedagogico.conferirAssinaturaAgora('segundaChamada')"
+                            style="border-radius: 8px;">
+                        <i class="fas fa-sync"></i> Já assinou? Conferir
+                    </button>
                 </div>
             </div>
         `;
@@ -2821,48 +2861,81 @@ class Segunda2ChamadaPedagogico {
 
         console.log('👀 Monitorando sessão:', sessaoId);
 
-        const intervalId = setInterval(async () => {
-            try {
-                const response = await fetch(`/api/sessoes-assinatura/${sessaoId}`, {
-                    headers: { 'Authorization': `Bearer ${this.token}` }
-                });
+        this.estadoSegundaChamada.monitoramentoInterval =
+            setInterval(() => this.sincronizarAssinatura(modulo), 3000);
 
-                if (!response.ok) {
-                    if (response.status === 404) {
-                        console.warn('Sessão expirou ou foi removida');
-                        this.pararMonitoramentoSessao(modulo);
-                    }
-                    return;
-                }
+        // ao voltar para a tela, confere na hora (o navegador atrasa abas em segundo plano)
+        if (!this._conferirAoVoltar) {
+            this._conferirAoVoltar = () => {
+                if (document.visibilityState === 'visible') this.sincronizarAssinatura('segundaChamada');
+            };
+            document.addEventListener('visibilitychange', this._conferirAoVoltar);
+            window.addEventListener('focus', this._conferirAoVoltar);
+            window.addEventListener('online', this._conferirAoVoltar);
+        }
+    }
 
-                const data = await response.json();
-                if (!data.success) return;
+    // Pergunta ao servidor como está a assinatura e atualiza a tela
+    async sincronizarAssinatura(modulo) {
+        const est = this.estadoSegundaChamada;
+        const sessaoId = est?.sessaoAssinaturaId;
+        if (est?.assinaturaCapturada) return 'assinado';
+        if (!sessaoId) return 'sem-sessao';
 
-                if (data.sessao.status === 'assinado') {
-                    console.log('✅ Assinatura capturada!');
+        try {
+            const response = await fetch(`/api/sessoes-assinatura/${sessaoId}`, {
+                cache: 'no-store', // resposta antiga do cache mostraria "não assinado"
+                headers: { 'Authorization': `Bearer ${this.token}` }
+            });
+            // a resposta pode chegar depois de trocar de aluno ou refazer
+            if (est.sessaoAssinaturaId !== sessaoId) return 'trocada';
+            if (response.status === 404 || response.status === 410) return 'expirada';
+            const data = await response.json();
+            if (est.sessaoAssinaturaId !== sessaoId) return 'trocada';
+            if (est.assinaturaCapturada) return 'assinado';
 
-                    this.estadoSegundaChamada.assinaturaCapturada = data.sessao.assinaturaBase64;
-                    this.atualizarStatusAssinado(modulo, data.sessao);
-                    this.pararMonitoramentoSessao(modulo);
-
-                    if (this.modalAssinaturaInstance) {
-                        this.modalAssinaturaInstance.hide();
-                    }
-                    const modalEl = document.getElementById('modalAssinaturaQR');
-                    if (modalEl) setTimeout(() => modalEl.remove(), 300);
-
-                    this.showToast(`✅ Assinatura capturada por ${data.sessao.assinadaPorNome}!`, 'success');
-
-                } else if (data.sessao.status === 'cancelado') {
-                    console.log('Sessão cancelada');
-                    this.pararMonitoramentoSessao(modulo);
-                }
-            } catch (e) {
-                console.warn('Erro no monitoramento:', e);
+            if (data.success && data.sessao.status === 'assinado' && data.sessao.assinaturaBase64) {
+                est.assinaturaCapturada = data.sessao.assinaturaBase64;
+                this.pararMonitoramentoSessao(modulo);
+                this.atualizarStatusAssinado(modulo, data.sessao);
+                if (this.modalAssinaturaInstance) this.modalAssinaturaInstance.hide();
+                const modalEl = document.getElementById('modalAssinaturaQR');
+                if (modalEl) setTimeout(() => modalEl.remove(), 300);
+                this.showToast(`✅ Assinatura capturada por ${data.sessao.assinadaPorNome || 'Responsável'}!`, 'success');
+                return 'assinado';
             }
-        }, 3000);
+            return data.success ? 'pendente' : 'erro';
+        } catch (e) {
+            console.warn('Erro ao conferir assinatura:', e);
+            return 'erro';
+        }
+    }
 
-        this.estadoSegundaChamada.monitoramentoInterval = intervalId;
+    async conferirAssinaturaAgora(modulo) {
+        const situacao = await this.sincronizarAssinatura(modulo);
+        if (situacao === 'pendente') this.showToast('Ainda não assinado.', 'info');
+        if (situacao === 'erro') this.showToast('Não consegui falar com o servidor. Verifique a internet.', 'warning');
+        if (situacao === 'expirada') {
+            this.showToast('O QR Code expirou. Gerei um novo, peça para assinar de novo.', 'warning');
+            await this.toggleNecessitaAssinatura(modulo);
+        }
+    }
+
+    // Cria uma sessão nova sem mexer na janela aberta
+    async criarSessaoAssinatura(modulo) {
+        const sessaoId = this.gerarUUID();
+        try {
+            const response = await fetch('/api/sessoes-assinatura', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.token}` },
+                body: JSON.stringify({ sessaoId, tipo: 'segunda_chamada', dadosAtendimento: this.montarSnapshotAtendimento(modulo) })
+            });
+            if (!(await response.json()).success) return false;
+            this.estadoSegundaChamada.sessaoAssinaturaId = sessaoId;
+            this.iniciarMonitoramentoSessao(modulo, sessaoId);
+            this.agendarSalvarRascunho2Chamada();
+            return true;
+        } catch (e) { return false; }
     }
 
     pararMonitoramentoSessao(modulo) {
@@ -3297,17 +3370,18 @@ class Segunda2ChamadaPedagogico {
         try {
             const base64 = this.telaCanvas.toDataURL('image/png');
 
+            // rota pública: o celular do responsável não está logado
             const response = await fetch(`/api/sessoes-assinatura/${this.sessaoAssinaturaModo}/assinar`, {
                 method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${this.token}`
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ assinaturaBase64: base64 })
             });
 
             const data = await response.json();
             if (!data.success) throw new Error(data.error || 'Erro ao salvar');
+
+            const conferencia = await (await fetch(`/api/sessoes-assinatura/${this.sessaoAssinaturaModo}`, { cache: 'no-store' })).json();
+            if (conferencia.sessao?.status !== 'assinado') throw new Error('A assinatura não foi gravada. Toque em Confirmar de novo.');
 
             document.getElementById('telaAssinaturaInfo').innerHTML = `
                 <div style="text-align: center; padding: 60px 20px;">
@@ -5375,4 +5449,113 @@ class Segunda2ChamadaPedagogico {
             window.setorPedagogico.__2chInstalado = true;
         }
     });
+})();
+
+// ============================================
+// RASCUNHO DA EDIÇÃO DA 2ª CHAMADA
+// Guarda no navegador o que ainda não foi salvo
+// (queda de internet, computador desligado, página fechada).
+// ============================================
+(function () {
+    const MODAL = 'modalEditar2Chamada';
+    const prefixo = () => {
+        let uid = 'anon';
+        try {
+            const u = JSON.parse(localStorage.getItem('user_data') || '{}');
+            uid = u.id || u._id || u.email || u.nome || 'anon';
+        } catch (e) {}
+        return `pedagogico_rascunho_edicao_2chamada_${uid}_`;
+    };
+    const setor = () => typeof setorPedagogico !== 'undefined' ? setorPedagogico : null;
+    let alterado = false; // só grava se a pessoa mexeu em algo
+
+    function gravar() {
+        const m = document.querySelector(`#${MODAL}.show`);
+        const id = m?.querySelector('#edit2ChamadaId')?.value;
+        if (!alterado || !id) return;
+        const campos = {};
+        m.querySelectorAll('input[id^="edit2Chamada"], select[id^="edit2Chamada"], textarea[id^="edit2Chamada"]')
+            .forEach(el => { if (!el.disabled && el.type !== 'hidden') campos[el.id] = el.value; });
+        try {
+            localStorage.setItem(prefixo() + id, JSON.stringify({
+                id, salvoEm: Date.now(),
+                nome: m.querySelector('.modal-body h5')?.textContent.trim() || '',
+                campos
+            }));
+        } catch (e) { console.warn('[rascunho da edição 2ª chamada]', e); }
+    }
+
+    function pendente() {
+        return Object.keys(localStorage).filter(k => k.startsWith(prefixo())).map(k => {
+            try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; }
+        }).filter(Boolean).sort((a, b) => b.salvoEm - a.salvoEm)[0];
+    }
+
+    async function continuar(d) {
+        await setor().abrirEditarSegundaChamada(d.id);
+        const m = document.getElementById(MODAL);
+        if (m?.querySelector('#edit2ChamadaId')?.value !== String(d.id)) {
+            setor().showToast('Não foi possível abrir a edição agora. O rascunho continua guardado.', 'warning');
+            return false;
+        }
+        Object.entries(d.campos).forEach(([id, v]) => {
+            const el = m.querySelector('#' + id);
+            if (el) el.value = v;
+        });
+        setor().toggleEdit2ChamadaOutros();
+        setor().toggleEdit2ChamadaTipoProvaOutros();
+        alterado = true;
+        setor().showToast('📝 Edição recuperada. Confira e clique em Salvar.', 'success');
+        return true;
+    }
+
+    function avisar(tentativas = 20) {
+        const d = pendente();
+        if (!d) return;
+        // o setor pedagógico pode demorar a ficar pronto
+        if (!setor()?.abrirEditarSegundaChamada) {
+            if (tentativas > 0) setTimeout(() => avisar(tentativas - 1), 500);
+            return;
+        }
+        const caixa = document.createElement('div');
+        caixa.id = 'bannerRascunhoEdicao2Chamada';
+        caixa.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;max-width:640px;margin:auto;z-index:1040;background:#1e293b;color:#fff;border-radius:12px;padding:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
+        caixa.innerHTML = `<div style="flex:1;min-width:200px;"><strong>Edição não salva em: 2ª Chamada</strong><div data-info style="font-size:13px;"></div></div>
+            <button type="button" class="btn btn-light btn-sm">Continuar edição</button>
+            <button type="button" class="btn btn-outline-light btn-sm">Descartar</button>`;
+        caixa.querySelector('[data-info]').textContent = `${d.nome} • ${new Date(d.salvoEm).toLocaleString('pt-BR')}`;
+        const [seguir, descartar] = caixa.querySelectorAll('button');
+        seguir.onclick = async () => {
+            seguir.disabled = true;
+            if (await continuar(d)) caixa.remove(); else seguir.disabled = false;
+        };
+        descartar.onclick = async () => {
+            if (!await window.confirm('Descartar as alterações não salvas?')) return;
+            localStorage.removeItem(prefixo() + d.id);
+            caixa.remove();
+        };
+        document.body.appendChild(caixa);
+    }
+
+    ['input', 'change'].forEach(tipo => document.addEventListener(tipo, e => {
+        if (!e.target.closest?.(`#${MODAL} .modal-body`)) return;
+        alterado = true;
+        setTimeout(gravar, 0);
+    }, true));
+    ['beforeunload', 'pagehide', 'offline'].forEach(tipo => window.addEventListener(tipo, gravar));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') gravar(); });
+
+    // fechar a janela (salvou ou cancelou) descarta o rascunho
+    document.addEventListener('hidden.bs.modal', e => {
+        if (e.target.id !== MODAL) return;
+        const id = e.target.querySelector('#edit2ChamadaId')?.value;
+        if (alterado && id) localStorage.removeItem(prefixo() + id);
+        alterado = false;
+    });
+
+    const iniciar = () => {
+        if (!new URLSearchParams(location.search).has('assinatura')) setTimeout(avisar, 1500);
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
+    else iniciar();
 })();

@@ -211,29 +211,46 @@ function inicializarAutocompleteAluno() {
     });
 }
 
+let __buscaDeAlunos = null;
+
 async function carregarAlunosParaRelatorio() {
     if (__alunosCarregados && __alunosParaRelatorio.length > 0) return;
+    if (__buscaDeAlunos) return __buscaDeAlunos; // já está carregando: aguarda a mesma busca
+
     const inputBusca = safeGet('buscaAlunoRelatorio');
     if (inputBusca) { inputBusca.placeholder = 'Carregando...'; inputBusca.disabled = true; }
-    try {
-        const turmasRes = await fetch('/api/assistente-social/turmas', { headers: { 'Authorization': `Bearer ${token}` } });
-        const turmasData = await turmasRes.json();
-        if (!turmasData.success || !Array.isArray(turmasData.turmas)) return;
-        const todos = [];
-        for (const turma of turmasData.turmas) {
-            try {
-                const res = await fetch(`/api/assistente-social/alunos-por-turma?turma=${encodeURIComponent(turma)}`, { headers: { 'Authorization': `Bearer ${token}` } });
-                const data = await res.json();
-                if (data.success && Array.isArray(data.alunos)) {
-                    data.alunos.forEach(a => todos.push({ id: a.id, nome: a.nome, matricula: a.matricula || '', turma: a.turma || turma, curso: a.curso || '' }));
-                }
-            } catch (e) {}
+    const headers = { 'Authorization': `Bearer ${token}` };
+
+    __buscaDeAlunos = (async () => {
+        try {
+            const turmasRes = await fetch('/api/assistente-social/turmas', { headers });
+            const turmasData = await turmasRes.json();
+            if (!turmasData.success || !Array.isArray(turmasData.turmas)) return;
+
+            const todos = [];
+            // 5 turmas por vez
+            for (let i = 0; i < turmasData.turmas.length; i += 5) {
+                await Promise.all(turmasData.turmas.slice(i, i + 5).map(async (turma) => {
+                    try {
+                        const res = await fetch(`/api/assistente-social/alunos-por-turma?turma=${encodeURIComponent(turma)}`, { headers });
+                        const data = await res.json();
+                        if (data.success && Array.isArray(data.alunos)) {
+                            data.alunos.forEach(a => todos.push({ id: a.id, nome: a.nome, matricula: a.matricula || '', turma: a.turma || turma, curso: a.curso || '' }));
+                        }
+                    } catch (e) {}
+                }));
+            }
+            todos.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
+            __alunosParaRelatorio = todos;
+            __alunosCarregados = true;
+        } catch (error) {
+            console.error('Erro ao carregar alunos:', error);
+        } finally {
+            __buscaDeAlunos = null;
+            if (inputBusca) { inputBusca.placeholder = 'Digite o nome...'; inputBusca.disabled = false; }
         }
-        todos.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
-        __alunosParaRelatorio = todos;
-        __alunosCarregados = true;
-        if (inputBusca) { inputBusca.placeholder = 'Digite o nome...'; inputBusca.disabled = false; }
-    } catch (error) { if (inputBusca) { inputBusca.placeholder = 'Erro'; inputBusca.disabled = false; } }
+    })();
+    return __buscaDeAlunos;
 }
 
 function filtrarAlunosAutocomplete(termo) {
@@ -401,7 +418,7 @@ function exibirRelatorio(data, tipo) {
                     </table></div>
                 </div></div>`;
         }
-    } catch (error) { container.innerHTML = `<div class="mostrarToastConcluido mostrarToastConcluido-danger">Erro ao exibir</div>`; }
+    } catch (error) { container.innerHTML = `<div class="alert alert-danger">Erro ao exibir</div>`; }
 }
 
 function exportarCSV() {
@@ -477,10 +494,6 @@ function gerarHTMLRelatorioAS(data) {
     const carimbo = '/icons/assinatura_assistente_social.ico';
     const dataGeracao = new Date().toLocaleString('pt-BR');
     
-    let assinaturaDigital = null;
-    const lista = data.registros || data.atendimentos || [];
-    const comAssinatura = lista.find(a => a.temAssinatura && a.assinaturaBase64);
-    if (comAssinatura) assinaturaDigital = comAssinatura.assinaturaBase64;
     
     let titulo = 'Relatório de Atendimentos - Assistente Social';
     let subtitulo = '';
@@ -529,7 +542,7 @@ function gerarHTMLRelatorioAS(data) {
         <div class="header"><img src="${logoIema}" alt="IEMA" onerror="this.style.display='none'"><h1>IEMA Pleno: São Luís - Centro</h1><p>Sistema de Atendimentos — Assistente Social</p></div>
         <div class="titulo">🤝 ${titulo}</div>${subtitulo ? `<div class="subtitulo">${escapeHTML(subtitulo)}</div>` : ''}
         ${statsHTML}${tabelaHTML}
-        <div class="assinaturas"><div class="assinatura"><div class="assinatura-container-relatorio">${assinaturaDigital ? `<img class="assinatura-img" src="${assinaturaDigital}" alt="Assinatura">` : ''}<img class="carimbo-overlay" src="${carimbo}" alt="Carimbo" onerror="this.style.display='none'"></div><div class="assinatura-linha">Assinatura do Responsável / Assistente Social</div></div></div>
+        <div class="assinaturas"><div class="assinatura"><div class="assinatura-container-relatorio"><img class="carimbo-overlay" src="${carimbo}" alt="Carimbo" onerror="this.style.display='none'"></div><div class="assinatura-linha">Assinatura do Responsável / Assistente Social</div></div></div>
         <div class="registro-info">Relatório gerado em <strong>${dataGeracao}</strong></div>
         <div class="footer"><p>Documento gerado automaticamente pelo EducaPleno</p><p>Setor: Assistente Social</p></div>
     </body></html>`;

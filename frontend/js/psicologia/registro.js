@@ -20,7 +20,9 @@ function mostrarFormRegistro() {
     safeGet('prioridade').value = 'normal';
     safeSetHTML('camposEspecificos', '');
     
-    const check = safeGet('assistenteSocialNecessitaAssinatura');
+    window.assinaturaAlunoPsi?.limpar(); // não leva a assinatura de um aluno para o próximo
+
+    const check = safeGet('psicologiaNecessitaAssinatura');
     if (check) check.checked = false;
     
     const sessaoId = estadoSessaoAssinatura.psicologia.sessaoId;
@@ -30,11 +32,13 @@ function mostrarFormRegistro() {
     estadoSessaoAssinatura.psicologia.assinaturaCapturada = null;
     estadoSessaoAssinatura.psicologia.qrCodeDataUrl = null;
     
-    const bloco = safeGet('assistenteSocialBlocoAssinaturaInfo');
+    const bloco = safeGet('psicologiaBlocoAssinaturaInfo');
     if (bloco) { bloco.style.display = 'none'; bloco.innerHTML = ''; }
     
-    const modalEl = safeGet('modalQRCodeAssinatura');
+    const modalEl = safeGet('modalAssinaturaQR');
     if (modalEl) { const modal = bootstrap.Modal.getInstance(modalEl); if (modal) modal.hide(); setTimeout(() => modalEl.remove(), 300); }
+
+    limparParticipantesCompleto();
 }
 
 function selecionarTipo(tipo) {
@@ -90,22 +94,27 @@ function coletarDetalhes() {
 }
 
 async function registrarOcorrencia() {
-    if (await aplicarBloqueioAnoRegistro()) return; // ano letivo somente consulta
+    if (await aplicarBloqueioAnoRegistro()) return; // ano letivo somente consulta (vale também para o coletivo)
+    if (safeGet('psicologiaAtendimentoColetivo')?.checked) return registrarOcorrenciaColetivo();
     if (__tiposSelecionados.length === 0) { mostrarToastConcluido('Selecione pelo menos um tipo de tarefa', 'error'); return; }
     const descricao = (safeGet('descricao')?.value || '').trim();
     if (!descricao) { mostrarToastConcluido('Descreva o ocorrido', 'error'); return; }
     if (!currentAluno || !currentAluno.id) { mostrarToastConcluido('Nenhum aluno selecionado', 'error'); return; }
-    const precisaAssinatura = !!safeGet('assistenteSocialNecessitaAssinatura')?.checked;
+    const precisaAssinatura = !!safeGet('psicologiaNecessitaAssinatura')?.checked;
     const assinaturaBase64 = estadoSessaoAssinatura.psicologia?.assinaturaCapturada || '';
     if (precisaAssinatura && !assinaturaBase64) { mostrarToastConcluido('⚠️ Aguardando assinatura!', 'warning', 5000); reabrirModalAssinaturaQR(); return; }
+    const pendente = __participantesAtendimento.find(p => p.precisaAssinatura && !p.assinaturaCapturada);
+    if (pendente) { mostrarToastConcluido(`⚠️ Aguardando assinatura de ${pendente.usuarioNome}`, 'warning', 5000); reabrirModalAssinaturaParticipante(pendente.id); return; }
+    if (window.assinaturaAlunoPsi?.falta()) { mostrarToastConcluido('⚠️ Falta a assinatura do aluno', 'warning'); window.assinaturaAlunoPsi.abrir(); return; }
     const btn = document.querySelector('#formRegistro .btn-primary-custom');
     if (btn) btn.disabled = true;
     try {
-        const response = await fetch('/api/psicologia/registrar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, body: JSON.stringify({ alunoId: currentAluno.id, tiposTarefa: __tiposSelecionados, tipoTarefa: __tiposSelecionados[0], descricao, observacoes: safeGet('observacoes')?.value || '', gravidade: safeGet('gravidade')?.value || 'media', prioridade: safeGet('prioridade')?.value || 'normal', detalhes: coletarDetalhes(), precisaAssinatura: precisaAssinatura }) });
+        const response = await fetch('/api/psicologia/registrar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, body: JSON.stringify({ assinaturaAlunoBase64: window.assinaturaAlunoPsi?.obter() || '', participantes: participantesParaEnvio(), alunoId: currentAluno.id, tiposTarefa: __tiposSelecionados, tipoTarefa: __tiposSelecionados[0], descricao, observacoes: safeGet('observacoes')?.value || '', gravidade: safeGet('gravidade')?.value || 'media', prioridade: safeGet('prioridade')?.value || 'normal', detalhes: coletarDetalhes(), precisaAssinatura: precisaAssinatura }) });
         const data = await response.json();
         if (data.success) {
             // 🆕 Rascunho consumido com sucesso → apaga
             limparRascunho();
+            encerrarSessoesParticipantes();
 
             if (assinaturaBase64 && data.atendimento?.id) {
                 try { await fetch('/api/psicologia/aplicar-assinatura', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, body: JSON.stringify({ atendimentoId: data.atendimento.id, sessaoId: estadoSessaoAssinatura.psicologia.sessaoId }) }); } catch (e) {}
@@ -114,7 +123,7 @@ async function registrarOcorrencia() {
             if (sessaoId) fetch(`/api/sessoes-assinatura/${sessaoId}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } }).catch(e => {});
             pararPollingAssinatura(); fecharModalAssinaturaQR();
             estadoSessaoAssinatura.psicologia.sessaoId = null; estadoSessaoAssinatura.psicologia.assinaturaCapturada = null; estadoSessaoAssinatura.psicologia.qrCodeDataUrl = null;
-            const bloco = safeGet('assistenteSocialBlocoAssinaturaInfo'); if (bloco) bloco.style.display = 'none';
+            const bloco = safeGet('psicologiaBlocoAssinaturaInfo'); if (bloco) bloco.style.display = 'none';
             mostrarToastConcluido(`✅ ${data.message}`, 'success');
             finalizarAposSucesso();
         } else mostrarToastConcluido('❌ ' + (data.error || 'Erro ao registrar'), 'error');
@@ -129,6 +138,10 @@ function finalizarAposSucesso() {
 }
 
 function limparTela() {
+    const coletivo = safeGet('psicologiaAtendimentoColetivo');
+    if (coletivo?.checked) { coletivo.checked = false; toggleAtendimentoColetivo(); }
+    limparParticipantesCompleto();
+    window.assinaturaAlunoPsi?.limpar();
     safeGet('alunoInfo').style.display = 'none';
     safeGet('formRegistro').style.display = 'none';
     currentAluno = null; currentAtendimento = null;
@@ -139,9 +152,32 @@ function limparTela() {
     if (sessaoId) fetch(`/api/sessoes-assinatura/${sessaoId}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } }).catch(e => {});
     pararPollingAssinatura();
     estadoSessaoAssinatura.psicologia.sessaoId = null; estadoSessaoAssinatura.psicologia.assinaturaCapturada = null; estadoSessaoAssinatura.psicologia.qrCodeDataUrl = null;
-    const check = safeGet('assistenteSocialNecessitaAssinatura'); if (check) check.checked = false;
-    const bloco = safeGet('assistenteSocialBlocoAssinaturaInfo'); if (bloco) { bloco.style.display = 'none'; bloco.innerHTML = ''; }
+    const check = safeGet('psicologiaNecessitaAssinatura'); if (check) check.checked = false;
+    const bloco = safeGet('psicologiaBlocoAssinaturaInfo'); if (bloco) { bloco.style.display = 'none'; bloco.innerHTML = ''; }
+
+    // esvazia o formulário: senão o salvamento ao sair da página recria o rascunho
+    safeGet('descricao').value = '';
+    safeGet('observacoes').value = '';
+    safeGet('gravidade').value = 'media';
+    safeGet('prioridade').value = 'normal';
+    safeSetHTML('camposEspecificos', '');
 
     // 🆕 Cancela o rascunho ao sair do formulário
     limparRascunho();
+}
+
+function participantesParaEnvio() {
+    return __participantesAtendimento.map(p => ({
+        usuarioId: p.usuarioId, usuarioNome: p.usuarioNome, usuarioMatricula: p.usuarioMatricula,
+        usuarioFoto: p.usuarioFoto, tipo: p.tipo, tipoLabel: p.tipoLabel,
+        turma: p.usuarioTurma || null, eixo: p.usuarioEixo || null, filtroValor: p.filtroValor,
+        precisaAssinatura: p.precisaAssinatura, assinaturaBase64: p.assinaturaCapturada || null, sessaoId: p.sessaoId
+    }));
+}
+
+function encerrarSessoesParticipantes() {
+    for (const p of __participantesAtendimento) {
+        if (p.monitoramentoInterval) clearInterval(p.monitoramentoInterval);
+        if (p.sessaoId) fetch(`/api/sessoes-assinatura/${p.sessaoId}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } }).catch(() => {});
+    }
 }

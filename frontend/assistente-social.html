@@ -31,6 +31,17 @@
 
     <link rel="stylesheet" href="css/assistente-social.css">
     <script src="js/dialog-helper.js"></script>
+<style>
+.participante-card{position:relative;border:1px solid #e2e8f0;border-radius:12px;padding:12px 48px 12px 12px;margin-bottom:10px;background:#fff}
+.participante-header{display:flex;align-items:center;gap:10px}
+.btn-remover-participante{position:absolute;top:12px;right:12px;width:28px;height:28px;border:0;border-radius:50%;background:#fee2e2;color:#dc2626}
+.participante-status-assinatura{margin-top:8px;padding:8px 10px;border-radius:8px;font-size:13px}
+.participante-status-assinatura.aguardando{background:#fef3c7;color:#92400e}
+.participante-status-assinatura.assinado{background:#f0fdf4;color:#065f46}
+.participante-card .form-check{margin-top:8px}
+.checkbox-participantes,#formNovoParticipante{border:1px solid #e2e8f0;border-radius:12px;padding:14px;background:#f8fafc}
+#formNovoParticipante{margin:10px 0}
+</style>
 </head>
 <body>
     <div class="container">
@@ -389,7 +400,62 @@
                                           placeholder="Informações complementares..."></textarea>
                             </div>
 
-                            <div class="assinatura-qr-wrapper">
+                            <div class="checkbox-assinatura-box checkbox-participantes mb-3">
+                                <div class="form-check d-flex align-items-start">
+                                    <input class="form-check-input" type="checkbox" id="supervisaoMaisParticipantes" onchange="toggleMaisParticipantes()">
+                                    <label class="form-check-label fw-bold label-participantes" for="supervisaoMaisParticipantes">
+                                        <i class="fas fa-users"></i> Mais pessoas participaram do atendimento?
+                                    </label>
+                                </div>
+                                <small class="text-muted d-block mt-2 ms-4">
+                                    <i class="fas fa-info-circle"></i> Marque para adicionar outros profissionais, alunos ou responsáveis que participaram.
+                                </small>
+                            </div>
+
+                            <!-- Container de Participantes -->
+                            <div id="containerParticipantes" style="display: none;">
+                                <div class="participantes-container">
+                                    <h6 class="titulo-participantes"><i class="fas fa-user-plus"></i> Participantes do Atendimento</h6>
+                                    <div id="listaParticipantesAdicionados"></div>
+                                    <div id="formNovoParticipante" class="form-novo-participante">
+                                        <h6 class="titulo-add-participante"><i class="fas fa-plus-circle"></i> Adicionar Participante</h6>
+                                        <div class="row g-2 mb-2">
+                                            <div class="col-md-6">
+                                                <label class="form-label label-participante">Perfil <span class="text-danger">*</span></label>
+                                                <div class="input-group input-group-sm">
+                                                    <select id="participantePerfil" class="form-select form-select-sm" onchange="carregarUsuariosPorPerfil()">
+                                                        <option value="">Selecione o perfil...</option>
+                                                    </select>
+                                                    <button type="button" class="btn btn-refresh-perfis" onclick="recarregarPerfisParticipantes(event)" title="Recarregar lista de perfis"><i class="fas fa-sync-alt"></i></button>
+                                                </div>
+                                            </div>
+                                            <div class="col-md-6">
+                                                <label class="form-label label-participante">Usuário <span class="text-danger">*</span></label>
+                                                <select id="participanteUsuario" class="form-select form-select-sm" onchange="onParticipanteUsuarioChange()" disabled>
+                                                    <option value="">Selecione o perfil primeiro...</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div class="row g-2 mb-2" id="rowParticipanteFiltro" style="display: none;">
+                                            <div class="col-md-6">
+                                                <label class="form-label label-participante" id="labelParticipanteFiltro">Turma</label>
+                                                <select id="participanteFiltro" class="form-select form-select-sm"><option value="">Selecione...</option></select>
+                                            </div>
+                                            <div class="col-md-6 d-flex align-items-end">
+                                                <button type="button" class="btn btn-success btn-sm w-100 btn-add-participante" onclick="adicionarParticipante()"><i class="fas fa-plus"></i> Adicionar</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+
+<div class="assinatura-qr-wrapper">
+<div class="form-check p-3 mb-2" style="background:#f8fafc;border-radius:10px;border:2px solid #e2e8f0;">
+    <input class="form-check-input ms-0 me-2" type="checkbox" id="alunoNecessitaAssinatura" onchange="assistenteSocial.toggleNecessitaAssinatura('aluno')">
+    <label for="alunoNecessitaAssinatura" style="cursor:pointer;"><strong><i class="fas fa-user-graduate"></i> Gerar QR Code para o aluno assinar no celular</strong></label>
+    <div id="alunoBlocoAssinaturaInfo" style="display:none;"></div>
+</div>
                                 <div class="form-check p-3" style="background: #f8fafc; border-radius: 10px; border: 2px solid #e2e8f0;">
                                     <input class="form-check-input" type="checkbox" 
                                         id="assistenteSocialNecessitaAssinatura" 
@@ -876,14 +942,20 @@
     <script src="js/assistente-social/acoes.js" defer></script>
     <script src="js/assistente-social/edicao.js" defer></script>
     <script src="js/assistente-social/detalhe.js" defer></script>
+    <script src="js/assistente-social/edicao-participantes.js" defer></script>
     <script src="js/assistente-social/concluidos.js" defer></script>
     <script src="js/assistente-social/dashboard.js" defer></script>
     <script src="js/assistente-social/relatorios.js" defer></script>
+    <script src="js/assistente-social/participantes-estado.js" defer></script>
+    <script src="js/assistente-social/participantes.js" defer></script>
+    <script src="js/assistente-social/assinatura-participante.js" defer></script>
     <script src="js/assistente-social/assinatura-qr.js" defer></script>
+    <script src="js/assistente-social/assinatura-aluno.js" defer></script>
     <script src="js/assistente-social/assinatura-remota.js" defer></script>
+    <script src="js/assistente-social/coletivo.js" defer></script>
     <script src="js/acompanhamento-compartilhado.js"></script>
     <script src="/js/onesignal-vinculo.js" defer></script>
-    <script src="js/assistente-social/assistente-social.js"></script>
+    <script src="js/assistente-social/assistente-social.js" defer></script>
     <script>
         (function() {
             if (window.innerWidth > 768) return;

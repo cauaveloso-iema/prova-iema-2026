@@ -449,7 +449,8 @@ function exibirAluno(data) {
         } else histDiv.innerHTML = '';
     }
     safeGet('alunoInfo').style.display = 'block';
-    safeGet('alunoInfo').scrollIntoView({ behavior: 'smooth' });
+    // desce até o formulário de registro (e não só até o nome do aluno)
+    setTimeout(() => (safeGet('formRegistro') || safeGet('alunoInfo'))?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
 }
 
 function mostrarFormRegistro() {
@@ -470,6 +471,8 @@ function mostrarFormRegistro() {
     safeGet('gravidade').value = 'media';
     safeGet('prioridade').value = 'normal';
     safeSetHTML('camposEspecificos', '');
+
+    window.assinaturaAlunoSup?.limpar(); // não leva a assinatura de um aluno para o próximo
 
     const check = safeGet('supervisaoNecessitaAssinatura');
     if (check) check.checked = false;

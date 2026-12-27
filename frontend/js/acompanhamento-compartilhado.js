@@ -50,7 +50,34 @@
         }
     }
 
-    async function carregarAcompanhamento(forcarAtualizacao = false) {
+    // Trava contra cliques repetidos: só existe UMA busca por vez
+    let buscaEmAndamento = null;
+
+    function bloquearBotoesFiltro(bloquear) {
+        document.querySelectorAll('[onclick*="carregarAcompanhamento"], [onclick*="limparFiltrosAcompanhamento"]').forEach(botao => {
+            botao.disabled = bloquear;
+            if (!(botao.getAttribute('onclick') || '').includes('carregarAcompanhamento')) return;
+            if (bloquear && !botao.dataset.textoOriginal) {
+                botao.dataset.textoOriginal = botao.innerHTML;
+                botao.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Filtrando...';
+            } else if (!bloquear && botao.dataset.textoOriginal) {
+                botao.innerHTML = botao.dataset.textoOriginal;
+                delete botao.dataset.textoOriginal;
+            }
+        });
+    }
+
+    function carregarAcompanhamento(forcarAtualizacao = false) {
+        if (buscaEmAndamento) return buscaEmAndamento; // ignora o clique enquanto carrega
+        bloquearBotoesFiltro(true);
+        buscaEmAndamento = buscarAcompanhamento(forcarAtualizacao).finally(() => {
+            buscaEmAndamento = null;
+            bloquearBotoesFiltro(false);
+        });
+        return buscaEmAndamento;
+    }
+
+    async function buscarAcompanhamento(forcarAtualizacao) {
         const container = document.getElementById('acompListaAlunos');
         if (!container) return;
 
@@ -65,7 +92,10 @@
             return;
         }
 
-        container.innerHTML = `
+        // dados antigos aparecem na hora, enquanto os novos chegam
+        if (!forcarAtualizacao && window.__acompanhamentoCache) {
+            renderizarListaAcompanhamentoCompartilhado(window.__acompanhamentoCache.dados.alunos);
+        } else container.innerHTML = `
             <div class="text-center py-5">
                 <div class="spinner-border text-primary" role="status" style="width: 3rem; height: 3rem;"></div>
                 <p class="text-muted mt-3 mb-1"><strong>Carregando acompanhamento...</strong></p>
@@ -418,4 +448,12 @@
     }
 
     inicializar();
+
+    // ⏳ Pré-carrega em segundo plano, quando o navegador estiver livre
+    setTimeout(() => {
+        if (!localStorage.getItem('auth_token') || navigator.connection?.saveData) return;
+        (window.requestIdleCallback || (f => f()))(() => {
+            if (!window.__acompanhamentoCache) carregarAcompanhamento();
+        });
+    }, 1500);
 })();

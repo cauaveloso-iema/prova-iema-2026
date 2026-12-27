@@ -37,6 +37,33 @@ const RemarcacaoSchema = new mongoose.Schema({
   toObject: { getters: true }
 });
 
+const ParticipanteSchema = new mongoose.Schema({
+  usuarioId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  usuarioNome: { type: String, required: true },
+  usuarioMatricula: { type: String, default: null },
+  usuarioFoto: { type: String, default: null },
+  tipo: { type: String, required: true },
+  tipoLabel: { type: String, required: true },
+  turma: { type: String, default: null },
+  eixo: { type: String, default: null },
+  filtroValor: { type: String, default: '' },
+  precisaAssinatura: { type: Boolean, default: false },
+  assinaturaBase64: { 
+    type: String, 
+    default: '',
+    set: criptografar,
+    get: descriptografar
+  },
+  temAssinatura: { type: Boolean, default: false },
+  assinadaEm: { type: Date, default: null },
+  assinadaPorNome: { type: String, default: null },
+  sessaoAssinaturaId: { type: String, default: null }
+}, {
+  _id: true,
+  toJSON: { getters: true },
+  toObject: { getters: true }
+});
+
 // ============================================
 // 🆕 SUB-SCHEMA: DETALHES (corrige criptografia dupla)
 // ============================================
@@ -160,6 +187,8 @@ const AtendimentoAssistenteSocialSchema = new mongoose.Schema({
       type: String, default: '',
       set: criptografar, get: descriptografar
     },
+    participantes: { type: [ParticipanteSchema], default: [] },
+    assinaturaAlunoBase64: { type: String, default: '', set: criptografar, get: descriptografar },
     temAssinatura: { type: Boolean, default: false, index: true },
     statusAssinatura: {
       type: String,

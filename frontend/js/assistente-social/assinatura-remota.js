@@ -52,7 +52,7 @@ async function mostrarTelaAssinatura(sessaoId) {
         const data = await response.json();
         
         if (!data.success) {
-            safeGet('telaAssinaturaInfo').innerHTML = `<div style="text-align: center; padding: 30px 20px;"><i class="fas fa-exclamation-triangle" style="font-size: 40px; color: #ef4444; margin-bottom: 10px; display: block;"></i><h3 style="color: #ef4444; margin: 0 0 8px; font-size: 18px;">Sessão inválida ou expirada</h3><p style="color: #64748b; margin: 0; font-size: 14px;">${data.error || 'Esta sessão de assinatura não existe mais ou expirou (30 min).'}</p></div>`;
+            safeGet('telaAssinaturaInfo').innerHTML = `<div style="text-align: center; padding: 30px 20px;"><i class="fas fa-exclamation-triangle" style="font-size: 40px; color: #ef4444; margin-bottom: 10px; display: block;"></i><h3 style="color: #ef4444; margin: 0 0 8px; font-size: 18px;">Sessão inválida ou expirada</h3><p style="color: #64748b; margin: 0; font-size: 14px;">${escapeHTML(data.error || 'Esta sessão de assinatura não existe mais ou expirou (30 min).')}</p></div>`;
             return;
         }
         
@@ -74,9 +74,10 @@ async function mostrarTelaAssinatura(sessaoId) {
                 <p style="margin: 0; color: #64748b; font-size: 12px;">Confirme os dados e assine abaixo</p>
             </div>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                ${d.participanteNome ? `<div style="grid-column: 1 / -1;"><span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block; margin-bottom: 2px;">Quem assina</span><span style="font-size: 13px; color: #1e293b; font-weight: 500;">${escapeHTML(d.participanteNome)}${d.participanteTipo ? ` (${escapeHTML(d.participanteTipo)})` : ''}</span></div>` : ''}
                 <div><span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block; margin-bottom: 2px;">Aluno</span><span style="font-size: 13px; color: #1e293b; font-weight: 500;">${escapeHTML(d.alunoNome || '-')}</span></div>
                 <div><span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block; margin-bottom: 2px;">Turma</span><span style="font-size: 13px; color: #1e293b; font-weight: 500;">${escapeHTML(d.alunoTurma || '-')}</span></div>
-                <div><span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block; margin-bottom: 2px;">Motivo</span><span style="font-size: 13px; color: #1e293b; font-weight: 500;">${escapeHTML(d.motivoLabel || '-')}</span></div>
+                <div><span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block; margin-bottom: 2px;">Motivo</span><span style="font-size: 13px; color: #1e293b; font-weight: 500;">${escapeHTML(d.motivoLabel || d.tipoTarefaLabel || '-')}</span></div>
                 <div><span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block; margin-bottom: 2px;">Gravidade</span><span style="font-size: 13px; color: #1e293b; font-weight: 500;">${escapeHTML((d.gravidade || 'media').toUpperCase())}</span></div>
                 ${d.descricao ? `<div style="grid-column: 1 / -1;"><span style="font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 700; display: block; margin-bottom: 2px;">Descrição</span><span style="font-size: 12px; color: #1e293b;">${escapeHTML(d.descricao.substring(0, 150))}${d.descricao.length > 150 ? '...' : ''}</span></div>` : ''}
             </div>`;
@@ -237,10 +238,11 @@ async function salvarAssinaturaTela() {
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Salvando...'; }
     
     try {
-        const base64 = telaCanvas.toDataURL('image/png');
+        // reduzida para no máximo 600px (evita o erro 413 ao salvar o atendimento)
+        const base64 = exportarAssinaturaCompacta(telaCanvas);
         const response = await fetch(`/api/sessoes-assinatura/${sessaoAssinaturaModo}/assinar`, {
             method: 'PUT', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ assinaturaBase64: base64, assinanteNome: 'Responsável' })
+            body: JSON.stringify({ assinaturaBase64: base64, assinanteNome: sessaoAssinaturaAtual?.dadosAtendimento?.participanteNome || sessaoAssinaturaAtual?.dadosAtendimento?.assinanteNome || 'Responsável' })
         });
         
         const data = await response.json();

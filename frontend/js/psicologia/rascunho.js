@@ -10,7 +10,7 @@ function coletarDadosRascunho() {
     const observacoes = safeGet('observacoes')?.value || '';
     const gravidade   = safeGet('gravidade')?.value || 'media';
     const prioridade  = safeGet('prioridade')?.value || 'normal';
-    const precisaAssinatura = safeGet('assistenteSocialNecessitaAssinatura')?.checked || false;
+    const precisaAssinatura = safeGet('psicologiaNecessitaAssinatura')?.checked || false;
 
     const detalhes = {};
     document.querySelectorAll('#camposEspecificos [data-detalhe-key]').forEach(el => {
@@ -39,20 +39,19 @@ function coletarDadosRascunho() {
         salvoEm: Date.now(),
         aluno, tipos, descricao, observacoes,
         gravidade, prioridade, precisaAssinatura,
-        detalhes, assinaturaBase64, assinaturaOrigem
+        detalhes, assinaturaBase64, assinaturaOrigem,
+        participantes: __participantesAtendimento.map(({ monitoramentoInterval, qrCodeDataUrl, ...p }) => p)
     };
 }
 
 function salvarRascunhoAgora() {
     if (__rascunhoRestaurando) return;
+    if (document.querySelector('#modalEditarAtendimento.show')) return; // tela de edição não é rascunho
+    if (safeGet('psicologiaAtendimentoColetivo')?.checked) return; // coletivo não gera rascunho
     try {
         const dados = coletarDadosRascunho();
-        const temConteudo = dados.aluno || dados.tipos.length > 0 || dados.descricao.trim() !== '';
-        if (!temConteudo) {
-            localStorage.removeItem(RASCUNHO_KEY);
-            atualizarIndicadorRascunho(false);
-            return;
-        }
+        // sem aluno não há o que restaurar (e um rascunho já salvo é preservado)
+        if (!dados.aluno) return;
         localStorage.setItem(RASCUNHO_KEY, JSON.stringify(dados));
         atualizarIndicadorRascunho(true, dados.salvoEm);
     } catch (e) { console.warn('[RASCUNHO PSICO]', e); }
@@ -77,6 +76,7 @@ function obterRascunho() {
         if (!raw) return null;
         const d = JSON.parse(raw);
         if (!d || d.versao !== RASCUNHO_VERSAO) return null;
+        if (!d.aluno?.id) { localStorage.removeItem(RASCUNHO_KEY); return null; }
         return d;
     } catch (e) { return null; }
 }
@@ -232,8 +232,8 @@ async function restaurarRascunho() {
         if (safeGet('observacoes')) safeGet('observacoes').value = dados.observacoes || '';
         if (safeGet('gravidade'))   safeGet('gravidade').value   = dados.gravidade || 'media';
         if (safeGet('prioridade'))  safeGet('prioridade').value  = dados.prioridade || 'normal';
-        if (safeGet('assistenteSocialNecessitaAssinatura'))
-            safeGet('assistenteSocialNecessitaAssinatura').checked = !!dados.precisaAssinatura;
+        if (safeGet('psicologiaNecessitaAssinatura'))
+            safeGet('psicologiaNecessitaAssinatura').checked = !!dados.precisaAssinatura;
 
         // 5) Detalhes dinâmicos
         if (dados.detalhes && typeof dados.detalhes === 'object') {
@@ -250,13 +250,23 @@ async function restaurarRascunho() {
             if (estadoSessaoAssinatura.psicologia) {
                 estadoSessaoAssinatura.psicologia.assinaturaCapturada = dados.assinaturaBase64;
             }
-            const blocoInfo = safeGet('assistenteSocialBlocoAssinaturaInfo');
+            const blocoInfo = safeGet('psicologiaBlocoAssinaturaInfo');
             if (blocoInfo) {
                 blocoInfo.style.display = 'block';
                 blocoInfo.innerHTML = `<div class="alert alert-success" style="border-radius:10px;font-size:13px;">
                     <i class="fas fa-check-circle"></i> Assinatura do responsável já capturada (QR Code).
                 </div>`;
             }
+        }
+
+        // 7) Participantes (quem ainda não tinha assinado precisa gerar um novo QR)
+        if (dados.participantes?.length) {
+            __participantesAtendimento = dados.participantes.map(p => p.assinaturaCapturada ? p
+                : { ...p, precisaAssinatura: false, sessaoId: null });
+            safeGet('psicologiaMaisParticipantes').checked = true;
+            safeGet('containerParticipantes').style.display = 'block';
+            carregarPerfisParticipantes();
+            renderizarParticipantesAdicionados();
         }
 
         atualizarIndicadorRascunho(true, dados.salvoEm);
@@ -274,3 +284,164 @@ async function restaurarRascunho() {
         agendarSalvarRascunho();
     }
 }
+
+// ============================================
+// Editar um atendimento NÃO pode mexer no registro em andamento:
+// guarda tipos e participantes do formulário e devolve ao fechar a edição.
+// ============================================
+document.addEventListener('DOMContentLoaded', () => {
+    const abrirOriginal = window.abrirEditarAtendimento;
+    if (typeof abrirOriginal !== 'function') return;
+    let guardado = null;
+    const caixa = () => document.querySelector('input[onchange="toggleMaisParticipantes()"]');
+
+    window.abrirEditarAtendimento = function (...args) {
+        if (!document.querySelector('#modalEditarAtendimento.show')) {
+            guardado = {
+                tipos: [...__tiposSelecionados],
+                participantes: typeof __participantesAtendimento !== 'undefined' ? __participantesAtendimento : null,
+                marcado: !!caixa()?.checked
+            };
+        }
+        return abrirOriginal.apply(this, args);
+    };
+
+    document.addEventListener('hidden.bs.modal', e => {
+        if (e.target.id !== 'modalEditarAtendimento' || !guardado) return;
+        __tiposSelecionados = guardado.tipos;
+        if (guardado.participantes) {
+            __participantesAtendimento = guardado.participantes;
+            const check = caixa();
+            const lista = document.getElementById('containerParticipantes');
+            if (check) check.checked = guardado.marcado;
+            if (lista) lista.style.display = guardado.marcado ? 'block' : 'none';
+            if (typeof renderizarParticipantesAdicionados === 'function') renderizarParticipantesAdicionados();
+        }
+        guardado = null;
+    });
+});
+
+// ============================================
+// RASCUNHO DA EDIÇÃO: guarda no navegador o que ainda não foi salvo
+// (queda de internet, computador desligado, página fechada).
+// ============================================
+(function () {
+    const prefixo = () => `${RASCUNHO_KEY}_edicao_`; // a chave é definida em outro arquivo
+    const usuario = () => {
+        try { const u = JSON.parse(localStorage.getItem('user_data') || '{}'); return String(u.id || u._id || u.email || u.nome || ''); }
+        catch (e) { return ''; }
+    };
+    const modal = () => document.querySelector('#modalEditarAtendimento.show');
+    let alterado = false; // só grava se a pessoa mexeu em algo
+
+    function gravar() {
+        const m = modal();
+        const id = m?.querySelector('#editAtendimentoId')?.value;
+        if (!alterado || !id) return;
+        const campos = {};
+        m.querySelectorAll('#editDescricao, #editObservacoes, #editGravidade, #editPrioridade, #editCamposEspecificos [data-detalhe-key]')
+            .forEach(el => { if (el.id) campos[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
+        const assinaturas = {};
+        ['editAluno', 'editResp'].forEach(k => {
+            const a = estadoSessaoAssinatura[k]?.assinaturaCapturada;
+            if (a) assinaturas[k] = a;
+        });
+        const temLista = !!m.querySelector('#editMaisParticipantes') && typeof __participantesAtendimento !== 'undefined';
+        try {
+            localStorage.setItem(prefixo() + id, JSON.stringify({
+                id, usuario: usuario(), salvoEm: Date.now(),
+                nome: m.querySelector('.modal-body h5')?.textContent.trim() || '',
+                tipos: [...__tiposSelecionados], campos, assinaturas,
+                participantes: temLista ? __participantesAtendimento.map(({ monitoramentoInterval, qrCodeDataUrl, ...p }) => p) : null
+            }));
+        } catch (e) { console.warn('[rascunho da edição]', e); }
+    }
+
+    function pendente() {
+        const lista = Object.keys(localStorage).filter(k => k.startsWith(prefixo())).map(k => {
+            try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; }
+        }).filter(d => d && d.usuario === usuario());
+        return lista.sort((a, b) => b.salvoEm - a.salvoEm)[0];
+    }
+
+    async function esperar(seletor) {
+        for (let i = 0; i < 80; i++) {
+            const el = document.querySelector(seletor);
+            if (el) return el;
+            await new Promise(r => setTimeout(r, 100));
+        }
+        return null;
+    }
+
+    async function continuar(d) {
+        await window.abrirEditarAtendimento(d.id);
+        // os participantes são a última parte que a janela monta
+        if (!await esperar('#modalEditarAtendimento.show #editMaisParticipantes')) {
+            mostrarToastConcluido('Não foi possível abrir a edição agora. O rascunho continua guardado.', 'warning');
+            return false;
+        }
+        const m = modal();
+        m.querySelectorAll('#editTiposGrid .tipo-card').forEach(c => {
+            if (d.tipos.includes(c.dataset.tipo) !== c.classList.contains('selected')) c.click();
+        });
+        __tiposSelecionados = [...d.tipos];
+        Object.entries(d.campos).forEach(([id, v]) => {
+            const el = m.querySelector('#' + id);
+            if (!el) return;
+            if (el.type === 'checkbox') el.checked = v; else el.value = v;
+        });
+        if (d.participantes) {
+            __participantesAtendimento = d.participantes.map(p => p.assinaturaCapturada ? { ...p, sessaoId: null }
+                : { ...p, precisaAssinatura: false, sessaoId: null }); // quem não assinou gera um novo QR
+            const tem = d.participantes.length > 0;
+            m.querySelector('#editMaisParticipantes').checked = tem;
+            m.querySelector('#editContainerParticipantes').style.display = tem ? 'block' : 'none';
+            renderizarEditParticipantes();
+        }
+        Object.entries(d.assinaturas).forEach(([k, a]) => {
+            (estadoSessaoAssinatura[k] || (estadoSessaoAssinatura[k] = {})).assinaturaCapturada = a;
+            const bloco = m.querySelector(`#${k}BlocoAssinaturaInfo`);
+            if (bloco) { bloco.style.display = 'block'; bloco.innerHTML = '<div class="alert alert-success mt-2 mb-0">Assinatura já capturada.</div>'; }
+        });
+        alterado = true;
+        mostrarToastConcluido('📝 Edição recuperada. Confira e clique em Salvar.', 'success');
+        return true;
+    }
+
+    function avisar() {
+        const d = pendente();
+        if (!d) return;
+        const caixa = document.createElement('div');
+        caixa.id = 'bannerRascunhoEdicao';
+        caixa.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;max-width:640px;margin:auto;z-index:1040;background:#1e293b;color:#fff;border-radius:12px;padding:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
+        caixa.innerHTML = `<div style="flex:1;min-width:200px;"><strong>Edição não salva</strong><div data-info style="font-size:13px;"></div></div>
+            <button type="button" class="btn btn-light btn-sm">Continuar edição</button>
+            <button type="button" class="btn btn-outline-light btn-sm">Descartar</button>`;
+        caixa.querySelector('[data-info]').textContent = `${d.nome} • ${new Date(d.salvoEm).toLocaleString('pt-BR')}`;
+        const [seguir, descartar] = caixa.querySelectorAll('button');
+        seguir.onclick = async () => { seguir.disabled = true; if (await continuar(d)) caixa.remove(); else seguir.disabled = false; };
+        descartar.onclick = async () => {
+            if (!await confirm('Descartar as alterações não salvas?')) return;
+            localStorage.removeItem(prefixo() + d.id);
+            caixa.remove();
+        };
+        document.body.appendChild(caixa);
+    }
+
+    ['input', 'change', 'click'].forEach(tipo => document.addEventListener(tipo, e => {
+        if (e.target.closest?.('#modalEditarAtendimento .modal-body')) alterado = true;
+    }, true));
+    setInterval(gravar, 1000);
+    window.addEventListener('beforeunload', gravar);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') gravar(); });
+    // fechar a janela (salvou ou cancelou) descarta o rascunho
+    document.addEventListener('hidden.bs.modal', e => {
+        if (e.target.id !== 'modalEditarAtendimento') return;
+        const id = e.target.querySelector('#editAtendimentoId')?.value;
+        if (alterado && id) localStorage.removeItem(prefixo() + id);
+        alterado = false;
+    });
+    document.addEventListener('DOMContentLoaded', () => {
+        if (!new URLSearchParams(location.search).has('assinatura')) setTimeout(avisar, 1500);
+    });
+})();

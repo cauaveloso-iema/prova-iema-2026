@@ -90,6 +90,7 @@ function mascararItem(item, req) {
     if (obj.entrada.descricao) obj.entrada.descricao = MASCARA_TEXTO;
     if (obj.entrada.observacoes) obj.entrada.observacoes = MASCARA_TEXTO;
     if (obj.entrada.assinaturaBase64) obj.entrada.assinaturaBase64 = null;
+    if (obj.entrada.assinaturaAlunoBase64) obj.entrada.assinaturaAlunoBase64 = null;
     
     if (Array.isArray(obj.entrada.participantes)) {
       obj.entrada.participantes = obj.entrada.participantes.map(p => ({
@@ -99,6 +100,9 @@ function mascararItem(item, req) {
     }
   }
   if (obj.descricao) obj.descricao = MASCARA_TEXTO;
+  if (obj.assinaturaBase64) obj.assinaturaBase64 = null;
+  if (obj.motivoRemarcacao) obj.motivoRemarcacao = MASCARA_TEXTO;
+  if (obj.observacoesRemarcacao) obj.observacoesRemarcacao = MASCARA_TEXTO;
   if (obj.saida) {
     if (obj.saida.resultadoTexto) obj.saida.resultadoTexto = MASCARA_TEXTO;
     if (obj.saida.observacoesFinais) obj.saida.observacoesFinais = MASCARA_TEXTO;
@@ -365,6 +369,11 @@ function anoSomenteConsulta(req, res) {
 }
 
 // 🆕 Define req.anoLetivo a partir de ?anoLetivo= (só se o admin habilitou o recurso)
+// Só aceita imagem em base64 (o valor é exibido em <img src="..."> no painel e na impressão)
+function ehImagemAssinatura(v) {
+  return typeof v === 'string' && v.length < 500000 && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+\/]+={0,2}$/.test(v);
+}
+
 router.use(anoSvc.middleware);
 
 router.get('/health', (req, res) => {
@@ -383,7 +392,7 @@ router.get('/health', (req, res) => {
 // ============================================
 // MIGRAÇÃO
 // ============================================
-router.post('/admin/migrar-alertas-24h', async (req, res) => {
+router.post('/admin/migrar-alertas-24h', authenticateToken, apenasSuperAdmin, async (req, res) => {
   try {
     const resultado = await AtendimentoSupervisao.updateMany(
       { status: 'em_andamento', alerta24hReconhecido: { $exists: false } },
@@ -629,24 +638,26 @@ router.get('/aluno/:id', authenticateToken, verificarSupervisao, async (req, res
         id: aluno._id, nome: aluno.nome, matricula: aluno.matricula,
         turma: exibirTurma(aluno.turma, req), curso: aluno.curso, fotoPerfil: aluno.fotoPerfil || null
       },
-      atendimentosAtivos: atendimentosAtivos.map(a => {
+      atendimentosAtivos: mascararParaAdmin(atendimentosAtivos.map(a => {
         const tipos = extrairTiposTarefa(a);
         return {
           id: a._id, tipoTarefa: a.tipoTarefa,
           tiposTarefa: tipos, tipoTarefaLabel: labelTiposTarefa(tipos),
           descricao: a.entrada.descricao, dataHoraEntrada: a.entrada.dataHora,
-          prioridade: a.prioridade
+          prioridade: a.prioridade,
+          registradoPorId: a.entrada?.registradoPor
         };
-      }),
-      historicoRecente: historicoRecente.map(a => {
+      }), req),
+      historicoRecente: mascararParaAdmin(historicoRecente.map(a => {
         const tipos = extrairTiposTarefa(a);
         return {
           id: a._id, tipoTarefa: a.tipoTarefa,
           tiposTarefa: tipos, tipoTarefaLabel: labelTiposTarefa(tipos),
           descricao: a.entrada.descricao, dataHora: a.entrada.dataHora,
-          resultado: a.saida?.resultado
+          resultado: a.saida?.resultado,
+          registradoPorId: a.entrada?.registradoPor
         };
-      })
+      }), req)
     });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
@@ -737,7 +748,7 @@ router.post('/registrar-coletivo', authenticateToken, verificarSupervisao, async
     
     let assinaturaValida = '';
     if (assinaturaBase64 && typeof assinaturaBase64 === 'string') {
-      if (assinaturaBase64.startsWith('data:image/') && assinaturaBase64.length < 500000) {
+      if (ehImagemAssinatura(assinaturaBase64)) {
         assinaturaValida = assinaturaBase64;
       }
     }
@@ -752,7 +763,7 @@ router.post('/registrar-coletivo', authenticateToken, verificarSupervisao, async
       .map(p => {
         let assinaturaPartValida = '';
         if (p.assinaturaBase64 && typeof p.assinaturaBase64 === 'string') {
-          if (p.assinaturaBase64.startsWith('data:image/') && p.assinaturaBase64.length < 500000) {
+          if (ehImagemAssinatura(p.assinaturaBase64)) {
             assinaturaPartValida = p.assinaturaBase64;
           }
         }
@@ -895,7 +906,7 @@ router.post('/registrar', authenticateToken, verificarSupervisao, async (req, re
     const supervisor = await User.findById(req.userId).select('nome');
     let assinaturaValida = '';
     if (assinaturaBase64 && typeof assinaturaBase64 === 'string') {
-      if (assinaturaBase64.startsWith('data:image/') && assinaturaBase64.length < 500000) {
+      if (ehImagemAssinatura(assinaturaBase64)) {
         assinaturaValida = assinaturaBase64;
       }
     }
@@ -909,7 +920,7 @@ router.post('/registrar', authenticateToken, verificarSupervisao, async (req, re
       .map(p => {
         let assinaturaPartValida = '';
         if (p.assinaturaBase64 && typeof p.assinaturaBase64 === 'string') {
-          if (p.assinaturaBase64.startsWith('data:image/') && p.assinaturaBase64.length < 500000) {
+          if (ehImagemAssinatura(p.assinaturaBase64)) {
             assinaturaPartValida = p.assinaturaBase64;
           }
         }
@@ -951,6 +962,7 @@ router.post('/registrar', authenticateToken, verificarSupervisao, async (req, re
         registradoPor: req.userId,
         registradoPorNome: supervisor?.nome || req.userNome || 'Supervisor',
         assinaturaBase64: assinaturaValida,
+        assinaturaAlunoBase64: (typeof req.body.assinaturaAlunoBase64 === 'string' && ehImagemAssinatura(req.body.assinaturaAlunoBase64)) ? req.body.assinaturaAlunoBase64 : '',
         temAssinatura: assinaturaValida.length > 100,
         statusAssinatura: statusAssinatura,
         assinadaEm: assinaturaValida.length > 100 ? new Date() : null,
@@ -1184,7 +1196,8 @@ router.get('/remarcacoes/pendentes', authenticateToken, verificarSupervisao, asy
           status: rem.status,
           atrasado: rem.dataRemarcacao < hojeBR,
           hoje: rem.dataRemarcacao === hojeBR,
-          criadaEm: rem.criadaEm, criadaPorNome: rem.criadaPorNome
+          criadaEm: rem.criadaEm, criadaPorNome: rem.criadaPorNome,
+          registradoPorId: atendimento.entrada?.registradoPor
         });
       });
     });
@@ -1197,7 +1210,7 @@ router.get('/remarcacoes/pendentes', authenticateToken, verificarSupervisao, asy
       return new Date(a.dataRemarcacao) - new Date(b.dataRemarcacao);
     });
     
-    res.json({ success: true, total: remarcacoes.length, remarcacoes });
+    res.json({ success: true, total: remarcacoes.length, remarcacoes: mascararParaAdmin(remarcacoes, req) });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
 
@@ -1212,7 +1225,8 @@ router.get('/remarcacoes/:id', authenticateToken, verificarSupervisao, async (re
     if (!remarcacao) return res.status(404).json({ success: false, error: 'Remarcação não encontrada' });
     res.json({
       success: true,
-      remarcacao: {
+      remarcacao: mascararParaAdmin({
+        registradoPorId: atendimento.entrada?.registradoPor,
         id: remarcacao.id.toString(), atendimentoId: atendimento._id,
         alunoId: atendimento.alunoId, alunoNome: atendimento.alunoNome,
         alunoTurma: atendimento.alunoTurma,
@@ -1221,7 +1235,7 @@ router.get('/remarcacoes/:id', authenticateToken, verificarSupervisao, async (re
         motivoRemarcacao: remarcacao.motivoRemarcacao,
         observacoesRemarcacao: remarcacao.observacoesRemarcacao,
         status: remarcacao.status, criadaEm: remarcacao.criadaEm
-      }
+      }, req)
     });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
@@ -1374,7 +1388,7 @@ router.post('/atendimento/:id/verificar-24h', authenticateToken, verificarSuperv
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
 
-router.post('/processar-alertas-24h', async (req, res) => {
+router.post('/processar-alertas-24h', authenticateToken, apenasSuperAdmin, async (req, res) => {
   try {
     const resultado = await processarAlertas24h();
     res.json({ success: true, ...resultado });
@@ -1639,6 +1653,7 @@ router.get('/atendimento/:id', authenticateToken, verificarSupervisao, async (re
         temAssinatura: !!(atendimento.entrada?.assinaturaBase64),
         statusAssinatura: atendimento.entrada?.statusAssinatura || 'nao_necessaria',
         assinaturaBase64: atendimento.entrada?.assinaturaBase64 || null,
+        assinaturaAlunoBase64: atendimento.entrada?.assinaturaAlunoBase64 || null,
         assinadaEm: atendimento.entrada?.assinadaEm || null,
         assinadaPorNome: atendimento.entrada?.assinadaPorNome || null,
         sessaoAssinaturaId: atendimento.entrada?.sessaoAssinaturaId || null,
@@ -1747,6 +1762,11 @@ router.put('/atendimento/:id', authenticateToken, verificarSupervisao, async (re
     atendimento.markModified('detalhes');
     
     if (status) atendimento.status = status;
+
+    const assinaturaAluno = req.body.assinaturaAlunoBase64;
+    if (typeof assinaturaAluno === 'string' && ehImagemAssinatura(assinaturaAluno)) {
+      atendimento.entrada.assinaturaAlunoBase64 = assinaturaAluno;
+    }
     
     if (Array.isArray(participantes)) {
       const participantesProcessados = participantes
@@ -1754,7 +1774,7 @@ router.put('/atendimento/:id', authenticateToken, verificarSupervisao, async (re
         .map(p => {
           let assinaturaPartValida = '';
           if (p.assinaturaBase64 && typeof p.assinaturaBase64 === 'string') {
-            if (p.assinaturaBase64.startsWith('data:image/') && p.assinaturaBase64.length < 500000) {
+            if (ehImagemAssinatura(p.assinaturaBase64)) {
               assinaturaPartValida = p.assinaturaBase64;
             }
           }
@@ -1892,9 +1912,10 @@ router.get('/relatorio/aluno/:alunoId', authenticateToken, verificarSupervisao, 
           tempoTexto: tempo.texto,
           temAssinatura: !!(a.entrada?.assinaturaBase64),
           assinaturaBase64: a.entrada?.assinaturaBase64 || null,
-          totalParticipantes: (a.entrada?.participantes || []).length
+          totalParticipantes: (a.entrada?.participantes || []).length,
+          registradoPorId: a.entrada?.registradoPor
         };
-      })
+      }).map(item => mascararParaAdmin(item, req))
     });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
@@ -1940,9 +1961,10 @@ router.get('/relatorio/turma/:turma', authenticateToken, verificarSupervisao, as
           id: a._id, alunoNome: a.alunoNome,
           tipoTarefa: a.tipoTarefa, tiposTarefa: tipos, tipoTarefaLabel: labelTiposTarefa(tipos),
           dataEntrada: a.entrada.dataHora, descricao: a.entrada.descricao,
-          gravidade: a.entrada.gravidade, status: a.status, tempoTexto: tempo.texto
+          gravidade: a.entrada.gravidade, status: a.status, tempoTexto: tempo.texto,
+          registradoPorId: a.entrada?.registradoPor
         };
-      })
+      }).map(item => mascararParaAdmin(item, req))
     });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });
@@ -2010,9 +2032,10 @@ router.get('/relatorio/geral', authenticateToken, verificarSupervisao, async (re
           temAssinatura: !!(a.entrada?.assinaturaBase64),
           assinaturaBase64: a.entrada?.assinaturaBase64 || null,
           registradoPorNome: a.entrada?.registradoPorNome,
-          totalParticipantes: (a.entrada?.participantes || []).length
+          totalParticipantes: (a.entrada?.participantes || []).length,
+          registradoPorId: a.entrada?.registradoPor
         };
-      }),
+      }).map(item => mascararParaAdmin(item, req)),
       atendimentos: atendimentos.slice(0, 100).map(a => {
         const tempo = formatarTempoAtendimento(a.entrada.dataHora);
         const tipos = extrairTiposTarefa(a);
@@ -2023,9 +2046,10 @@ router.get('/relatorio/geral', authenticateToken, verificarSupervisao, async (re
           descricao: a.entrada.descricao.substring(0, 100),
           gravidade: a.entrada.gravidade, status: a.status, tempoTexto: tempo.texto,
           temAssinatura: !!(a.entrada?.assinaturaBase64),
-          assinaturaBase64: a.entrada?.assinaturaBase64 || null
+          assinaturaBase64: a.entrada?.assinaturaBase64 || null,
+          registradoPorId: a.entrada?.registradoPor
         };
-      })
+      }).map(item => mascararParaAdmin(item, req))
     });
   } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 });

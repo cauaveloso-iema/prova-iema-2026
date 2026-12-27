@@ -178,13 +178,14 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
     const RASCUNHO_INTERVALO_MS = 700;
     const RASCUNHO_VALIDADE_MS = 7 * 24 * 60 * 60 * 1000;
 
-    function chaveRascunho() {
+    // a edição tem vaga própria, para não apagar um cadastro novo em andamento
+    function chaveRascunho(edicao = state.modoEdicao.ativo) {
         let uid = 'anon';
         try {
             const u = JSON.parse(localStorage.getItem('user_data') || '{}');
             uid = u.id || u._id || u.email || u.nome || 'anon';
         } catch (e) {}
-        return `protagonismo_rascunho_atendimento_${uid}`;
+        return `protagonismo_rascunho_atendimento_${uid}${edicao ? '_edicao' : ''}`;
     }
 
     function coletarDadosRascunho() {
@@ -193,6 +194,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
         return {
             versao: RASCUNHO_VERSAO,
             salvoEm: Date.now(),
+            campo: state.rascunho.campo || null,
             aluno: p ? { id: p._id || p.id, nome: p.nome, matricula: p.matricula, turma: p.turma, curso: p.curso } : null,
             data: val('atendDataAtendimento'),
             categoria: val('atendCategoria'),
@@ -232,25 +234,37 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
         state.rascunho.timer = setTimeout(salvarRascunhoAgora, RASCUNHO_INTERVALO_MS);
     }
 
-    function limparRascunho() {
-        try { localStorage.removeItem(chaveRascunho()); } catch (e) {}
+    function limparRascunho(edicao) {
+        try { localStorage.removeItem(chaveRascunho(edicao)); } catch (e) {}
         clearTimeout(state.rascunho.timer);
         atualizarIndicadorRascunho(false);
         fecharBannerRascunho();
     }
 
-    function obterRascunho() {
+    function lerRascunho(chave) {
         try {
-            const raw = localStorage.getItem(chaveRascunho());
-            if (!raw) return null;
-            const d = JSON.parse(raw);
+            const d = JSON.parse(localStorage.getItem(chave) || 'null');
             if (!d || d.versao !== RASCUNHO_VERSAO) return null;
             if (Date.now() - (d.salvoEm || 0) > RASCUNHO_VALIDADE_MS) {
-                localStorage.removeItem(chaveRascunho());
+                localStorage.removeItem(chave);
                 return null;
             }
             return d;
         } catch (e) { return null; }
+    }
+
+    function obterRascunho() {
+        // edição guardada antes desta mudança: passa para a vaga própria
+        const antigo = lerRascunho(chaveRascunho(false));
+        if (antigo?.modoEdicao) {
+            try {
+                localStorage.setItem(chaveRascunho(true), JSON.stringify(antigo));
+                localStorage.removeItem(chaveRascunho(false));
+            } catch (e) {}
+        }
+        // o mais recente entre o cadastro novo e a edição
+        return [lerRascunho(chaveRascunho(false)), lerRascunho(chaveRascunho(true))]
+            .filter(Boolean).sort((a, b) => b.salvoEm - a.salvoEm)[0] || null;
     }
 
     function atualizarIndicadorRascunho(ativo, timestamp) {
@@ -272,6 +286,12 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
             const handler = () => agendarSalvarRascunho();
             container.addEventListener('input', handler, true);
             container.addEventListener('change', handler, true);
+            container.addEventListener('focusin', (e) => {
+                if (e.target.matches('input, select, textarea') && e.target.id) {
+                    state.rascunho.campo = e.target.id;
+                    agendarSalvarRascunho();
+                }
+            });
         }
         if (!state.rascunho.globaisVinculados) {
             state.rascunho.globaisVinculados = true;
@@ -291,7 +311,9 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
         const hora = new Date(dados.salvoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
         const data = new Date(dados.salvoEm).toLocaleDateString('pt-BR');
         const nome = dados.aluno?.nome || 'Aluno não definido';
-        const editando = dados.modoEdicao ? ` • Editando ${dados.modoEdicao.codigoProtocolo || ''}` : '';
+        const titulo = dados.modoEdicao
+            ? `Edição não salva em: Atendimento (Protagonismo) ${escapeHtml(dados.modoEdicao.codigoProtocolo || '')}`
+            : 'Cadastro em andamento em: Atendimento (Protagonismo)';
 
         const banner = document.createElement('div');
         banner.id = 'atendBannerRascunho';
@@ -307,7 +329,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
         banner.innerHTML = `
             <div style="font-size:28px;flex-shrink:0;">📝</div>
             <div style="flex:1;min-width:0;">
-                <div style="font-weight:700;font-size:14px;margin-bottom:2px;">Você tem um atendimento em andamento${editando}</div>
+                <div style="font-weight:700;font-size:14px;margin-bottom:2px;">${titulo}</div>
                 <div style="font-size:12.5px;opacity:.92;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                     <strong>${escapeHtml(nome)}</strong>
                 </div>
@@ -331,15 +353,33 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
             document.head.appendChild(st);
         }
 
-        document.getElementById('atendBtnRestaurarRascunho')?.addEventListener('click', () => restaurarRascunho());
+        document.getElementById('atendBtnRestaurarRascunho')?.addEventListener('click', async () => {
+            // o aviso aparece fora do módulo: abre o módulo antes de restaurar
+            await abrirModulo();
+            await restaurarRascunho();
+        });
         document.getElementById('atendBtnDescartarRascunho')?.addEventListener('click', async () => {
             const ok = await window.confirm('Descartar este atendimento em andamento?');
-            if (ok) { limparRascunho(); showToast('Rascunho descartado.', 'info'); }
+            if (ok) { limparRascunho(!!dados.modoEdicao); showToast('Rascunho descartado.', 'info'); }
         });
     }
 
     function fecharBannerRascunho() {
         document.getElementById('atendBannerRascunho')?.remove();
+    }
+
+    // Abre o módulo do mesmo jeito que o menu; sem item de menu reconhecido, abre direto
+    async function abrirModulo() {
+        const item = Array.from(document.querySelectorAll('.sidebar a, .sidebar button, .sidebar li, nav a, nav button, .menu-item, .nav-item'))
+            .find(el => el.textContent.trim().toLowerCase() === 'atendimento' && !el.closest('#content'));
+        if (item) {
+            (item.querySelector('a, button') || item).click();
+            for (let i = 0; i < 50 && !document.getElementById('atendCardDados'); i++) {
+                await new Promise(r => setTimeout(r, 100));
+            }
+            if (document.getElementById('atendCardDados')) return;
+        }
+        await init();
     }
 
     // ---------------- RESTAURAR ----------------
@@ -401,9 +441,22 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
             atualizarIndicadorRascunho(true, dados.salvoEm);
             showToast('📝 Atendimento restaurado! Continue de onde parou.', 'success');
 
+            state.rascunho.campo = dados.campo || null;
+            // último campo usado; em rascunho antigo, o último preenchido
+            const parada = dados.campo
+                || (dados.observacoes && 'atendObservacoesAdicionais')
+                || (dados.encaminhamento && 'atendEncaminhamento')
+                || (dados.motivo && 'atendMotivoPrincipal');
             setTimeout(() => {
-                document.getElementById('atendCardDados')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 350);
+                const campo = parada && document.getElementById(parada);
+                if (!campo) {
+                    document.getElementById('atendCardDados')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    return;
+                }
+                campo.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                campo.focus({ preventScroll: true });
+                if (campo.tagName === 'TEXTAREA') campo.setSelectionRange(campo.value.length, campo.value.length);
+            }, 600);
 
         } catch (e) {
             console.error('[RASCUNHO ATENDIMENTO]', e);
@@ -1256,6 +1309,9 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
         fecharBannerRascunho();
         aplicarAlunoSelecionado(aluno);
         agendarSalvarRascunho();
+        setTimeout(() => {
+            document.getElementById('atendAlunoSelecionado')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 100);
     }
 
     function aplicarAlunoSelecionado(aluno) {
@@ -2005,9 +2061,6 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
 
             showToast(editando ? '✅ Atendimento atualizado com sucesso!' : '✅ ' + result.message, 'success');
 
-            state.modoEdicao = { ativo: false, registroId: null, codigoProtocolo: null };
-            esconderBannerEdicao();
-
             versaoDados++;
             await carregarLista(1);
             resetarFormulario();
@@ -2030,6 +2083,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
 
     function resetarFormulario(opts) {
         const manterRascunho = !!(opts && opts.manterRascunho === true);
+        const eraEdicao = state.modoEdicao.ativo;
 
         state.alunoSelecionado = null;
         state.sessaoAssinatura.assinaturaCapturada = null;
@@ -2095,7 +2149,7 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
             clearTimeout(state.rascunho.timer);
             atualizarIndicadorRascunho(false);
         } else {
-            limparRascunho();
+            limparRascunho(eraEdicao);
             aplicarBloqueioAnoRegistro(); // 📅 reaplica o bloqueio de ano somente consulta
         }
     }
@@ -3182,5 +3236,18 @@ window.baixarPdfApp = window.baixarPdfApp || function (html, nome) {
     };
 
     window.AtendimentoProtagonismoModule = API;
+
+    // mostra o aviso assim que a página abre, sem precisar entrar no módulo
+    async function avisarAoAbrir() {
+        try {
+            const rascunho = obterRascunho();
+            if (!rascunho || !getToken()) return;
+            if (rascunho.modoEdicao || !(await registroBloqueadoPorAno())) mostrarBannerRascunho(rascunho);
+        } catch (e) { console.warn('[RASCUNHO ATENDIMENTO]', e); }
+    }
+    const agendarAviso = () => setTimeout(avisarAoAbrir, 1500);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', agendarAviso);
+    else agendarAviso();
+
     return API;
 })();

@@ -35,7 +35,7 @@ async function aplicarBloqueioAnoRegistro() {
     if (!info) return false;
 
     // Esconde tudo que serve para registrar atendimento
-    ['modoAutomatico', 'modoManual', 'alunoInfo', 'formRegistro'].forEach(id => {
+    ['modoAutomatico', 'modoManual', 'alunoInfo', 'formRegistro', 'telaCapturaColetivo'].forEach(id => {
         const el = safeGet(id);
         if (el) el.style.display = 'none';
     });
@@ -95,7 +95,15 @@ async function iniciarScannerAutomatico() {
     try {
         scannerAuto = new Html5Qrcode("qr-reader-auto-new");
         const config = { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1.0 };
-        await scannerAuto.start({ facingMode: "environment" }, config, onScanSuccessAuto, () => {});
+        let ultimaLeitura = 0;
+        const aoLer = texto => {
+            if (safeGet('psicologiaAtendimentoColetivo')?.checked) {
+                if (Date.now() - ultimaLeitura < 3000) return; // evita ler o mesmo QR várias vezes
+                ultimaLeitura = Date.now();
+            }
+            onScanSuccessAuto(texto);
+        };
+        await scannerAuto.start({ facingMode: "environment" }, config, aoLer, () => {});
         scannerAutoAtivo = true;
     } catch (err) {
         let msg = 'Não foi possível acessar a câmera.';
@@ -121,6 +129,17 @@ async function pararScannerAutomatico() {
 async function onScanSuccessAuto(decodedText) {
     const alunoId = extrairAlunoId(decodedText);
     if (!alunoId) { mostrarToastConcluido('QR Code inválido', 'error'); return; }
+    if (safeGet('psicologiaAtendimentoColetivo')?.checked) {
+        // no coletivo a câmera continua ligada e o aluno entra na lista
+        try {
+            const res = await fetch(`/api/psicologia/aluno/${alunoId}`, { headers: { 'Authorization': `Bearer ${token}` } });
+            const data = await res.json();
+            if (!data.success || !data.aluno) { mostrarToastConcluido('Aluno não encontrado', 'error'); return; }
+            const a = data.aluno;
+            adicionarAlunoColetivo(a.id, a.nome, a.turma, a.matricula, a.fotoPerfil);
+        } catch (e) { mostrarToastConcluido('Erro ao buscar aluno', 'error'); }
+        return;
+    }
     await pararScannerAutomatico();
     await buscarAluno(alunoId);
 }
@@ -142,6 +161,7 @@ async function setModo(modo) {
     safeGet('formRegistro').style.display = 'none';
     currentAluno = null;
     tipoTarefaSelecionado = null;
+    if (safeGet('psicologiaAtendimentoColetivo')?.checked) reabrirCapturaColetivo();
 
     if (modo === 'automatico') {
         safeGet('modoAutomaticoBtn').classList.add('active');
@@ -197,6 +217,21 @@ function filtrarAlunosManual() {
     filtrados.sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
     const container = safeGet('listaAlunosManual');
     if (filtrados.length === 0) { container.innerHTML = '<div class="text-center text-muted py-3">Nenhum aluno</div>'; return; }
+    if (safeGet('psicologiaAtendimentoColetivo')?.checked) {
+        container.innerHTML = '<div class="list-group">' + filtrados.map((a, i) => {
+            const ja = __alunosColetivo.some(x => String(x.id) === String(a.id));
+            return `<div class="list-group-item d-flex justify-content-between align-items-center" style="${ja ? 'opacity:.6;background:#f8fafc;' : ''}">
+                <div><strong>${escapeHTML(a.nome)}</strong><br><small class="text-muted">${escapeHTML(a.matricula || '')} • ${escapeHTML(a.curso || '')}</small></div>
+                ${ja ? '<span class="badge bg-success"><i class="fas fa-check"></i> Adicionado</span>'
+                     : `<button type="button" class="btn btn-sm btn-primary" data-add="${i}"><i class="fas fa-plus"></i> Add</button>`}
+            </div>`;
+        }).join('') + '</div>';
+        container.querySelectorAll('[data-add]').forEach(btn => btn.addEventListener('click', () => {
+            const a = filtrados[btn.dataset.add];
+            adicionarAlunoColetivo(a.id, a.nome, a.turma, a.matricula, a.fotoPerfil);
+        }));
+        return;
+    }
     container.innerHTML = '<div class="list-group">' + filtrados.map(aluno => `
         <div class="list-group-item list-group-item-action d-flex justify-content-between align-items-center" data-aluno-id="${aluno.id}" data-aluno-nome="${escapeHTML(aluno.nome)}" style="cursor: pointer;">
             <div><strong>${escapeHTML(aluno.nome)}</strong><br><small class="text-muted">${escapeHTML(aluno.matricula || '')} • ${escapeHTML(aluno.curso || '')}</small></div>

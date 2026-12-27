@@ -252,7 +252,16 @@ async function salvarEdicaoAtendimento() {
             body: JSON.stringify({
                 tiposTarefa: __tiposSelecionados,
                 descricao, gravidade, prioridade, observacoes,
-                detalhes: detalhesEnviados
+                detalhes: detalhesEnviados,
+                assinaturaAlunoBase64: window.assinaturaDaEdicao?.('editAssinaturaAluno'),
+                assinaturaBase64: window.assinaturaDaEdicao?.('editAssinaturaResp'),
+                participantes: __atendimentoEmEdicao ? __participantesAtendimento.map(p => ({
+                    _id: p._id, usuarioId: p.usuarioId, usuarioNome: p.usuarioNome, usuarioMatricula: p.usuarioMatricula,
+                    usuarioFoto: p.usuarioFoto, tipo: p.tipo, tipoLabel: p.tipoLabel, turma: p.usuarioTurma || p.turma || null,
+                    eixo: p.usuarioEixo || p.eixo || null, filtroValor: p.filtroValor, precisaAssinatura: p.precisaAssinatura,
+                    assinaturaBase64: p.assinaturaCapturada || p.assinaturaBase64 || null, assinadaEm: p.assinadaEm,
+                    assinadaPorNome: p.assinadaPorNome, sessaoId: p.sessaoId
+                })) : undefined
             })
         });
         const data = await response.json();

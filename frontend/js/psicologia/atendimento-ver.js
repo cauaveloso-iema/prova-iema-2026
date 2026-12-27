@@ -43,6 +43,16 @@ async function verAtendimento(atendimentoId) {
             });
         }
 
+        if (!estaMascarado && a.entrada?.assinaturaAlunoBase64) {
+            assinaturaHTML += `<div class="section-title">✍️ Assinatura do Aluno</div><div class="assinatura-preview"><img src="${escapeHTML(a.entrada.assinaturaAlunoBase64)}" alt="Assinatura do aluno"></div>`;
+        }
+
+        const participantesHTML = (a.entrada?.participantes || []).length
+            ? '<div class="section-title">👥 Participantes</div>' + a.entrada.participantes.map(p =>
+                `<div class="info-row"><div class="info-label">${escapeHTML(p.usuarioNome)} (${escapeHTML(p.tipoLabel)})</div><div class="info-value">${!estaMascarado && p.assinaturaBase64 ? `<img src="${escapeHTML(p.assinaturaBase64)}" alt="Assinatura" style="max-height:50px">` : 'Sem assinatura visível'}</div></div>`
+            ).join('')
+            : '';
+
         const oldModal = safeGet('modalVerAtendimento');
         if (oldModal) oldModal.remove();
 
@@ -73,7 +83,7 @@ async function verAtendimento(atendimentoId) {
                             <div class="section-title">📝 Descrição</div>
                             <div style="background: ${estaMascarado ? '#fef3c7' : '#f9fafb'}; padding: 12px; border-radius: 8px; font-size: 14px; color: ${estaMascarado ? '#92400e' : '#374151'}; line-height: 1.5; font-style: ${estaMascarado ? 'italic' : 'normal'};">${escapeHTML(a.entrada?.descricao || '-').replace(/\n/g, '<br>')}</div>
                             ${a.entrada?.observacoes ? `<div class="section-title">💬 Observações</div><div style="background: ${estaMascarado ? '#fef3c7' : '#f9fafb'}; padding: 12px; border-radius: 8px; font-size: 13px; color: ${estaMascarado ? '#92400e' : '#4b5563'}; font-style: ${estaMascarado ? 'italic' : 'normal'};">${escapeHTML(a.entrada.observacoes).replace(/\n/g, '<br>')}</div>` : ''}
-                            ${detalhesHTML} ${assinaturaHTML} ${remarcacoesHTML}
+                            ${detalhesHTML} ${assinaturaHTML} ${participantesHTML} ${remarcacoesHTML}
                             ${a.saida ? `<div class="section-title">🎯 Resultado</div><div class="info-row"><div class="info-label">Resultado:</div><div class="info-value"><strong>${escapeHTML(a.saida.resultadoTexto || a.saida.resultado)}</strong></div></div><div class="info-row"><div class="info-label">Data de Saída:</div><div class="info-value">${a.saida.dataHoraFormatada || '-'}</div></div>${a.saida.observacoesFinais ? `<div class="info-row"><div class="info-label">Obs. Finais:</div><div class="info-value">${escapeHTML(a.saida.observacoesFinais)}</div></div>` : ''}` : ''}
                         </div>
                         <div class="modal-footer">

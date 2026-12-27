@@ -1,25 +1,46 @@
 // frontend/js/supervisao/assinatura-qr.js (extraído de supervisao.js)
 
 // ============================================================================
-// ASSINATURA VIA QR CODE (RESPONSÁVEL)
+// ASSINATURA VIA QR CODE (RESPONSÁVEL E ALUNOS)
+// modulo: 'supervisao' (responsável), 'aluno', 'editAluno' ou 'aluno_<id>' (coletivo)
 // ============================================================================
+const ehModuloAluno = modulo => modulo !== 'supervisao';
+const quemAssinaTexto = modulo => ehModuloAluno(modulo) ? 'o aluno' : 'o responsável';
+const nomeDeQuemAssina = modulo => ehModuloAluno(modulo) ? (window.alunoDoModulo?.(modulo)?.nome || 'Aluno') : 'Responsável';
+
+function estadoAss(modulo) {
+    return estadoSessaoAssinatura[modulo] || (estadoSessaoAssinatura[modulo] = {
+        sessaoId: null, assinaturaCapturada: null, qrCodeDataUrl: null, monitoramentoInterval: null, modalInstance: null
+    });
+}
+
+// apaga a sessão sem perguntar (aluno removido, formulário limpo ou edição fechada)
+function descartarAssinatura(modulo) {
+    const estado = estadoAss(modulo);
+    pararPollingAssinatura(modulo);
+    const modalEl = safeGet('modalAssinaturaQR');
+    if (modalEl?.dataset.modulo === modulo) { estado.modalInstance?.hide(); setTimeout(() => modalEl.remove(), 300); }
+    if (estado.sessaoId) fetch(`/api/sessoes-assinatura/${estado.sessaoId}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } }).catch(() => {});
+    estado.sessaoId = estado.assinaturaCapturada = estado.qrCodeDataUrl = null;
+}
+
 async function toggleNecessitaAssinatura(modulo) {
-    const check = safeGet('supervisaoNecessitaAssinatura');
+    const check = safeGet(`${modulo}NecessitaAssinatura`);
     if (!check) return;
 
     if (check.checked) {
-        if (!currentAluno || !currentAluno.id) {
+        if (ehModuloAluno(modulo) ? !window.alunoDoModulo?.(modulo)?.id : !currentAluno?.id) {
             mostrarToastConcluido('⚠️ Selecione um aluno antes de marcar a assinatura', 'warning');
             check.checked = false;
             return;
         }
 
         const sessaoId = gerarUUID();
-        estadoSessaoAssinatura.supervisao.sessaoId = sessaoId;
-        estadoSessaoAssinatura.supervisao.assinaturaCapturada = null;
+        estadoAss(modulo).sessaoId = sessaoId;
+        estadoAss(modulo).assinaturaCapturada = null;
 
         try {
-            const snapshot = montarSnapshotAtendimento();
+            const snapshot = montarSnapshotAtendimento(modulo);
 
             const response = await fetch('/api/sessoes-assinatura', {
                 method: 'POST',
@@ -38,30 +59,31 @@ async function toggleNecessitaAssinatura(modulo) {
                     body: JSON.stringify({ url: urlAssinatura })
                 });
                 const qrData = await qrResp.json();
-                estadoSessaoAssinatura.supervisao.qrCodeDataUrl = (qrData.success && qrData.qrCode)
+                estadoAss(modulo).qrCodeDataUrl = (qrData.success && qrData.qrCode)
                     ? qrData.qrCode
                     : `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(urlAssinatura)}`;
             } catch (e) {
-                estadoSessaoAssinatura.supervisao.qrCodeDataUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(urlAssinatura)}`;
+                estadoAss(modulo).qrCodeDataUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(urlAssinatura)}`;
             }
 
-            abrirModalAssinaturaQR(urlAssinatura);
-            iniciarPollingAssinatura(sessaoId);
+            abrirModalAssinaturaQR(urlAssinatura, modulo);
+            iniciarPollingAssinatura(sessaoId, modulo);
 
-            mostrarToastConcluido('📱 QR Code gerado! Peça para o responsável escanear.', 'info');
+            mostrarToastConcluido('📱 QR Code gerado! Peça para ' + quemAssinaTexto(modulo) + ' escanear.', 'info');
 
         } catch (e) {
             mostrarToastConcluido('❌ Erro ao criar sessão de assinatura', 'error');
             check.checked = false;
-            estadoSessaoAssinatura.supervisao.sessaoId = null;
+            estadoAss(modulo).sessaoId = null;
         }
     } else {
-        await cancelarSessaoAssinatura();
+        await cancelarSessaoAssinatura(modulo);
     }
 }
 
-function montarSnapshotAtendimento() {
-    return {
+function montarSnapshotAtendimento(modulo = 'supervisao') {
+    const doAluno = ehModuloAluno(modulo) ? window.alunoDoModulo?.(modulo) : null;
+    const snapshot = {
         alunoId: currentAluno?.id,
         alunoNome: currentAluno?.nome,
         alunoMatricula: currentAluno?.matricula,
@@ -90,24 +112,33 @@ function montarSnapshotAtendimento() {
             assinaturaBase64: p.assinaturaCapturada || null
         }))
     };
+    if (doAluno) Object.assign(snapshot, {
+        alunoId: doAluno.id, alunoNome: doAluno.nome, alunoMatricula: doAluno.matricula,
+        alunoTurma: doAluno.turma, alunoCurso: doAluno.curso, alunoFoto: doAluno.fotoPerfil,
+        assinanteNome: doAluno.nome, participantes: []
+    });
+    return snapshot;
 }
 
-function abrirModalAssinaturaQR(urlAssinatura) {
+function abrirModalAssinaturaQR(urlAssinatura, modulo = 'supervisao') {
     const antigo = safeGet('modalAssinaturaQR');
-    if (antigo) antigo.remove();
+    if (antigo) {
+        bootstrap.Modal.getInstance(antigo)?.dispose(); // remove também o fundo escuro
+        antigo.remove();
+    }
 
-    const qrUrl = estadoSessaoAssinatura.supervisao.qrCodeDataUrl ||
+    const qrUrl = estadoAss(modulo).qrCodeDataUrl ||
         `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(urlAssinatura)}`;
 
     const modalHtml = `
-        <div class="modal fade" id="modalAssinaturaQR" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
+        <div class="modal fade" id="modalAssinaturaQR" data-modulo="${modulo}" style="z-index:2000;" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
             <div class="modal-dialog modal-dialog-centered">
                 <div class="modal-content" style="border-radius: 20px; border: none; overflow: hidden;">
                     <div class="modal-header" style="background: linear-gradient(135deg, #0ea5e9, #0284c7); color: white; border: none; padding: 20px 25px;">
                         <h5 class="modal-title" style="display: flex; align-items: center; gap: 10px;">
                             <i class="fas fa-signature"></i> Aguardando Assinatura
                         </h5>
-                        <button type="button" class="btn-close btn-close-white" onclick="fecharModalAssinaturaQR()"></button>
+                        <button type="button" class="btn-close btn-close-white" onclick="fecharModalAssinaturaQR('${modulo}')"></button>
                     </div>
 
                     <div class="modal-body" style="padding: 30px; text-align: center;">
@@ -118,7 +149,7 @@ function abrirModalAssinaturaQR(urlAssinatura) {
                                     <div>
                                         <strong style="color: #92400e;">Aguardando assinatura...</strong>
                                         <p style="margin: 3px 0 0; font-size: 13px; color: #78350f;">
-                                            Peça para o responsável escanear o QR Code abaixo
+                                            Peça para ${quemAssinaTexto(modulo)} escanear o QR Code abaixo
                                         </p>
                                     </div>
                                 </div>
@@ -134,7 +165,7 @@ function abrirModalAssinaturaQR(urlAssinatura) {
                             <div style="margin-top: 20px; padding: 14px; background: #f0f9ff; border-radius: 12px; font-size: 13px; color: #075985; text-align: left;">
                                 <div style="display: flex; gap: 8px; margin-bottom: 6px;">
                                     <i class="fas fa-info-circle"></i>
-                                    <span><strong>O responsável assina direto no celular dele.</strong> Assim que ele confirmar, você verá aqui automaticamente.</span>
+                                    <span><strong>${ehModuloAluno(modulo) ? 'O aluno' : 'O responsável'} assina direto no celular dele.</strong> Assim que ele confirmar, você verá aqui automaticamente.</span>
                                 </div>
                                 <div style="display: flex; gap: 8px;">
                                     <i class="fas fa-clock"></i>
@@ -150,7 +181,7 @@ function abrirModalAssinaturaQR(urlAssinatura) {
 
                             <div style="margin-top: 14px; padding-top: 14px; border-top: 1px dashed #cbd5e1;">
                                 <p style="margin: 0 0 8px; font-size: 12px; color: #64748b;">Não consegue escanear?</p>
-                                <button type="button" onclick="mostrarCanvasAssinaturaInline('supervisao')"
+                                <button type="button" onclick="mostrarCanvasAssinaturaInline('${modulo}')"
                                         style="background: transparent; border: none; color: #0ea5e9; font-weight: 600; font-size: 14px; cursor: pointer; text-decoration: underline; padding: 6px 10px; border-radius: 8px;">
                                     <i class="fas fa-pen-fancy"></i> Assinar aqui mesmo
                                 </button>
@@ -162,7 +193,7 @@ function abrirModalAssinaturaQR(urlAssinatura) {
                                 <div style="display: flex; gap: 8px;">
                                     <i class="fas fa-info-circle" style="color: #0369a1;"></i>
                                     <span style="font-size: 13px; color: #0369a1;">
-                                        Peça para o responsável assinar no espaço abaixo com o dedo ou mouse.
+                                        Peça para ${quemAssinaTexto(modulo)} assinar no espaço abaixo com o dedo ou mouse.
                                     </span>
                                 </div>
                             </div>
@@ -178,12 +209,12 @@ function abrirModalAssinaturaQR(urlAssinatura) {
                             </div>
 
                             <div style="display: flex; gap: 10px;">
-                                <button type="button" onclick="limparCanvasInline('supervisao')"
+                                <button type="button" onclick="limparCanvasInline('${modulo}')"
                                         style="flex: 1; padding: 12px; background: #f1f5f9; color: #475569; border: none; border-radius: 10px; font-weight: 600; font-size: 14px; cursor: pointer;">
                                     <i class="fas fa-eraser"></i> Limpar
                                 </button>
                                 <button type="button" id="supervisaoBtnConfirmarInline"
-                                        onclick="salvarAssinaturaInline('supervisao')"
+                                        onclick="salvarAssinaturaInline('${modulo}')"
                                         disabled
                                         style="flex: 2; padding: 12px; background: #cbd5e0; color: white; border: none; border-radius: 10px; font-weight: 600; font-size: 14px; cursor: not-allowed;">
                                     <i class="fas fa-check"></i> Confirmar Assinatura
@@ -191,7 +222,7 @@ function abrirModalAssinaturaQR(urlAssinatura) {
                             </div>
 
                             <div style="margin-top: 14px;">
-                                <button type="button" onclick="voltarParaQRCode('supervisao')"
+                                <button type="button" onclick="voltarParaQRCode('${modulo}')"
                                         style="background: transparent; border: none; color: #64748b; font-size: 13px; cursor: pointer; text-decoration: underline;">
                                     <i class="fas fa-arrow-left"></i> Voltar para o QR Code
                                 </button>
@@ -200,10 +231,10 @@ function abrirModalAssinaturaQR(urlAssinatura) {
                     </div>
 
                     <div class="modal-footer" style="border-top: 1px solid #e5e7eb; padding: 15px 25px; justify-content: space-between;">
-                        <button type="button" class="btn btn-outline-secondary" onclick="fecharModalAssinaturaQR()" style="border-radius: 10px;">
+                        <button type="button" class="btn btn-outline-secondary" onclick="fecharModalAssinaturaQR('${modulo}')" style="border-radius: 10px;">
                             <i class="fas fa-eye-slash"></i> Ocultar
                         </button>
-                        <button type="button" class="btn btn-danger" onclick="cancelarSessaoAssinatura()" style="border-radius: 10px;">
+                        <button type="button" class="btn btn-danger" onclick="cancelarSessaoAssinatura('${modulo}')" style="border-radius: 10px;">
                             <i class="fas fa-times"></i> Cancelar Assinatura
                         </button>
                     </div>
@@ -217,8 +248,8 @@ function abrirModalAssinaturaQR(urlAssinatura) {
         </style>`;
 
     document.body.insertAdjacentHTML('beforeend', modalHtml);
-    estadoSessaoAssinatura.supervisao.modalInstance = new bootstrap.Modal(safeGet('modalAssinaturaQR'));
-    estadoSessaoAssinatura.supervisao.modalInstance.show();
+    estadoAss(modulo).modalInstance = new bootstrap.Modal(safeGet('modalAssinaturaQR'));
+    estadoAss(modulo).modalInstance.show();
 }
 
 function mostrarCanvasAssinaturaInline(modulo) {
@@ -287,8 +318,8 @@ function inicializarCanvasInlineSup() {
         wrapper.style.borderStyle = 'dashed';
     }
 
-    if (__inlineCanvasStateSup.inicializado) return;
-    __inlineCanvasStateSup.inicializado = true;
+    if (canvas.dataset.eventosInit === 'true') return;
+    canvas.dataset.eventosInit = 'true';
 
     const getPos = (e) => {
         const rect = canvas.getBoundingClientRect();
@@ -371,7 +402,7 @@ async function salvarAssinaturaInline(modulo) {
         return;
     }
 
-    const sessaoId = estadoSessaoAssinatura.supervisao?.sessaoId;
+    const sessaoId = estadoAss(modulo)?.sessaoId;
     if (!sessaoId) {
         mostrarToastConcluido('⚠️ Sessão não encontrada', 'error');
         return;
@@ -381,17 +412,19 @@ async function salvarAssinaturaInline(modulo) {
     if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Salvando...'; }
 
     try {
-        const base64 = __inlineCanvasStateSup.canvas.toDataURL('image/png');
+        const base64 = typeof exportarAssinaturaCompacta === 'function'
+            ? exportarAssinaturaCompacta(__inlineCanvasStateSup.canvas)
+            : __inlineCanvasStateSup.canvas.toDataURL('image/png');
 
         const response = await fetch(`/api/sessoes-assinatura/${sessaoId}/assinar`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ assinaturaBase64: base64, assinanteNome: 'Responsável' })
+            body: JSON.stringify({ assinaturaBase64: base64, assinanteNome: nomeDeQuemAssina(modulo) })
         });
         const data = await response.json();
         if (!data.success) throw new Error(data.error || 'Erro ao salvar');
 
-        estadoSessaoAssinatura.supervisao.assinaturaCapturada = base64;
+        estadoAss(modulo).assinaturaCapturada = base64;
 
         const canvasView = safeGet('supervisaoCanvasView');
         if (canvasView) {
@@ -417,22 +450,22 @@ async function salvarAssinaturaInline(modulo) {
                         </div>
                     </div>
                     <div style="display: flex; gap: 10px; margin-top: 16px;">
-                        <button type="button" onclick="refazerAssinaturaSupervisao()" style="flex: 1; padding: 12px; background: #fef3c7; color: #92400e; border: 2px solid #f59e0b; border-radius: 10px; font-weight: 600; font-size: 13px; cursor: pointer;">
+                        <button type="button" onclick="refazerAssinaturaSupervisao('${modulo}')" style="flex: 1; padding: 12px; background: #fef3c7; color: #92400e; border: 2px solid #f59e0b; border-radius: 10px; font-weight: 600; font-size: 13px; cursor: pointer;">
                             <i class="fas fa-redo"></i> Refazer
                         </button>
-                        <button type="button" onclick="fecharModalAssinaturaQR()" style="flex: 2; padding: 12px; background: linear-gradient(135deg, #0ea5e9, #0284c7); color: white; border: none; border-radius: 10px; font-weight: 600; font-size: 13px; cursor: pointer;">
+                        <button type="button" onclick="fecharModalAssinaturaQR('${modulo}')" style="flex: 2; padding: 12px; background: linear-gradient(135deg, #0ea5e9, #0284c7); color: white; border: none; border-radius: 10px; font-weight: 600; font-size: 13px; cursor: pointer;">
                             <i class="fas fa-check-circle"></i> Concluir
                         </button>
                     </div>
                 </div>`;
         }
 
-        pararPollingAssinatura();
+        pararPollingAssinatura(modulo);
         atualizarStatusAssinado({
             assinaturaBase64: base64,
-            assinadaPorNome: 'Responsável',
+            assinadaPorNome: nomeDeQuemAssina(modulo),
             assinadaEm: new Date().toISOString()
-        });
+        }, modulo);
         mostrarToastConcluido('✅ Assinatura registrada com sucesso!', 'success');
 
     } catch (e) {
@@ -441,30 +474,30 @@ async function salvarAssinaturaInline(modulo) {
     }
 }
 
-function fecharModalAssinaturaQR() {
-    if (estadoSessaoAssinatura.supervisao.modalInstance) {
-        estadoSessaoAssinatura.supervisao.modalInstance.hide();
+function fecharModalAssinaturaQR(modulo = 'supervisao') {
+    if (estadoAss(modulo).modalInstance) {
+        estadoAss(modulo).modalInstance.hide();
     }
     const modalEl = safeGet('modalAssinaturaQR');
-    if (modalEl) setTimeout(() => modalEl.remove(), 300);
+    if (modalEl?.dataset.modulo === modulo) setTimeout(() => modalEl.remove(), 300);
 
-    if (estadoSessaoAssinatura.supervisao.assinaturaCapturada) {
+    if (estadoAss(modulo).assinaturaCapturada) {
         atualizarStatusAssinado({
-            assinaturaBase64: estadoSessaoAssinatura.supervisao.assinaturaCapturada,
-            assinadaPorNome: 'Responsável',
+            assinaturaBase64: estadoAss(modulo).assinaturaCapturada,
+            assinadaPorNome: nomeDeQuemAssina(modulo),
             assinadaEm: new Date().toISOString()
-        });
+        }, modulo);
     } else {
-        mostrarBlocoCompactoAssinatura();
+        mostrarBlocoCompactoAssinatura(modulo);
     }
 }
 
-function mostrarBlocoCompactoAssinatura() {
-    let bloco = safeGet('supervisaoBlocoAssinaturaInfo');
+function mostrarBlocoCompactoAssinatura(modulo = 'supervisao') {
+    let bloco = safeGet(`${modulo}BlocoAssinaturaInfo`);
     if (!bloco) {
         bloco = document.createElement('div');
-        bloco.id = 'supervisaoBlocoAssinaturaInfo';
-        const check = safeGet('supervisaoNecessitaAssinatura');
+        bloco.id = `${modulo}BlocoAssinaturaInfo`;
+        const check = safeGet(`${modulo}NecessitaAssinatura`);
         if (check && check.parentElement) {
             check.parentElement.parentElement.appendChild(bloco);
         }
@@ -476,22 +509,22 @@ function mostrarBlocoCompactoAssinatura() {
                 <i class="fas fa-clock"></i>
                 <div style="flex: 1;">
                     <strong>Aguardando assinatura...</strong>
-                    <p style="margin: 3px 0 0; font-size: 12px;">O responsável precisa escanear o QR Code</p>
+                    <p style="margin: 3px 0 0; font-size: 12px;">${ehModuloAluno(modulo) ? 'O aluno' : 'O responsável'} precisa escanear o QR Code</p>
                 </div>
-                <button type="button" class="btn btn-sm btn-warning" onclick="reabrirModalAssinaturaQR()" style="border-radius: 8px;">
+                <button type="button" class="btn btn-sm btn-warning" onclick="reabrirModalAssinaturaQR('${modulo}')" style="border-radius: 8px;">
                     <i class="fas fa-qrcode"></i> Mostrar QR
                 </button>
             </div>
         </div>`;
 }
 
-function reabrirModalAssinaturaQR() {
-    if (!estadoSessaoAssinatura.supervisao.sessaoId) {
+function reabrirModalAssinaturaQR(modulo = 'supervisao') {
+    if (!estadoAss(modulo).sessaoId) {
         mostrarToastConcluido('⚠️ Nenhuma sessão ativa', 'warning');
         return;
     }
-    const urlAssinatura = `${window.location.origin}/supervisao.html?assinatura=${estadoSessaoAssinatura.supervisao.sessaoId}`;
-    abrirModalAssinaturaQR(urlAssinatura);
+    const urlAssinatura = `${window.location.origin}/supervisao.html?assinatura=${estadoAss(modulo).sessaoId}`;
+    abrirModalAssinaturaQR(urlAssinatura, modulo);
 }
 
 async function copiarLinkAssinatura(url) {
@@ -503,57 +536,57 @@ async function copiarLinkAssinatura(url) {
     }
 }
 
-function iniciarPollingAssinatura(sessaoId) {
-    pararPollingAssinatura();
+function iniciarPollingAssinatura(sessaoId, modulo = 'supervisao') {
+    pararPollingAssinatura(modulo);
 
-    estadoSessaoAssinatura.supervisao.monitoramentoInterval = setInterval(async () => {
+    estadoAss(modulo).monitoramentoInterval = setInterval(async () => {
         try {
             const response = await fetch(`/api/sessoes-assinatura/${sessaoId}`, {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             if (!response.ok) {
-                if (response.status === 404) pararPollingAssinatura();
+                if (response.status === 404) pararPollingAssinatura(modulo);
                 return;
             }
             const data = await response.json();
             if (!data.success || !data.sessao) return;
 
             if (data.sessao.status === 'assinado') {
-                estadoSessaoAssinatura.supervisao.assinaturaCapturada = data.sessao.assinaturaBase64;
-                atualizarStatusAssinado(data.sessao);
-                pararPollingAssinatura();
+                estadoAss(modulo).assinaturaCapturada = data.sessao.assinaturaBase64;
+                atualizarStatusAssinado(data.sessao, modulo);
+                pararPollingAssinatura(modulo);
 
                 const modalEl = safeGet('modalAssinaturaQR');
-                if (modalEl) {
+                if (modalEl?.dataset.modulo === modulo) {
                     const modal = bootstrap.Modal.getInstance(modalEl);
                     if (modal) modal.hide();
                     setTimeout(() => modalEl.remove(), 300);
                 }
                 mostrarToastConcluido(`✅ Assinatura capturada por ${data.sessao.assinadaPorNome || 'Responsável'}!`, 'success');
             } else if (data.sessao.status === 'cancelado') {
-                pararPollingAssinatura();
+                pararPollingAssinatura(modulo);
             }
         } catch (e) {}
     }, 3000);
 }
 
-function pararPollingAssinatura() {
-    if (estadoSessaoAssinatura.supervisao.monitoramentoInterval) {
-        clearInterval(estadoSessaoAssinatura.supervisao.monitoramentoInterval);
-        estadoSessaoAssinatura.supervisao.monitoramentoInterval = null;
+function pararPollingAssinatura(modulo = 'supervisao') {
+    if (estadoAss(modulo).monitoramentoInterval) {
+        clearInterval(estadoAss(modulo).monitoramentoInterval);
+        estadoAss(modulo).monitoramentoInterval = null;
     }
 }
 
-function pararMonitoramentoSessao() {
-    pararPollingAssinatura();
+function pararMonitoramentoSessao(modulo = 'supervisao') {
+    pararPollingAssinatura(modulo);
 }
 
-function atualizarStatusAssinado(sessao) {
-    let bloco = safeGet('supervisaoBlocoAssinaturaInfo');
+function atualizarStatusAssinado(sessao, modulo = 'supervisao') {
+    let bloco = safeGet(`${modulo}BlocoAssinaturaInfo`);
     if (!bloco) {
         bloco = document.createElement('div');
-        bloco.id = 'supervisaoBlocoAssinaturaInfo';
-        const check = safeGet('supervisaoNecessitaAssinatura');
+        bloco.id = `${modulo}BlocoAssinaturaInfo`;
+        const check = safeGet(`${modulo}NecessitaAssinatura`);
         if (check && check.parentElement) check.parentElement.parentElement.appendChild(bloco);
     }
     bloco.style.display = 'block';
@@ -572,21 +605,21 @@ function atualizarStatusAssinado(sessao) {
             <div style="background: white; border-radius: 8px; padding: 8px; text-align: center;">
                 <img src="${sessao.assinaturaBase64}" style="max-width: 100%; max-height: 100px;" alt="Assinatura">
             </div>
-            <button type="button" onclick="refazerAssinaturaSupervisao()" class="btn btn-sm btn-outline-danger w-100 mt-2" style="border-radius: 8px;">
+            <button type="button" onclick="refazerAssinaturaSupervisao('${modulo}')" class="btn btn-sm btn-outline-danger w-100 mt-2" style="border-radius: 8px;">
                 <i class="fas fa-redo"></i> Refazer Assinatura
             </button>
         </div>`;
 }
 
-async function cancelarSessaoAssinatura() {
-    const confirmar = await confirm('Cancelar a assinatura? O responsável não poderá mais assinar este atendimento.');
+async function cancelarSessaoAssinatura(modulo = 'supervisao') {
+    const confirmar = await confirm('Cancelar a assinatura deste atendimento?');
     if (!confirmar) {
-        const check = safeGet('supervisaoNecessitaAssinatura');
+        const check = safeGet(`${modulo}NecessitaAssinatura`);
         if (check) check.checked = true;
         return;
     }
 
-    const sessaoId = estadoSessaoAssinatura.supervisao.sessaoId;
+    const sessaoId = estadoAss(modulo).sessaoId;
     if (sessaoId) {
         try {
             await fetch(`/api/sessoes-assinatura/${sessaoId}`, {
@@ -596,26 +629,26 @@ async function cancelarSessaoAssinatura() {
         } catch (e) {}
     }
 
-    pararPollingAssinatura();
-    fecharModalAssinaturaQR();
-    estadoSessaoAssinatura.supervisao.sessaoId = null;
-    estadoSessaoAssinatura.supervisao.assinaturaCapturada = null;
-    estadoSessaoAssinatura.supervisao.qrCodeDataUrl = null;
+    pararPollingAssinatura(modulo);
+    fecharModalAssinaturaQR(modulo);
+    estadoAss(modulo).sessaoId = null;
+    estadoAss(modulo).assinaturaCapturada = null;
+    estadoAss(modulo).qrCodeDataUrl = null;
 
-    const check = safeGet('supervisaoNecessitaAssinatura');
+    const check = safeGet(`${modulo}NecessitaAssinatura`);
     if (check) check.checked = false;
 
-    const bloco = safeGet('supervisaoBlocoAssinaturaInfo');
+    const bloco = safeGet(`${modulo}BlocoAssinaturaInfo`);
     if (bloco) bloco.style.display = 'none';
 
     mostrarToastConcluido('Sessão cancelada', 'info');
 }
 
-async function refazerAssinaturaSupervisao() {
+async function refazerAssinaturaSupervisao(modulo = 'supervisao') {
     const confirmar = await confirm('Refazer a assinatura? A atual será descartada.');
     if (!confirmar) return;
 
-    const sessaoId = estadoSessaoAssinatura.supervisao.sessaoId;
+    const sessaoId = estadoAss(modulo).sessaoId;
     if (sessaoId) {
         try {
             await fetch(`/api/sessoes-assinatura/${sessaoId}`, {
@@ -625,16 +658,16 @@ async function refazerAssinaturaSupervisao() {
         } catch (e) {}
     }
 
-    pararPollingAssinatura();
-    estadoSessaoAssinatura.supervisao.sessaoId = null;
-    estadoSessaoAssinatura.supervisao.assinaturaCapturada = null;
-    estadoSessaoAssinatura.supervisao.qrCodeDataUrl = null;
+    pararPollingAssinatura(modulo);
+    estadoAss(modulo).sessaoId = null;
+    estadoAss(modulo).assinaturaCapturada = null;
+    estadoAss(modulo).qrCodeDataUrl = null;
 
-    const bloco = safeGet('supervisaoBlocoAssinaturaInfo');
+    const bloco = safeGet(`${modulo}BlocoAssinaturaInfo`);
     if (bloco) bloco.style.display = 'none';
 
-    const check = safeGet('supervisaoNecessitaAssinatura');
-    if (check) { check.checked = false; check.checked = true; await toggleNecessitaAssinatura('supervisao'); }
+    const check = safeGet(`${modulo}NecessitaAssinatura`);
+    if (check) { check.checked = false; check.checked = true; await toggleNecessitaAssinatura(modulo); }
 }
 
 window.toggleNecessitaAssinatura = toggleNecessitaAssinatura;
@@ -658,3 +691,5 @@ window.voltarParaQRCode = voltarParaQRCode;
 window.limparCanvasInline = limparCanvasInline;
 
 window.salvarAssinaturaInline = salvarAssinaturaInline;
+
+window.descartarAssinatura = descartarAssinatura;

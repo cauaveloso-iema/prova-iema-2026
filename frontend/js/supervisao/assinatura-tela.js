@@ -315,7 +315,7 @@ async function salvarAssinaturaTela() {
         const response = await fetch(`/api/sessoes-assinatura/${sessaoAssinaturaModo}/assinar`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ assinaturaBase64: base64, assinanteNome: 'Responsável' })
+            body: JSON.stringify({ assinaturaBase64: base64, assinanteNome: sessaoAssinaturaAtual?.dadosAtendimento?.assinanteNome || 'Responsável' })
         });
 
         const data = await response.json();

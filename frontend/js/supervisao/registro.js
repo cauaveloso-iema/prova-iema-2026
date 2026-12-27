@@ -30,6 +30,11 @@ async function registrarOcorrencia() {
         return;
     }
 
+    if (window.assinaturaAlunoSup?.falta()) {
+        mostrarToastConcluido('⚠️ Falta a assinatura do aluno', 'warning');
+        return window.assinaturaAlunoSup.abrir();
+    }
+
     const btn = document.querySelector('#formRegistro .btn-primary-custom');
     if (btn) btn.disabled = true;
 
@@ -50,7 +55,8 @@ async function registrarOcorrencia() {
                 gravidade: safeGet('gravidade')?.value || 'media',
                 prioridade: safeGet('prioridade')?.value || 'normal',
                 detalhes: coletarDetalhes(), precisaAssinatura: precisaAssinatura,
-                assinaturaBase64: assinaturaBase64, participantes: participantesEnvio
+                assinaturaBase64: assinaturaBase64, participantes: participantesEnvio,
+                assinaturaAlunoBase64: window.assinaturaAlunoSup?.obter() || ''
             })
         });
         const data = await response.json();
@@ -162,11 +168,19 @@ function limparTela() {
     }
 
     limparParticipantesCompleto();
+    window.assinaturaAlunoSup?.limpar();
 
     const tituloManual = safeGet('tituloModoManual');
     const subtituloManual = safeGet('subtituloModoManual');
     if (tituloManual) tituloManual.innerHTML = '<i class="fas fa-users me-2"></i> Selecionar Aluno por Turma';
     if (subtituloManual) subtituloManual.innerHTML = '<i class="fas fa-info-circle"></i> Selecione uma turma e clique no aluno para atendê-lo diretamente.';
+
+    // esvazia o formulário: senão o salvamento ao sair/atualizar a página recria o rascunho
+    safeGet('descricao').value = '';
+    safeGet('observacoes').value = '';
+    safeGet('gravidade').value = 'media';
+    safeGet('prioridade').value = 'normal';
+    safeGet('camposEspecificos').innerHTML = '';
 
     // 🆕 Cancela o rascunho ao sair do formulário
     limparRascunho();

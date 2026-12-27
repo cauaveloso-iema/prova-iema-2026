@@ -23,6 +23,7 @@ const SessaoAssinaturaSchema = new mongoose.Schema({
             'psicologia',
             'psicologia_participante',
             'assistente_social',
+            'assistente_social_participante',
             'supervisao',
             'supervisao_participante',
             'biblioteca',
