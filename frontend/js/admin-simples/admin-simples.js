@@ -292,6 +292,18 @@ class AdminSimples {
         const pageTitle = document.getElementById('pageTitle');
         if (pageTitle) pageTitle.textContent = titulos[aba] || 'Dashboard';
 
+        this.fecharPainelNotificacoes();
+        if (typeof this.updateBottomNav === 'function') this.updateBottomNav(aba);
+
+        // ⚡ Troca a área de conteúdo na hora: a tela anterior some no clique, e uma
+        // resposta atrasada da aba antiga cai no elemento descartado (não sobrescreve a nova)
+        const antiga = document.getElementById('contentArea');
+        if (antiga) {
+            const nova = antiga.cloneNode(false);
+            nova.innerHTML = '<div class="loading-spinner"><div class="spinner"></div><p>Carregando...</p></div>';
+            antiga.replaceWith(nova);
+        }
+
         switch (aba) {
             case 'dashboard': await this.carregarDashboard(); break;
             case 'usuarios': await this.carregarUsuarios(); break;
@@ -301,9 +313,6 @@ class AdminSimples {
             case 'cursos': await this.carregarCursos(); break;
             case 'resultados': await this.carregarResultados(); break;
         }
-
-        this.fecharPainelNotificacoes();
-        if (typeof this.updateBottomNav === 'function') this.updateBottomNav(aba);
     }
 
     escapeHtml(text) {

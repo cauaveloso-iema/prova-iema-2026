@@ -1449,6 +1449,22 @@ router.delete('/qrcodes/:id', authenticateTokenLocal, isSuperAdmin, async (req, 
 // USUÁRIOS — LISTAR / CRIAR
 // ============================================================================
 
+// ============================================================================
+// FILTRO DE TURMAS — rota leve: só os nomes (sem QR Code, fotos ou dados dos alunos)
+// ============================================================================
+router.get('/usuarios/filtro-turmas', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+  try {
+    const [turmas, cadastradas] = await Promise.all([
+      User.distinct('turma', { role: 'aluno', ativo: { $ne: false } }),
+      Turma ? Turma.distinct('nome') : []
+    ]);
+    res.json({ success: true, turmas: turmas.filter(Boolean), cadastradas: cadastradas.filter(Boolean) });
+  } catch (error) {
+    logger.error('❌ Erro ao listar turmas do filtro:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 router.get('/usuarios', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {
     const { role, search, status, turma, page = 1, limit = 10 } = req.query;

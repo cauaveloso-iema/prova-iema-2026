@@ -103,7 +103,7 @@ window.__adminSimplesMixins['usuarios'] = {
             const promises = [
                 fetch(`/api/admin/usuarios?${qsUsuarios}`, { headers: { 'Authorization': `Bearer ${token}` } })
             ];
-            if (precisaTurmas) promises.push(fetch('/api/admin/turmas', { headers: { 'Authorization': `Bearer ${token}` } }));
+            if (precisaTurmas) promises.push(fetch('/api/admin/usuarios/filtro-turmas', { headers: { 'Authorization': `Bearer ${token}` } }));
             if (precisaStats)  promises.push(fetch('/api/admin/dashboard', { headers: { 'Authorization': `Bearer ${token}` } }));
 
             const results = await Promise.all(promises);
@@ -117,27 +117,14 @@ window.__adminSimplesMixins['usuarios'] = {
             if (!data.success) throw new Error(data.error || 'Erro ao carregar usuários');
 
             // ============ TURMAS ============
-            let turmasDoBanco = this._turmasCache || [];
             if (turmasRes) {
-                const turmasData = await turmasRes.json().catch(() => ({ success: false }));
-                turmasDoBanco = (turmasData.success ? (turmasData.turmas || []) : []).map(t => t.nome).filter(Boolean);
+                const t = await turmasRes.json().catch(() => ({ success: false }));
+                if (t.success) {
+                    this._turmasCache = [...new Set([...t.cadastradas, ...t.turmas])]
+                        .sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+                }
             }
-
-            let turmasDosAlunos = this._turmasDosAlunosCache || [];
-            if (!this._turmasDosAlunosCache) {
-                try {
-                    const alunosRes = await fetch('/api/admin/usuarios?role=aluno&limit=2000', {
-                        headers: { 'Authorization': `Bearer ${token}` }
-                    });
-                    const alunosData = await alunosRes.json();
-                    turmasDosAlunos = [...new Set((alunosData.usuarios || []).map(a => a.turma).filter(Boolean))];
-                    this._turmasDosAlunosCache = turmasDosAlunos;
-                } catch (e) { console.warn('⚠️ Turmas dos alunos:', e.message); }
-            }
-
-            const todasTurmasSet = new Set([...turmasDoBanco, ...turmasDosAlunos]);
-            this._turmasCache = Array.from(todasTurmasSet).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-            const todasTurmas = this._turmasCache;
+            const todasTurmas = this._turmasCache || [];
 
             // ============ ESTATÍSTICAS ============
             if (statsRes) {

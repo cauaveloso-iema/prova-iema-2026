@@ -15,14 +15,11 @@ window.__adminSimplesMixins['dashboard'] = {
         // ============ CACHE ============
         const AGORA = Date.now();
         const TTL = 60 * 1000; // 60 segundos
-        if (!forcar && this._dashboardCache && (AGORA - this._dashboardCache.ts < TTL)) {
-            console.log('📦 [Cache] Dashboard usando dados em cache');
+        // Mostra na hora o que já está em cache (mesmo vencido) e só depois atualiza
+        if (!forcar && this._dashboardCache) {
             this._renderDashboard(this._dashboardCache.stats, this._dashboardCache.eixos, this._dashboardCache.cursos);
-            return;
-        }
-
-        // Spinner só na primeira carga (se cache vazio)
-        if (!this._dashboardCache) {
+            if (AGORA - this._dashboardCache.ts < TTL) return;
+        } else {
             content.innerHTML = '<div class="loading-spinner"><div class="spinner"></div><p>Carregando dashboard...</p></div>';
         }
 
@@ -48,10 +45,13 @@ window.__adminSimplesMixins['dashboard'] = {
             this._dashboardCache = { ts: AGORA, stats, eixos: this.eixos, cursos: this.cursos };
 
             // ============ RENDERIZAR ============
+            if (this.abaAtual !== 'dashboard') return; // a pessoa já mudou de aba
             this._renderDashboard(stats, this.eixos, this.cursos);
 
         } catch (error) {
             console.error('❌ Erro ao carregar dashboard:', error);
+            // Com cache na tela, mantém os dados em vez de trocar por um erro
+            if (this._dashboardCache && !forcar) return;
             content.innerHTML = `
                 <div style="text-align:center;padding:60px;background:white;border-radius:14px;">
                     <i class="fas fa-exclamation-triangle" style="font-size:48px;color:#dc3545;margin-bottom:15px;"></i>

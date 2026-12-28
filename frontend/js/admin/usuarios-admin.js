@@ -65,6 +65,15 @@
             if (turma && turma !== 'todas' && turma !== '') url += `&turma=${encodeURIComponent(turma)}`;
 
             // ============ 2) TURMAS + 3) DASHBOARD (só 1x → cache) ============
+            const TTL_TURMAS_MS = 60000;
+            const cacheTurmasValido = Array.isArray(this._turmasCache) &&
+                (Date.now() - (this._turmasCacheTs || 0) < TTL_TURMAS_MS);
+            // Busca as turmas em paralelo com a lista (rota leve, só os nomes)
+            const turmasPromise = cacheTurmasValido ? null :
+                fetch(`${this.apiBase}/usuarios/filtro-turmas`, { headers: { 'Authorization': `Bearer ${token}` } })
+                    .then(r => r.json())
+                    .catch(e => ({ success: false, error: e.message }));
+
             const precisaStats = !this._statsCache;
 
             const promises = [
@@ -83,37 +92,20 @@
             const data = await responseUsuarios.json();
             if (!data.success) throw new Error(data.error || 'Erro ao carregar usuários');
 
-            // ============ TURMAS DO FILTRO: turmas ATIVAS = com pelo menos 1 aluno ativo ============
-            // Não existe cadastro separado de turmas (a rota /turmas devolve vazio): a turma existe
-            // como texto no campo `turma` do aluno — é assim que "Gerenciar Turmas" também as lista.
-            // Cache de 60s; zera ao criar/editar/inativar/mover alunos (invalidarCacheUsuarios).
-            const TTL_TURMAS_MS = 60000;
-            const cacheTurmasValido = Array.isArray(this._turmasCache) &&
-                (Date.now() - (this._turmasCacheTs || 0) < TTL_TURMAS_MS);
-            if (!cacheTurmasValido) {
-                try {
-                    const alunosRes = await fetch(`${this.apiBase}/usuarios?role=aluno&limit=2000`, {
-                        headers: { 'Authorization': `Bearer ${token}` }
-                    });
-                    const alunosData = await alunosRes.json();
-                    if (!alunosRes.ok || !alunosData.success) {
-                        throw new Error(alunosData.error || `HTTP ${alunosRes.status}`);
-                    }
+            // ============ TURMAS DO FILTRO: com pelo menos 1 aluno ativo ============
+            if (turmasPromise) {
+                const t = await turmasPromise;
+                if (t.success) {
                     const porChave = new Map(); // sem diferenciar maiúsc./espaços
-                    (alunosData.usuarios || []).forEach(a => {
-                        if (a.ativo === false) return;               // aluno inativo não conta
-                        const nome = String(a.turma ?? '').trim();
-                        if (!nome) return;
-                        const chave = nome.toLowerCase();
-                        if (!porChave.has(chave)) porChave.set(chave, nome);
+                    t.turmas.forEach(v => {
+                        const nome = String(v).trim();
+                        if (nome && !porChave.has(nome.toLowerCase())) porChave.set(nome.toLowerCase(), nome);
                     });
                     this._turmasCache = [...porChave.values()]
                         .sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true }));
                     this._turmasCacheTs = Date.now();
-                    console.log(`✅ [Cache] ${this._turmasCache.length} turmas ativas (com alunos ativos) no filtro`);
-                } catch (e) {
-                    // Falhou: mantém o último filtro conhecido em vez de zerar (e tenta de novo na próxima carga)
-                    console.warn('⚠️ Não foi possível montar o filtro de turmas:', e.message);
+                } else {
+                    console.warn('⚠️ Não foi possível montar o filtro de turmas:', t.error);
                 }
             }
             const todasTurmas = Array.isArray(this._turmasCache) ? this._turmasCache : [];
