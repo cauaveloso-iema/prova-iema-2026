@@ -226,6 +226,7 @@ async function selecionarProva(provaId) {
             <li>A prova começará assim que você clicar em "Iniciar Prova"</li>
             <li>O tempo será contado a partir do horário de início da prova</li>
             <li>Não recarregue a página durante a prova</li>
+            <li><strong>No celular ou tablet, sair da tela da prova (outro app, tela inicial ou bloqueio) zera a nota</strong></li>
             <li>Após finalizar, não será possível retornar</li>
             <li>Certifique-se que a localização esteja habilitada para validar o acesso</li>
             ${mostrarMensagemAlunoaData ? '<li><strong>Esta prova precisa ser entregue HOJE!</strong></li>' : ''}
@@ -253,24 +254,15 @@ async function iniciarProvaSelecionada() {
     
     console.log('🔄 Iniciando prova selecionada:', provaSelecionada._id);
     
-    // Precisa ser pedido aqui, ainda dentro do clique do aluno
-    const tela = document.documentElement;
-    if (tela.requestFullscreen) tela.requestFullscreen().catch(() => {});
-    
     fecharModal('modalIniciarProva');
     
-    await iniciarProva(provaSelecionada._id);
-    
-    // Se a prova não abriu (erro ou aviso), sai da tela cheia
-    if (!document.getElementById('telaProva') && document.fullscreenElement) {
-        document.exitFullscreen().catch(() => {});
-    }
+    iniciarProva(provaSelecionada._id);
 }
 
 // Mudar de página derruba a tela cheia. Por isso, a validação e a prova
 // abrem num quadro por cima da área do aluno.
 function abrirEmTelaCheia(url) {
-    if (!document.fullscreenElement) {
+    if (!document.documentElement.requestFullscreen) {
         window.location.href = url; // navegador sem tela cheia (ex.: iPhone)
         return;
     }
@@ -287,7 +279,7 @@ function abrirEmTelaCheia(url) {
         else quadro.contentWindow.focus();
     });
     // Se o aluno sair da tela cheia, avisa a prova para registrar
-    let cheia = true;
+    let cheia = document.fullscreenElement === document.documentElement;
     document.addEventListener('fullscreenchange', () => {
         const pagina = quadro.contentWindow;
         if (!document.fullscreenElement && cheia && pagina.location.pathname.includes('realizar-prova')) {
@@ -394,6 +386,8 @@ async function iniciarProva(provaId) {
         }
         
         esconderLoading();
+        // Sem validação facial: a tela cheia entra já
+        await document.documentElement.requestFullscreen?.().catch(() => {});
         abrirEmTelaCheia(`/realizar-prova.html?token=${acessoData.provaToken}`);
         
     } catch (error) {

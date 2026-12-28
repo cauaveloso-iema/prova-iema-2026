@@ -111,13 +111,17 @@
   // Campo fixo da câmera, com a direção do olhar e a contagem de desvios
   function criarCampo() {
     const estilo = document.createElement('style');
+    // Faixa fina no topo, com a câmera à direita: não cobre as questões
     estilo.textContent = `
-      .campo-camera{position:fixed;left:12px;bottom:12px;z-index:9000;width:200px;background:#fff;color:#111827;border:2px solid #10b981;border-radius:10px;overflow:hidden;font:600 13px system-ui,sans-serif;text-align:center}
+      .campo-camera{position:fixed;left:0;right:0;top:0;z-index:9000;box-sizing:content-box;height:66px;padding:env(safe-area-inset-top,0px) 10px 0;display:flex;align-items:center;justify-content:flex-end;gap:10px;background:#fff;color:#111827;border-bottom:3px solid #10b981;font:600 12px/1.35 system-ui,sans-serif;text-align:right}
       .campo-camera.alerta{border-color:#ef4444}
-      .campo-camera video{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;transform:scaleX(-1);background:#000}
-      .campo-camera div{padding:6px}
-      @media (min-width:1100px){body.com-camera{padding-left:224px}}
-      @media (max-width:700px){.campo-camera{width:120px;font-size:11px}body.com-camera{padding-bottom:150px}}`;
+      .campo-camera video{width:80px;height:60px;object-fit:cover;transform:scaleX(-1);border-radius:6px;background:#000;flex:none}
+      body.camera-topo{padding-top:calc(69px + env(safe-area-inset-top,0px))}
+      .camera-topo .monitor-panel,.camera-topo .menu-questoes-rapido{margin-top:69px}
+      @media (max-width:700px){.campo-camera{height:52px;font-size:11px}.campo-camera video{width:61px;height:46px}body.camera-topo{padding-top:calc(55px + env(safe-area-inset-top,0px))}.camera-topo .monitor-panel,.camera-topo .menu-questoes-rapido{margin-top:55px}}
+      .campo-camera.lateral{right:auto;box-sizing:border-box;height:auto;padding:8px;flex-direction:column-reverse;gap:6px;border:2px solid #10b981;border-radius:12px;text-align:center}
+      .campo-camera.lateral.alerta{border-color:#ef4444}
+      .campo-camera.lateral video{width:100%;max-width:220px;height:auto;aspect-ratio:4/3}`;
     const campo = document.createElement('section');
     campo.className = 'campo-camera';
     campo.id = 'campoCamera';
@@ -127,10 +131,27 @@
     const total = document.createElement('div');
     total.id = 'totalDesvios';
     total.textContent = acess ? 'Olhar não avaliado (acessibilidade)' : 'Desvios de olhar: 0';
-    campo.append(video, situacao, total);
+    const textos = document.createElement('div');
+    textos.append(situacao, total);
+    campo.append(textos, video);
     document.head.appendChild(estilo);
     document.body.appendChild(campo);
-    document.body.classList.add('com-camera');
+    posicionar();
+    setInterval(posicionar, 500); // o quadro de questões é recriado durante a prova
+    window.addEventListener('resize', posicionar);
+  }
+
+  // Computador: coluna da direita, abaixo do quadro "Questões". Tela estreita: faixa no topo.
+  function posicionar() {
+    const campo = document.getElementById('campoCamera');
+    const r = document.getElementById('menuQuestoesRapido')?.getBoundingClientRect();
+    const lateral = window.innerWidth > 900 && !!r && r.width > 0 && r.width < 400
+      && r.left > window.innerWidth * 0.6 && r.bottom + 260 < window.innerHeight;
+    campo.classList.toggle('lateral', lateral);
+    document.body.classList.toggle('camera-topo', !lateral);
+    campo.style.top = lateral ? `${r.bottom + 12}px` : '';
+    campo.style.left = lateral ? `${r.left}px` : '';
+    campo.style.width = lateral ? `${r.width}px` : '';
   }
 
   function mostrarSituacao(rostos, virado, baixa) {
@@ -138,7 +159,7 @@
     const texto = rostos > 1 ? 'Mais de uma pessoa' : virado && !acess ? 'Olhar desviado'
       : baixa && !acess ? 'Cabeça baixa' : rostos === 0 ? 'Rosto não encontrado' : 'Olhando para a tela';
     situacao.textContent = texto;
-    situacao.parentElement.classList.toggle('alerta', texto !== 'Olhando para a tela' && (texto !== 'Cabeça baixa' || longa));
+    document.getElementById('campoCamera').classList.toggle('alerta', texto !== 'Olhando para a tela' && (texto !== 'Cabeça baixa' || longa));
     if (!acess) document.getElementById('totalDesvios').textContent = `Desvios de olhar: ${desvios}`;
   }
 

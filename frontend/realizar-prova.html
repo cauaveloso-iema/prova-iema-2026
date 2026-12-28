@@ -1297,6 +1297,21 @@
         }
         
         configurarMonitoramento() {
+            // 0. Celular/tablet: sair da tela da prova zera a nota
+            const celular = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+                || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+            const chaveSaida = 'saiu_prova_' + prova._id + '_' + JSON.parse(localStorage.getItem('user_data') || '{}').id;
+            this.chaveSaida = chaveSaida;
+            const zerar = () => {
+                if (this.provaCancelada || this.provaSendoFinalizada || window._permitirSaidaProva
+                    || this.bloqueioNavegacao?.saidaConfirmada) return;
+                localStorage.setItem(chaveSaida, '1'); // se o envio falhar, zera quando voltar
+                this.provaCancelada = true;
+                this.cancelarProva('Violação: saiu da prova no celular');
+            };
+            if (celular) document.addEventListener('visibilitychange', () => { if (document.hidden) zerar(); });
+            if (localStorage.getItem(chaveSaida)) setTimeout(zerar, 1000);
+
             // 1. Monitorar perda de foco - PERMITIR para acessibilidade
             document.addEventListener('visibilitychange', () => {
                 // Verificar se acessibilidade está ativa
@@ -2172,6 +2187,7 @@
                 
                 const response = await fetch(API_BASE_URL + '/provas/' + prova._id + '/cancelar', {
                     method: 'POST',
+                    keepalive: true,
                     headers: {
                         'Authorization': 'Bearer ' + authToken,
                         'Content-Type': 'application/json'
@@ -2182,6 +2198,7 @@
                 const data = await response.json();
                 
                 if (data.success) {
+                    localStorage.removeItem(this.chaveSaida);
                     console.log('✅ Prova cancelada no servidor com sucesso! Motivo:', motivo);
                     
                     localStorage.removeItem(`prova_${prova._id}`);

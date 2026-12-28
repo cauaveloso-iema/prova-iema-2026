@@ -732,9 +732,23 @@
                 ['provaToken_temp', 'provaData_temp', 'provaDados_temp', 'provaId_temp'].forEach((k) => localStorage.removeItem(k));
 
                 pararCamera();
-                setTimeout(() => {
-                    window.location.href = `/realizar-prova.html?token=${encodeURIComponent(estado.tokenProva)}`;
-                }, 1200);
+                const destino = `/realizar-prova.html?token=${encodeURIComponent(estado.tokenProva)}`;
+                const tela = window.parent !== window && window.parent.document.documentElement;
+                if (!tela || !tela.requestFullscreen || window.parent.document.fullscreenElement) {
+                    setTimeout(() => { window.location.href = destino; }, 1200);
+                    return;
+                }
+                // O navegador só libera a tela cheia com um toque do aluno
+                setInstrucao('✅ Identidade confirmada!', 'Toque em "Começar a prova"');
+                estado.rodando = false;
+                btnValidar.removeEventListener('click', iniciarValidacao);
+                btnValidar.innerHTML = '<i class="fas fa-play"></i> Começar a prova';
+                btnValidar.style.display = '';
+                btnValidar.disabled = false;
+                btnValidar.addEventListener('click', async () => {
+                    await tela.requestFullscreen().catch(() => {});
+                    window.location.href = destino;
+                }, { once: true });
                 return;
             }
 
