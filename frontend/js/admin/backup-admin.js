@@ -1161,40 +1161,30 @@
             total = lotes.length;
         };
 
-        // Executa a ação em cada lote, um por vez, mostrando o progresso.
-        const emMassa = async (titulo, ids, acao) => {
-            let feitos = 0;
-            let falhas = 0;
-            let ultimoErro = '';
-            for (let i = 0; i < ids.length; i++) {
-                this._bkProgresso(titulo, { progresso: (i / ids.length) * 100, mensagem: `${i + 1} de ${ids.length}` });
+        // Envia os lotes em blocos para o servidor, mostrando o progresso.
+        const emMassa = async (titulo, url, ids, tamanho) => {
+            const r = { feitos: 0, falhas: 0, restaurados: 0, jaExistiam: 0, aviso: '' };
+            let erro = '';
+            for (let i = 0; i < ids.length; i += tamanho) {
+                this._bkProgresso(titulo, { progresso: (i / ids.length) * 100, mensagem: `${i} de ${ids.length}` });
                 try {
-                    await acao(ids[i]);
-                    feitos++;
+                    const d = await this._bkFetch(url, { method: 'POST', body: JSON.stringify({ lotes: ids.slice(i, i + tamanho) }) });
+                    ['feitos', 'falhas', 'restaurados', 'jaExistiam'].forEach((k) => { r[k] += Number(d[k]) || 0; });
+                    erro = d.erro || erro;
                 } catch (error) {
-                    falhas++;
-                    ultimoErro = error.message;
-                    if (error.status === 401 || error.status === 403 || error.status === 429) {
-                        falhas += ids.length - i - 1;
-                        break;
-                    }
+                    r.falhas += ids.length - i;
+                    erro = error.message;
+                    break;
                 }
             }
-            return { feitos, falhas, aviso: falhas ? ` ${falhas} não concluída(s): ${ultimoErro}` : '' };
-        };
-
-        const excluirLote = async (id) => {
-            try {
-                await this._bkFetch(`/lixeira/lote/${encodeURIComponent(id)}`, { method: 'DELETE' });
-            } catch (error) {
-                if (error.status !== 404) throw error; // 404 = já não está na lixeira
-            }
+            if (r.falhas) r.aviso = ` ${r.falhas} não concluída(s): ${erro}`;
+            return r;
         };
 
         const excluirVarios = async (ids, titulo, texto) => {
             const ok = await this._bkConfirmar(titulo, `${texto}<br><br><strong>Esta ação não pode ser desfeita.</strong>`);
             if (!ok) return;
-            const r = await emMassa('Excluindo definitivamente...', ids, excluirLote);
+            const r = await emMassa('Excluindo definitivamente...', '/lixeira/excluir-lotes', ids, 50);
             this._bkFecharProgresso();
             this._bkToast(`${r.feitos} exclusão(ões) removida(s) da lixeira.${r.aviso}`, r.falhas ? 'error' : 'success');
             await carregar(true);
@@ -1223,16 +1213,10 @@
             const ok = await this._bkConfirmar('♻️ Restaurar selecionados',
                 `Restaurar <strong>${ids.length}</strong> exclusão(ões) selecionada(s)?<br><br>Registros que já existirem de novo <strong>não serão alterados</strong>.`);
             if (!ok) return;
-            let restaurados = 0;
-            let jaExistiam = 0;
-            const r = await emMassa('Restaurando registros...', ids, async (id) => {
-                const d = await this._bkFetch(`/lixeira/lote/${encodeURIComponent(id)}/restaurar`, { method: 'POST' });
-                restaurados += Number(d.restaurados) || 0;
-                jaExistiam += Number(d.jaExistiam) || 0;
-            });
+            const r = await emMassa('Restaurando registros...', '/lixeira/restaurar-lotes', ids, 10);
             this._bkFecharProgresso();
-            this._bkToast(`${restaurados} registro(s) restaurado(s).` +
-                (jaExistiam ? ` ${jaExistiam} já existia(m).` : '') + r.aviso, r.falhas ? 'error' : 'success');
+            this._bkToast(`${r.restaurados} registro(s) restaurado(s).` +
+                (r.jaExistiam ? ` ${r.jaExistiam} já existia(m).` : '') + r.aviso, r.falhas ? 'error' : 'success');
             await carregar(true);
         };
 

@@ -265,6 +265,51 @@ router.delete('/lixeira/lote/:loteId', CRITICO, rota(async (req, res) => {
   res.json({ success: true });
 }));
 
+// ---------- em massa (selecionados / esvaziar lixeira) ----------
+const MAX_LOTES_POR_CHAMADA = 100;
+
+// Executa a ação lote a lote; a falha de um não interrompe os demais.
+async function paraCadaLote(req, res, acao) {
+  const lotes = req.body && req.body.lotes;
+  if (!Array.isArray(lotes) || !lotes.length || lotes.length > MAX_LOTES_POR_CHAMADA ||
+      !lotes.every((l) => typeof l === 'string' && l)) {
+    return res.status(400).json({ success: false, error: `Envie de 1 a ${MAX_LOTES_POR_CHAMADA} lotes.` });
+  }
+  const resultado = { feitos: 0, falhas: 0, erro: '' };
+  for (const loteId of new Set(lotes)) {
+    try {
+      await acao(loteId, resultado);
+      resultado.feitos++;
+    } catch (e) {
+      resultado.falhas++;
+      resultado.erro = e.message;
+      logger.error(`❌ [Lixeira] Lote ${loteId}: ${e.message}`);
+    }
+  }
+  res.json({ success: true, ...resultado });
+}
+
+router.post('/lixeira/excluir-lotes', CRITICO, rota(async (req, res) => {
+  await paraCadaLote(req, res, async (loteId) => {
+    try {
+      await svc.excluirLoteDaLixeira(loteId);
+    } catch (e) {
+      if (e.status !== 404) throw e; // 404 = já não está na lixeira
+    }
+    logger.warn(`🗑️ [Lixeira] Lote ${loteId} excluído definitivamente por ${req.userId}`);
+  });
+}));
+
+router.post('/lixeira/restaurar-lotes', CRITICO, rota(async (req, res) => {
+  const soma = { restaurados: 0, jaExistiam: 0 };
+  await paraCadaLote(req, res, async (loteId, resultado) => {
+    const r = await svc.restaurarLote(loteId, quemEsta(req));
+    soma.restaurados += Number(r.restaurados) || 0;
+    soma.jaExistiam += Number(r.jaExistiam) || 0;
+    Object.assign(resultado, soma);
+  });
+}));
+
 router.post('/lixeira/:id/restaurar', CRITICO, rota(async (req, res) => {
   const sobrescrever = !!(req.body && req.body.sobrescrever);
   const r = await svc.restaurarDaLixeira(req.params.id, quemEsta(req), { sobrescrever });
