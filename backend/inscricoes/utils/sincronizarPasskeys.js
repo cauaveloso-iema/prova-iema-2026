@@ -16,6 +16,8 @@ async function executar() {
     const porNome = new Map(); // null = homônimos: não arrisca
     for (const a of alunos) porNome.set(norm(a.nome), porNome.has(norm(a.nome)) ? null : a);
 
+    await revogarApagados(passkeys, alunos.length);
+
     let atualizadas = 0;
     for (const p of passkeys) {
         const aluno = p.matriculaId ? porId.get(String(p.matriculaId)) : porNome.get(norm(p.alunoNome));
@@ -41,6 +43,26 @@ async function executar() {
     }
     if (atualizadas) console.log(`🔄 [PASSKEYS] ${atualizadas} vínculo(s) atualizado(s) com o cadastro de alunos.`);
     return atualizadas;
+}
+
+// Revoga (não apaga) o vínculo de quem foi excluído do cadastro. Inativo não conta como excluído.
+async function revogarApagados(passkeys, totalAlunos) {
+    const comId = passkeys.filter(p => p.matriculaId);
+    if (!comId.length || !totalAlunos) return; // cadastro vazio: não mexe em nada
+
+    const existentes = await User.find({ _id: { $in: comId.map(p => p.matriculaId) } }).select('_id').lean();
+    const ids = new Set(existentes.map(u => String(u._id)));
+    const orfas = comId.filter(p => !ids.has(String(p.matriculaId)));
+    if (!orfas.length) return;
+
+    // Trava: mais da metade sumindo de uma vez indica reimportação ou erro
+    if (orfas.length > 5 && orfas.length > comId.length / 2) {
+        console.warn(`⚠️ [PASSKEYS] ${orfas.length} de ${comId.length} vínculos sem aluno. Nada foi revogado, confira o cadastro.`);
+        return;
+    }
+
+    await PasskeyCredencial.updateMany({ _id: { $in: orfas.map(p => p._id) } }, { $set: { ativo: false } });
+    console.log(`🚫 [PASSKEYS] ${orfas.length} vínculo(s) revogado(s): aluno excluído do cadastro.`);
 }
 
 let emAndamento = null;
