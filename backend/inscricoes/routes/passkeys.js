@@ -19,6 +19,7 @@ const passkeyCrypto = require('../utils/passkeyCrypto');
 const { soDigitos, hashCPF, texto } = require('../utils/seguranca');
 const { authenticateToken, podeConsultar, podeEditar } = require('../middlewares/auth-inscricoes');
 const Formulario = require('../models/Formulario');
+const sincronizarPasskeys = require('../utils/sincronizarPasskeys');
 
 // Cache em memória dos challenges (TTL 5 min)
 const challenges = new Map();
@@ -345,6 +346,9 @@ router.get('/listar/:cpfHash', authenticateToken, podeConsultar, async (req, res
 // ---- GET /passkeys/admin (Listar todas) ----
 router.get('/admin', authenticateToken, podeConsultar, async (req, res) => {
     try {
+        // Atualiza turma/curso antes de filtrar e listar
+        await sincronizarPasskeys().catch(e => console.warn('⚠️ [PASSKEYS] Sincronização:', e.message));
+
         const pagina = Math.max(1, parseInt(req.query.pagina, 10) || 1);
         const limite = Math.min(100, Math.max(5, parseInt(req.query.limite, 10) || 20));
         const filtro = {};

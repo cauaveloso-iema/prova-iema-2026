@@ -467,7 +467,7 @@ class VincularBiometria {
             // O campo `origem` é definido pelo endpoint /api/visitas-publico/alunos
             const origem = aluno.origem || '';
             const ehInscricao = origem === 'Inscrição';
-            const ehMatricula = origem === 'Matrícula';
+            const ehMatricula = !ehInscricao; // a busca da tela traz o ID do aluno sem o campo origem
 
             const payload = {
                 cpf,
