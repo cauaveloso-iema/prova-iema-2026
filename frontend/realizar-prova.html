@@ -133,6 +133,12 @@
     }, 500);
 })();
 </script>
+<style>
+    html:not(.com-acessibilidade) :is(#toggle-buttons-btn, #accessibilityToggle, #voiceCommandToggle,
+        #accessibilityPanel, #btnAcessibilidadeProva, div[vw], [vw-access-button], [vw-plugin-wrapper]) {
+        display: none !important;
+    }
+</style>
 </head>
 <body>
     <!-- Modal de Confirmação de Saída -->
@@ -353,7 +359,9 @@
 
     <!-- Sistema de Acessibilidade (SEGUNDO) -->
     <script src="js/acessibilidade.js"></script>
-    <script src="js/dialog-helper.js"></script> 
+    <script src="js/dialog-helper.js"></script>
+    <link rel="stylesheet" href="css/camera-prova.css">
+    <script src="js/camera-prova.js"></script> 
 
     <script>
 
@@ -2535,8 +2543,7 @@
             if (minutosRestantes <= 0) {
                 clearInterval(contadorHorario);
                 // Mostrar aviso de que o horário terminou
-                alert('⏰ O horário da prova terminou! A prova será automaticamente finalizada.');
-                finalizarProva();
+                alert('⏰ O horário da prova terminou! A prova será automaticamente finalizada.').then(finalizarProva);
             } else {
                 // Atualizar interface se necessário
                 const tempoElement = document.getElementById('tempoRestanteHorario');
@@ -2609,6 +2616,8 @@
             }
             
             // Inicializar monitoramento
+            // Câmera antes do controle de foco: o pedido de permissão não conta como saída
+            if (window.cameraProva) await window.cameraProva.iniciar(prova._id);
             monitoramento = new MonitoramentoProva();
             iniciarProvaInterface();
             
@@ -2619,7 +2628,107 @@
         }
     }
     
+    function dadosDoUsuario() {
+        try { return JSON.parse(localStorage.getItem('user_data') || '{}'); } catch (_) { return {}; }
+    }
+    function idDoAluno() {
+        const u = dadosDoUsuario();
+        return String(u.id || u._id || u.matricula || '');
+    }
+
+    // Recupera o que já foi respondido (queda de energia, app fechado etc.)
+    function restaurarRespostas() {
+        try {
+            const salvo = JSON.parse(localStorage.getItem('prova_' + prova._id) || 'null');
+            if (!salvo) return;
+            if (salvo.dono && salvo.dono !== idDoAluno()) {
+                // computador compartilhado: não usa dados de outro aluno
+                localStorage.removeItem('prova_' + prova._id);
+                localStorage.removeItem('tempo_prova_' + prova._id);
+                return;
+            }
+            respostas = salvo.respostas || {};
+            setTimeout(() => { atualizarProgresso(); atualizarMenuRapido(); }, 600);
+        } catch (e) { console.warn('Não foi possível restaurar as respostas:', e); }
+    }
+
+    // Botões de adaptação só para quem precisa
+    function aplicarFiltroAcessibilidade() {
+        const precisa = !!dadosDoUsuario().precisaAcessibilidade || prova.adaptada === true || prova.tipoProva === 'adaptada';
+        document.documentElement.classList.toggle('com-acessibilidade', precisa);
+    }
+
+    function idDoAparelho() {
+        let id = localStorage.getItem('aparelho_id');
+        if (!id) {
+            id = Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+            localStorage.setItem('aparelho_id', id);
+        }
+        return id;
+    }
+
+    function avisoFixo(id, texto, telaToda) {
+        let el = document.getElementById(id);
+        if (!texto) { if (el) el.remove(); return; }
+        if (!el) {
+            el = document.createElement('div');
+            el.id = id;
+            el.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:100001;padding:12px;text-align:center;font-weight:600;background:#fef3c7;color:#92400e'
+                + (telaToda ? ';bottom:0;display:flex;align-items:center;justify-content:center;font-size:1.2rem' : ';pointer-events:none');
+            document.body.appendChild(el);
+        }
+        el.textContent = texto;
+    }
+
+    // Envia o andamento ao servidor a cada 10s
+    function iniciarSincronizacao() {
+        let sincronizado = false, ocupado = false, intervalo = null;
+        const enviar = async () => {
+            if (ocupado || provaFinalizada || monitoramento?.provaCancelada) return;
+            ocupado = true;
+            const limite = new AbortController();
+            const relogio = setTimeout(() => limite.abort(), 8000);
+            try {
+                const r = await fetch(`${API_BASE_URL}/provas/${prova._id}/progresso`, {
+                    method: 'POST',
+                    signal: limite.signal,
+                    headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ sessao: idDoAparelho(), respostas: sincronizado ? respostas : undefined })
+                });
+                const d = await r.json();
+                if (r.status === 409) {
+                    clearInterval(intervalo);
+                    avisoFixo('avisoOutroAparelho', d.error, true);
+                    return;
+                }
+                if (!d.success) return;
+                avisoFixo('avisoSemConexao');
+                if (!sincronizado) {
+                    // mesmo aparelho: o que está aqui é mais novo; outro aparelho: vale o servidor
+                    respostas = d.mesmoAparelho ? { ...d.respostas, ...respostas } : d.respostas;
+                    tempoInicio = new Date(Date.now() - d.decorridoSegundos * 1000);
+                    sincronizado = true;
+                    salvarRespostasLocalmente();
+                    carregarQuestaoAtual();
+                    atualizarProgresso();
+                    atualizarMenuRapido();
+                }
+            } catch (e) {
+                avisoFixo('avisoSemConexao', '📡 Sem conexão. Suas respostas estão guardadas neste aparelho.');
+            } finally {
+                clearTimeout(relogio);
+                ocupado = false;
+            }
+        };
+        intervalo = setInterval(enviar, 10000);
+        window.addEventListener('online', enviar);
+        setTimeout(enviar, 800);
+    }
+
     function iniciarProvaInterface() {
+        restaurarRespostas();
+        iniciarSincronizacao();
+        aplicarFiltroAcessibilidade();
         console.log('📝 Dados completos da prova:', prova);
         
         document.getElementById('provaTitulo').textContent = prova.titulo || 'Prova sem título';
@@ -3371,8 +3480,7 @@
                 timerElement.style.color = '#dc2626';
                 
                 setTimeout(() => {
-                    alert('⏰ TEMPO ESGOTADO! O prazo para esta prova terminou.');
-                    finalizarProva();
+                    alert('⏰ TEMPO ESGOTADO! O prazo para esta prova terminou.').then(finalizarProva);
                 }, 1000);
                 return;
             }
@@ -3459,6 +3567,7 @@
     function salvarRespostasLocalmente() {
         if (prova && prova._id) {
             const dados = {
+                dono: idDoAluno(),
                 respostas: respostas,
                 tempo: tempoTotal,
                 timestamp: new Date().toISOString()
@@ -3524,11 +3633,6 @@
         // 2. DESATIVAR PROTEÇÕES TEMPORARIAMENTE
         window.onbeforeunload = null;
 
-        if (monitoramento) {
-            monitoramento.provaSendoFinalizada = true;
-            console.log('✅ Monitoramento pausado para finalização');
-        }
-
         if (timerInterval) {
             clearInterval(timerInterval);
             timerInterval = null;
@@ -3577,8 +3681,8 @@
             return new Promise((resolve) => {
                 console.log(`📍 Exibindo confirmação: ${mensagem.substring(0, 50)}...`);
 
-                window.acessibilidadeAtiva = true;
-                window.acessibilidadeClicada = true;
+                
+                
 
                 const modal = document.querySelector('.modal-saida.active') ||
                             document.querySelector('.modal-warning.active');
@@ -3713,6 +3817,7 @@
 
         provaFinalizada = true;
         window.provaFinalizada = true;
+        if (monitoramento) monitoramento.provaSendoFinalizada = true;
 
         if (prova && prova._id) {
             localStorage.setItem('provaFinalizada_' + prova._id, 'true');
@@ -3725,7 +3830,10 @@
             console.log('📤 ETAPA 3: Preparação e envio das respostas');
 
             document.getElementById('provaContent').style.display = 'none';
-            document.getElementById('loadingScreen').style.display = 'flex';
+            const telaEnvio = document.getElementById('loadingScreen');
+            if (window._telaCarregando) telaEnvio.innerHTML = window._telaCarregando;
+            window._telaCarregando = telaEnvio.innerHTML;
+            telaEnvio.style.display = 'flex';
 
             atualizarMensagemLoading('Preparando envio das respostas...');
             await new Promise(resolve => setTimeout(resolve, 500));
@@ -3762,6 +3870,7 @@
             console.log('🌐 Enviando dados para:', `${API_BASE_URL}/provas/${prova._id}/responder`);
 
             const dadosEnvio = {
+                sessao: idDoAparelho(),
                 respostas: respostasArray,
                 tempoGasto: tempoGastoMinutos,
                 timestamp: new Date().toISOString(),
@@ -3769,7 +3878,12 @@
                 respondidas: respondidas
             };
 
+            // Sem resposta em 45s: interrompe e mostra o erro (vale também para a leitura do JSON)
+            const controle = new AbortController();
+            setTimeout(() => controle.abort(), 45000);
+
             const response = await fetch(`${API_BASE_URL}/provas/${prova._id}/responder`, {
+                signal: controle.signal,
                 method: 'POST',
                 headers: {
                     'Authorization': `Bearer ${authToken}`,
@@ -3781,7 +3895,9 @@
             if (!response.ok) {
                 const errorText = await response.text();
                 console.error('❌ Erro HTTP:', response.status, errorText);
-                throw new Error(`Erro ao enviar respostas (${response.status})`);
+                let motivo = '';
+                try { motivo = JSON.parse(errorText).error || ''; } catch (_) { /* não é JSON */ }
+                throw new Error(motivo || `Erro ao enviar respostas (${response.status})`);
             }
 
             const data = await response.json();
@@ -3827,7 +3943,7 @@
                     '⏳ Aguarde a liberação da nota pelo professor.';
             }
 
-            alert(mensagemSucesso);
+            await alert(mensagemSucesso);
 
             // Redirecionar
             window.location.replace('/aluno.html?prova_finalizada=true&prova_id=' + encodeURIComponent(prova._id));
@@ -3838,8 +3954,7 @@
 
             restaurarEstado();
 
-            document.getElementById('loadingScreen').style.display = 'none';
-            document.getElementById('provaContent').style.display = 'flex';
+            document.getElementById('provaContent').style.display = 'none';
 
             // 🔥 REVERTER FLAG DE FINALIZAÇÃO
             provaFinalizada = false;
@@ -3858,13 +3973,13 @@
                         Ocorreu um erro durante o envio das respostas:
                     </p>
                     <div style="background: #fef2f2; border-left: 4px solid #ef4444; padding: 15px; border-radius: 8px; text-align: left; margin-bottom: 20px;">
-                        <strong style="color: #991b1b;">${error.message}</strong>
+                        <strong style="color: #991b1b;">${error.name === 'AbortError' ? 'O servidor demorou demais para responder.' : error.message}</strong>
                     </div>
                     <p style="color: #6b7280; margin-bottom: 25px;">
-                        <i class="fas fa-info-circle"></i> Suas respostas foram salvas localmente.<br>
-                        Tente finalizar novamente.
+                        <i class="fas fa-info-circle"></i> Não feche nem recarregue a página.<br>
+                        Volte à prova e finalize novamente.
                     </p>
-                    <button onclick="location.reload()" style="
+                    <button onclick="fecharErroEnvio()" data-seguro="true" style="
                         padding: 14px 30px;
                         background: linear-gradient(135deg, #4f46e5, #7c3aed);
                         color: white;
@@ -3875,10 +3990,16 @@
                         cursor: pointer;
                         box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
                     ">
-                        <i class="fas fa-redo"></i> Tentar Novamente
+                        <i class="fas fa-redo"></i> Voltar à prova
                     </button>
                 </div>
             `;
+            loadingScreen.style.display = 'flex';
+            window.fecharErroEnvio = () => {
+                loadingScreen.style.display = 'none';
+                loadingScreen.innerHTML = window._telaCarregando;
+                document.getElementById('provaContent').style.display = 'flex';
+            };
             return;
         }
     }
@@ -3985,12 +4106,25 @@
         // ============ INTEGRAÇÃO COM SISTEMA DE ACESSIBILIDADE ============
         
         // Sobrescrever funções de alert/confirm para marcar como ações de acessibilidade
-        const alertOriginal = window.alert;
         window.alert = function(message) {
-            window.acessibilidadeAtiva = true;
-            const resultado = alertOriginal(message);
-            setTimeout(() => { window.acessibilidadeAtiva = false; }, 100);
-            return resultado;
+            return new Promise((resolve) => {
+                const fundo = document.createElement('div');
+                fundo.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:20px';
+                const caixa = document.createElement('div');
+                caixa.style.cssText = 'background:#fff;color:#1f2937;border-radius:12px;padding:20px;max-width:420px;width:100%;max-height:85vh;overflow:auto';
+                const texto = document.createElement('p');
+                texto.style.cssText = 'white-space:pre-line;margin:0 0 16px';
+                texto.textContent = String(message);
+                const ok = document.createElement('button');
+                ok.textContent = 'OK';
+                ok.setAttribute('data-seguro', 'true');
+                ok.style.cssText = 'display:block;width:100%;padding:12px;border:0;border-radius:8px;background:#4f46e5;color:#fff;font-weight:600';
+                ok.onclick = () => { fundo.remove(); resolve(); };
+                caixa.append(texto, ok);
+                fundo.appendChild(caixa);
+                document.body.appendChild(fundo);
+                ok.focus();
+            });
         };
         
         const confirmOriginal = window.confirm;

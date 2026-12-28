@@ -270,6 +270,12 @@
                 });
                 const data = await res.json();
 
+                if (data.success && data.cameraBloqueada) {
+                    setInstrucao('Face ID não liberado', 'Só com a autorização do seu responsável. Redirecionando...');
+                    setTimeout(() => { window.location.href = '/aluno.html'; }, 2500);
+                    return { bloquear: true };
+                }
+
                 if (data.success && data.temFace && !data.precisaAtualizar && !MODO_ATUALIZAR) {
                     setCirculo('ok');
                     setInstrucao('✅ Face ID já cadastrado', 'Redirecionando...');

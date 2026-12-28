@@ -60,4 +60,11 @@ if (rotasPasskeysAuth) {
     });
 }
 
+// Termo da câmera em provas e listas de turmas/cursos
+try {
+    router.use('/camera', require('./routes/camera'));
+} catch (err) {
+    console.error('❌ [INSCRIÇÕES] Falha ao carregar routes/camera.js:', err.message);
+}
+
 module.exports = router;

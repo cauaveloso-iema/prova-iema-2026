@@ -522,6 +522,61 @@ router.put('/:id', authenticateToken, async (req, res) => {
 // ============================================================================
 // POST /:id/responder - Aluno responde prova (MC + discursivas)
 // ============================================================================
+// Andamento da prova: salva respostas, guarda o início e permite um aparelho por vez
+const ProvaProgresso = require('../models/ProvaProgresso');
+
+router.post('/:id/progresso', authenticateToken, async (req, res) => {
+  try {
+    const provaId = req.params.id;
+    const alunoId = req.userId;
+    const { sessao, respostas } = req.body;
+    if (!sessao || !mongoose.Types.ObjectId.isValid(provaId)) {
+      return res.status(400).json({ success: false, error: 'Dados inválidos' });
+    }
+    if (await Resultado.exists({ provaId, userId: alunoId })) {
+      return res.status(400).json({ success: false, error: 'Você já realizou esta prova' });
+    }
+
+    const aparelho = String(req.headers['user-agent'] || '').slice(0, 150);
+    let p = await ProvaProgresso.findOne({ provaId, alunoId });
+    const mesmoAparelho = !p || p.sessao === sessao;
+
+    if (!p) {
+      p = new ProvaProgresso({ provaId, alunoId, sessao });
+    } else if (p.finalizada) {
+      // liberaram o aluno para refazer: começa do zero
+      Object.assign(p, { sessao, inicio: new Date(), respostas: {}, interrupcoes: [], finalizada: false });
+    } else {
+      const parado = Math.round((Date.now() - p.ultimoSinal.getTime()) / 1000);
+      if (!mesmoAparelho && parado < 30) {
+        return res.status(409).json({ success: false, error: 'Esta prova está aberta em outro aparelho. Feche lá e aguarde 30 segundos.' });
+      }
+      if (!mesmoAparelho || parado > 90) {
+        p.interrupcoes.push({ em: new Date(), segundos: parado, aparelho, trocouAparelho: !mesmoAparelho });
+        logger.info(`⚠️ Prova ${provaId}: aluno ${alunoId} voltou após ${parado}s${mesmoAparelho ? '' : ' em OUTRO aparelho'}`);
+      }
+      p.sessao = sessao;
+    }
+
+    if (respostas && typeof respostas === 'object') {
+      p.respostas = respostas;
+      p.markModified('respostas');
+    }
+    p.ultimoSinal = new Date();
+    await p.save();
+
+    res.json({
+      success: true,
+      mesmoAparelho,
+      respostas: p.respostas || {},
+      decorridoSegundos: Math.floor((Date.now() - p.inicio.getTime()) / 1000)
+    });
+  } catch (error) {
+    logger.error('❌ Erro ao salvar andamento da prova:', error);
+    res.status(500).json({ success: false, error: 'Erro ao salvar o andamento' });
+  }
+});
+
 router.post('/:id/responder', authenticateToken, async (req, res) => {
   try {
     const provaId = req.params.id;
@@ -544,6 +599,12 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
 
     if (resultadoExistente || provaRealizadaExistente) {
       return res.status(400).json({ success: false, error: 'Você já realizou esta prova' });
+    }
+
+    // Quem perdeu a prova para outro aparelho não envia por cima
+    const andamento = await ProvaProgresso.findOne({ provaId, alunoId }).select('sessao');
+    if (andamento && andamento.sessao !== req.body.sessao) {
+      return res.status(409).json({ success: false, error: 'Esta prova está aberta em outro aparelho.' });
     }
 
     // ---------------- CORREÇÃO ----------------
@@ -670,19 +731,6 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
     await resultado.save();
     logger.info(`✅ Resultado salvo: ${resultado._id} | MC: ${acertosMC}/${totalMC} | Discursivas: ${discursivasTotal}`);
 
-    prova.totalParticipantes = (prova.totalParticipantes || 0) + 1;
-    if (prova.mediaNotas) {
-      const somaTotal = prova.mediaNotas * (prova.totalParticipantes - 1);
-      prova.mediaNotas = (somaTotal + notaAutomatica) / prova.totalParticipantes;
-    } else {
-      prova.mediaNotas = notaAutomatica;
-    }
-    prova.mediaNotas = parseFloat(prova.mediaNotas.toFixed(2));
-    if (temDiscursivas) {
-      prova.totalDiscursivasParaCorrigir = (prova.totalDiscursivasParaCorrigir || 0) + discursivasTotal;
-    }
-    await prova.save();
-
     let mensagemResposta = 'Prova finalizada com sucesso! ';
     if (precisaCorrecao) {
       mensagemResposta += 'Sua prova contém questões discursivas e será corrigida pelo professor.';
@@ -701,6 +749,20 @@ router.post('/:id/responder', authenticateToken, async (req, res) => {
       discursivasTotal,
       tempoGasto: tempoGasto || 0
     });
+    logger.info(`📨 Resposta enviada ao aluno ${alunoId}`);
+    ProvaProgresso.encerrar(provaId, alunoId);
+
+    // Estatísticas da prova: atualizadas DEPOIS da resposta, para não prender o aluno
+    const total = (prova.totalParticipantes || 0) + 1;
+    const media = prova.mediaNotas
+      ? (prova.mediaNotas * (total - 1) + notaAutomatica) / total
+      : notaAutomatica;
+    Prova.updateOne({ _id: prova._id }, {
+      $set: { mediaNotas: parseFloat(media.toFixed(2)) },
+      $inc: { totalParticipantes: 1, totalDiscursivasParaCorrigir: discursivasTotal }
+    })
+      .then(() => logger.info(`📈 Estatísticas atualizadas: prova ${provaId}`))
+      .catch((e) => logger.error('⚠️ Falha ao atualizar estatísticas da prova:', e));
   } catch (error) {
     logger.error('❌ Erro ao finalizar prova:', error);
     res.status(500).json({ success: false, error: 'Erro interno ao finalizar prova: ' + error.message });
@@ -721,7 +783,14 @@ try {
   console.warn('[provas] routes/face-id indisponível (Face ID será tratado como não validado):', err.message);
 }
 
-async function faceIdObrigatorio() {
+async function faceIdObrigatorio(alunoId) {
+  // Câmera ativada pelo super_admin: só valida quem tem autorização do responsável
+  try {
+    const camera = require('../inscricoes/utils/consentimentoCamera');
+    if (alunoId && await camera.cameraAtiva()) return await camera.exigeValidacao(alunoId);
+  } catch (err) {
+    logger.error('[provas] Falha ao ler a regra da câmera:', err.message);
+  }
   if (!Config) return false;
   try {
     const cfg = await Config.findOne({ chave: 'seguranca.exigirFaceIdProvas' });
@@ -734,7 +803,7 @@ async function faceIdObrigatorio() {
 
 /** Devolve null se pode seguir; senão { status, body } para responder. */
 async function checarFaceValidada(req, alunoId, provaId) {
-  if (!(await faceIdObrigatorio())) return null;
+  if (!(await faceIdObrigatorio(alunoId))) return null;
 
   // Professor/admin pré-visualizando a prova não passam por reconhecimento
   const u = alunoId ? await User.findById(alunoId).select('role') : null;
@@ -845,7 +914,7 @@ router.get('/:id/acesso', authenticateToken, async (req, res) => {
     const aluno = await User.findById(alunoId).select('precisaAcessibilidade condicaoAcessibilidade role nome email');
     if (!aluno) return res.status(404).json({ success: false, error: 'Aluno não encontrado' });
 
-    const exigirFaceId = await faceIdObrigatorio();
+    const exigirFaceId = await faceIdObrigatorio(aluno._id);
 
     const prova = await Prova.findById(provaId)
       .populate('turmaId', 'nome disciplina alunos')
@@ -1744,6 +1813,7 @@ router.post('/:provaId/cancelar', authenticateToken, async (req, res) => {
       }
     }
 
+    require('../models/ProvaProgresso').encerrar(provaId, alunoId);
     res.json({
       success: true,
       message: isViolacao ? 'Prova cancelada por violação' : 'Prova cancelada por prazo',

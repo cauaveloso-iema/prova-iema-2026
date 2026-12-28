@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Prova com Face ID — EducaPleno</title>
+<meta name="theme-color" content="#0f766e">
+<link rel="icon" href="/icons/favicon.ico">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<script src="/js/vlibras-oficial.js"></script>
+<script src="/js/acessibilidade.js"></script>
+<script src="/js/toggle-buttons.js"></script>
+<script src="/js/draggable.js"></script>
+<link rel="stylesheet" href="css/vincular-biometria.css">
+<link rel="stylesheet" href="css/autorizar-camera.css">
+</head>
+<body>
+<div class="animated-bg"><div class="blob blob-1"></div><div class="blob blob-2"></div><div class="blob blob-3"></div></div>
+<main class="cam-pagina">
+  <header class="cam-topo" hidden>
+    <div class="cam-icone"><i class="fas fa-camera"></i></div>
+    <h1>Prova com Face ID</h1>
+    <p>Autorização do responsável</p>
+  </header>
+    <section class="hero-section hero-intro" data-passo="0">
+    <div class="hero-icon"><i class="fas fa-camera"></i></div>
+    <h1>Prova com Face ID</h1>
+    <p class="hero-subtitle">Aqui o responsável decide se a escola pode usar a câmera para confirmar a identidade do aluno e acompanhar as provas feitas pelo computador ou celular.</p>
+    <div class="intro-cards">
+      <div class="intro-card">
+        <div class="intro-card-icon" style="background:linear-gradient(135deg,#667eea,#764ba2)"><i class="fas fa-search"></i></div>
+        <h3>1. Encontre o aluno</h3><p>Busque pelo nome ou pela turma.</p>
+      </div>
+      <div class="intro-card">
+        <div class="intro-card-icon" style="background:linear-gradient(135deg,#3b82f6,#2563eb)"><i class="fas fa-id-card"></i></div>
+        <h3>2. Informe seus dados</h3><p>Seu nome completo e CPF.</p>
+      </div>
+      <div class="intro-card">
+        <div class="intro-card-icon" style="background:linear-gradient(135deg,#10b981,#059669)"><i class="fas fa-fingerprint"></i></div>
+        <h3>3. Leia e responda</h3><p>Autorize ou não, e confirme com a biometria do celular.</p>
+      </div>
+    </div>
+    <div class="intro-aviso"><i class="fas fa-info-circle"></i>
+      <span>Autorizar é <strong>opcional</strong>. Sem autorização, o aluno faz a prova normalmente, sem câmera. A autorização só vale depois que a escola confirmar.</span></div>
+    <button type="button" class="btn-continuar-grande" data-ir="1"><i class="fas fa-arrow-right"></i> Começar</button>
+  </section>
+  <nav class="stepper-global cam-passos" id="passos" hidden aria-label="Etapas"><div class="stepper-track">
+      <div class="stepper-item" data-step="1"><div class="stepper-dot"><i class="fas fa-user-graduate"></i></div><span class="stepper-label">Aluno</span></div>
+      <div class="stepper-line"></div>
+      <div class="stepper-item" data-step="2"><div class="stepper-dot"><i class="fas fa-id-card"></i></div><span class="stepper-label">Responsável</span></div>
+      <div class="stepper-line"></div>
+      <div class="stepper-item" data-step="3"><div class="stepper-dot"><i class="fas fa-shield-alt"></i></div><span class="stepper-label">Termo</span></div>
+  </div></nav>
+  <p id="aviso" class="cam-aviso" role="alert"></p>
+  <section class="cam-card" data-passo="1" hidden>
+    <h2><i class="fas fa-user-graduate"></i> Aluno</h2>
+    <div class="cam-grade">
+      <label class="cam-campo "><span>Turma</span><select id="turma"><option value="">Todas as turmas</option></select></label>
+      <label class="cam-campo "><span>Curso</span><select id="curso"><option value="">Todos os cursos</option></select></label>
+      <label class="cam-campo cam-larga"><span>Buscar pelo nome</span><input id="busca" autocomplete="off" placeholder="Digite ao menos 3 letras"></label>
+      <label class="cam-campo cam-larga"><span>Aluno *</span><select id="aluno"><option value="">Escolha a turma ou digite o nome</option></select></label>
+    </div>
+    <button type="button" class="cam-btn cam-sim cam-avancar" data-ir="2">Continuar</button>
+  </section>
+  <section class="cam-card" data-passo="2" hidden>
+    <h2><i class="fas fa-id-card"></i> Responsável</h2>
+    <div class="cam-grade">
+      <label class="cam-campo "><span>Nome completo *</span><input id="nome" maxlength="150" autocomplete="name"></label>
+      <label class="cam-campo "><span>CPF *</span><input id="cpf" inputmode="numeric" maxlength="14" placeholder="000.000.000-00"></label>
+    </div>
+    <button type="button" class="cam-btn cam-sim cam-avancar" data-ir="3">Continuar</button>
+    <button type="button" class="cam-voltar" data-ir="1">Voltar</button>
+  </section>
+  <section class="cam-card" data-passo="3" hidden>
+    <h2><i class="fas fa-shield-alt"></i> Termo de privacidade</h2>
+    <div class="cam-termo" tabindex="0">
+      <p><strong>O que será feito:</strong> antes da prova, a câmera confirma que é o próprio aluno. Durante a prova, o sistema verifica se o rosto aparece, se há mais de uma pessoa, se é outra pessoa e se o aluno desvia o olhar.</p>
+      <p><strong>O que é guardado:</strong> no cadastro facial, uma foto do rosto e as medidas faciais. Na prova não há gravação nem envio de imagens: o aparelho envia medidas do rosto para conferir a identidade, e ficam registrados só a hora, o tipo e a duração dos alertas, por até 180 dias, vistos por professores e administradores.</p>
+      <p><strong>Seus direitos:</strong> o alerta não cancela a prova sozinho. Sem autorização, o aluno faz a prova sem câmera e o professor vê essa indicação. Você pode mudar a resposta nesta página ou pedir à escola a exclusão do cadastro facial. Rosto é dado pessoal sensível (LGPD, art. 11).</p>
+    </div>
+    <label class="cam-aceite"><input type="checkbox" id="li"><span>Li o termo e sou o responsável legal pelo aluno.</span></label>
+    <div class="cam-botoes">
+      <button type="button" class="cam-btn cam-sim" id="sim"><i class="fas fa-fingerprint"></i> Autorizo</button>
+      <button type="button" class="cam-btn cam-nao" id="nao"><i class="fas fa-fingerprint"></i> Não autorizo</button>
+    </div>
+    <button type="button" class="cam-voltar" data-ir="2">Voltar</button>
+  </section>
+  <section class="cam-card cam-fim" hidden>
+    <i class="fas fa-circle-check"></i>
+    <h2>Resposta registrada</h2>
+    <p id="resultado"></p>
+  </section>
+</main>
+<script src="js/passkey-registro.js"></script>
+<script src="js/autorizar-camera.js"></script>
+</body>
+</html>

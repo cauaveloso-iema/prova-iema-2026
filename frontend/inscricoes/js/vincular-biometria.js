@@ -146,8 +146,8 @@ class VincularBiometria {
 
         try {
             const [turmasRes, cursosRes] = await Promise.all([
-                fetch('/api/visitas-publico/turmas'),
-                fetch('/api/visitas-publico/cursos')
+                fetch('/api/visitas-publico/turmas?contexto=biometria'),
+                fetch('/api/visitas-publico/cursos?contexto=biometria')
             ]);
 
             const [turmasData, cursosData] = await Promise.all([

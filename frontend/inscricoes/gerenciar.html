@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="/css/styles.css">
     <link rel="stylesheet" href="css/inscricoes-admin.css">
+    <link rel="stylesheet" href="css/camera-admin.css">
 
     <script src="/js/dialog-helper.js" defer></script>
     <script src="/js/core-security.js" defer></script>
@@ -62,6 +63,7 @@
         <button class="adm-tab active" data-tab="dashboard"><i class="fas fa-chart-pie"></i> Dashboard</button>
         <button class="adm-tab" data-tab="inscricoes"><i class="fas fa-list"></i> Inscrições</button>
         <button class="adm-tab" data-tab="passkeys"><i class="fas fa-fingerprint"></i> Biometrias</button>
+        <button class="adm-tab" data-tab="camera"><i class="fas fa-camera"></i> Prova com Face ID</button>
         <button class="adm-tab" data-tab="config"><i class="fas fa-gear"></i> Configurações</button>
     </nav>
 
@@ -261,6 +263,24 @@
         </div>
     </section>
 
+    <section class="adm-panel" id="panel-camera">
+        <div class="adm-card">
+            <div class="adm-card-head">
+                <h3><i class="fas fa-camera"></i> Autorizações para prova com Face ID</h3>
+                <label class="cam-chave"><input type="checkbox" id="cam-ativo" disabled><span class="cam-trilho"></span><strong id="cam-estado">Carregando...</strong></label>
+            </div>
+            <p class="cam-dica">Esta chave só abre ou fecha o recebimento de respostas. <span id="cam-prova"></span></p>
+            <div class="cam-link"><a id="cam-link" href="autorizar-camera.html" target="_blank"></a>
+                <button type="button" class="adm-btn adm-btn-primary adm-btn-sm" id="cam-copiar"><i class="fas fa-copy"></i> Copiar link</button></div>
+            <p class="cam-dica">Confirme só depois de conferir com o responsável, presencialmente ou por telefone conhecido.</p>
+            <p id="cam-aviso" role="alert"></p>
+            <div class="adm-table-wrap"><table class="adm-table cam-tabela">
+                <thead><tr><th>Aluno</th><th>Turma</th><th>Responsável</th><th>Resposta</th><th>Situação</th><th>Ações</th></tr></thead>
+                <tbody id="cam-corpo"></tbody>
+            </table></div>
+        </div>
+    </section>
+
     <section class="adm-panel" id="panel-config">
         <form class="adm-card" id="form-config">
             <div class="adm-card-head"><h3><i class="fas fa-gear"></i> Configuração do processo</h3></div>
@@ -378,6 +398,17 @@
             </div>
 
             <div style="text-align:center; padding:20px 16px; background:#f9fafb; border-radius:14px; border:1.5px solid #e5e7eb;">
+                <div id="qrcode-camera" style="display:inline-block; padding:12px; background:white; border-radius:10px; margin-bottom:12px;"></div>
+                <h4 style="font-size:14px; color:#1f2937; margin:0 0 4px;">
+                    <i class="fas fa-camera" style="color:#0f766e;"></i> Prova com Face ID
+                </h4>
+                <p style="font-size:12px; color:#6b7280; margin:0 0 8px;">Autorização do responsável</p>
+                <a id="link-camera" href="/inscricoes/autorizar-camera.html" target="_blank" style="font-size:11px; color:#0f766e; text-decoration:underline; word-break:break-all;">
+                    /inscricoes/autorizar-camera.html
+                </a>
+            </div>
+
+            <div style="text-align:center; padding:20px 16px; background:#f9fafb; border-radius:14px; border:1.5px solid #e5e7eb;">
                 <div id="qrcode-consulta" style="display:inline-block; padding:12px; background:white; border-radius:10px; margin-bottom:12px;"></div>
                 <h4 style="font-size:14px; color:#1f2937; margin:0 0 4px;">
                     <i class="fas fa-magnifying-glass" style="color:#0f766e;"></i> Consultar Inscrição
@@ -454,6 +485,7 @@
 <div class="adm-toast-wrap" id="adm-toast-wrap"></div>
 
 <script src="js/inscricoes-admin.js"></script>
+<script src="js/camera-admin.js"></script>
 
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <script>
@@ -493,6 +525,11 @@
         gerarQRCode('qrcode-inscricao', urlInscricao, '#0f766e');
         gerarQRCode('qrcode-biometria', urlBiometria, '#0f766e');
         gerarQRCode('qrcode-consulta', urlConsulta, '#0f766e');
+
+        const urlCamera = origin + '/inscricoes/autorizar-camera.html';
+        const linkCam = document.getElementById('link-camera');
+        if (linkCam) { linkCam.href = urlCamera; linkCam.textContent = urlCamera.replace(origin, ''); }
+        gerarQRCode('qrcode-camera', urlCamera, '#0f766e');
     });
 })();
 </script>

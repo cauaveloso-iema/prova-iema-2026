@@ -1970,6 +1970,8 @@ router.get('/resultados', authenticateTokenLocal, verificarProfessor, async (req
       }
     }
 
+    await require('../models/ProvaProgresso').anexar(resultadosCompletos);
+
     const totalAlunosUnicos = alunosProcessados.size;
     const mediaGeral = contadorNotas > 0 ? (somaNotas / contadorNotas).toFixed(1) : '0.0';
     const taxaConclusao = totalAlunosUnicos > 0 ? Math.round((totalAlunos / totalAlunosUnicos) * 100) : 0;

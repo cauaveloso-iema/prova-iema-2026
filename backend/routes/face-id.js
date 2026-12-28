@@ -647,6 +647,11 @@ router.post('/cadastrar-face', authenticateTokenLocal, limitePesado, async (req,
             return res.status(413).json({ success: false, error: 'Imagem inválida ou muito grande.' });
         }
 
+        // Câmera ativada e sem autorização do responsável: não coletar o rosto
+        if (await require('../inscricoes/utils/consentimentoCamera').cameraBloqueada(usuarioId)) {
+            return res.status(403).json({ success: false, codigo: 'CAMERA_NAO_AUTORIZADA', error: 'O cadastro facial precisa da autorização do seu responsável.' });
+        }
+
         const user = await User.findById(usuarioId);
         if (!user) {
             return res.status(404).json({ success: false, error: 'Usuário não encontrado' });
@@ -816,6 +821,11 @@ router.get('/verificar-face/:usuarioId', authenticateTokenLocal, async (req, res
         }
         if (!podeAcessarUsuario(req, usuarioId)) {
             return res.status(403).json({ success: false, error: 'Acesso negado.' });
+        }
+
+        // Para o próprio aluno sem autorização: não pede cadastro
+        if (String(req.userId) === String(usuarioId) && await require('../inscricoes/utils/consentimentoCamera').cameraBloqueada(usuarioId)) {
+            return res.json({ success: true, temFace: true, precisaAtualizar: false, cameraBloqueada: true });
         }
 
         const face = await FaceID.findOne({ usuarioId })

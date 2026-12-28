@@ -266,6 +266,23 @@ async function buscarNotasAlunos(filtros) {
 // ============================================
 // AGRUPAMENTO POR ALUNO
 // ============================================
+// Selo com as interrupções da prova (queda, desligamento ou troca de aparelho)
+function seloInterrupcoes(lista) {
+    if (!lista || !lista.length) return '';
+    const nomes = { rosto_ausente: 'rosto ausente', mais_de_uma_pessoa: 'mais de uma pessoa', outra_pessoa: 'possível outra pessoa', desvio_olhar: 'desvio do olhar', camera_indisponivel: 'câmera indisponível', sem_camera: 'fez a prova sem câmera' };
+    const linha = (i) => {
+        const texto = i.camera
+            ? (nomes[i.camera] || 'alerta da câmera') + (i.segundos ? ` por ${i.segundos}s` : '')
+            : `${Math.ceil((i.segundos || 0) / 60)} min sem sinal${i.trocouAparelho ? ', <b>trocou de aparelho</b>' : ''}`;
+        return `<div>${new Date(i.em).toLocaleString('pt-BR')}: ${texto}${i.prova ? ' (' + String(i.prova).replace(/</g, '&lt;') + ')' : ''}</div>`;
+    };
+    const bloco = (itens, titulo) => itens.length
+        ? `<details style="font-size:0.75rem;font-weight:normal;color:#92400e"><summary>${titulo}</summary>${itens.map(linha).join('')}</details>` : '';
+    const quedas = lista.filter(i => !i.camera);
+    const camera = lista.filter(i => i.camera);
+    return bloco(quedas, `⚠️ ${quedas.length} interrupção(ões)`) + bloco(camera, `📷 ${camera.length} registro(s) da câmera`);
+}
+
 function processarResultadosPorAluno(resultados) {
     const alunosMap = new Map();
     
@@ -290,11 +307,13 @@ function processarResultadosPorAluno(resultados) {
                 provasComDiscursivas: new Set(),
                 discursivasTotal: 0,
                 discursivasCorrigidas: 0,
-                totalAguardandoCorrecao: 0
+                totalAguardandoCorrecao: 0,
+                interrupcoes: []
             });
         }
         
         const aluno = alunosMap.get(alunoId);
+        (resultado.interrupcoes || []).forEach(i => aluno.interrupcoes.push({ ...i, prova: resultado.provaTitulo }));
         
         if (resultado.turmaNome) aluno.turmas.add(resultado.turmaNome);
         if (resultado.provaId) aluno.provas.add(resultado.provaId);
@@ -714,6 +733,7 @@ function atualizarListaAlunosResultados(alunos) {
                     <p style="margin: 5px 0; color: #6b7280; font-size: 0.9rem;">
                         ${aluno.matricula || ''} ${aluno.email ? '• ' + aluno.email : ''}
                     </p>
+                    ${seloInterrupcoes(aluno.interrupcoes)}
                 </div>
                 <div style="text-align: right;">
                     <div style="font-size: 1.5rem; font-weight: bold; color: #4f46e5;">${aluno.mediaNotas}</div>

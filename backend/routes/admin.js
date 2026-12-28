@@ -4245,6 +4245,7 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
     });
 
     const todosResultados = Array.from(resultadosMap.values());
+    await require('../models/ProvaProgresso').anexar(todosResultados);
 
     const aprovados = todosResultados.filter(r => r.status === 'aprovado' && !r.cancelada).length;
     const reprovados = todosResultados.filter(r => r.status === 'reprovado' && !r.cancelada).length;

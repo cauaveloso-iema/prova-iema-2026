@@ -264,7 +264,7 @@ router.post('/registrar/concluir', async (req, res) => {
 
             // Se tiver matrícula, restringe a busca a ela para não bloquear homônimos
             if (matriculaIdValido) {
-                filtroNome.matriculaId = matriculaIdValido;
+                filtroNome.matriculaId = { $in: [matriculaIdValido, null] };
             }
 
             const passkeyExistenteNome = await PasskeyCredencial.findOne(filtroNome)
@@ -327,7 +327,7 @@ router.post('/registrar/concluir', async (req, res) => {
 // ADMIN (consulta/revogação)
 // ============================================================================
 
-router.get('/listar/:cpfHash', async (req, res) => {
+router.get('/listar/:cpfHash', authenticateToken, podeConsultar, async (req, res) => {
     try {
         const lista = await PasskeyCredencial.find({
             responsavelCpfHash: req.params.cpfHash

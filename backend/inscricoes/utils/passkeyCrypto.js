@@ -154,6 +154,17 @@ function gerarChallenge() {
  * @param {String} params.signature      base64url
  * @returns {Boolean}
  */
+// authenticatorData: hash do domínio + presença (0x01) e digital/PIN (0x04)
+function verificarAuthData(authenticatorData, rpId) {
+    try {
+        const dados = b64urlDecode(authenticatorData);
+        const esperado = crypto.createHash('sha256').update(rpId).digest();
+        return dados.length >= 37 && dados.subarray(0, 32).equals(esperado) && (dados[32] & 0x05) === 0x05;
+    } catch (_) {
+        return false;
+    }
+}
+
 function verificarAssertion({ publicKeyJwk, clientDataJSON, authenticatorData, signature }) {
     try {
         const clientDataHash = crypto
@@ -181,6 +192,7 @@ function verificarAssertion({ publicKeyJwk, clientDataJSON, authenticatorData, s
 }
 
 module.exports = {
+    verificarAuthData,
     b64urlDecode,
     b64urlEncode,
     extrairChavePublicaDaAttestation,

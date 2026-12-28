@@ -1,0 +1,47 @@
+.cam-pagina{position:relative;z-index:1;max-width:680px;margin:0 auto;padding:28px 16px 96px}
+.cam-topo{text-align:center;color:#fff;margin-bottom:20px}
+.cam-icone{width:64px;height:64px;margin:0 auto 12px;border-radius:18px;background:rgba(255,255,255,.16);display:grid;place-items:center;font-size:28px}
+.cam-topo h1{font-size:1.7rem;font-weight:800}
+.cam-card{background:#fff;border-radius:18px;padding:22px;margin-bottom:16px;box-shadow:0 14px 34px rgba(0,0,0,.18);color:#1f2937}
+.cam-card h2{font-size:1.05rem;font-weight:700;margin-bottom:14px}
+.cam-card h2 i{color:#0f766e;margin-right:8px}
+.cam-grade{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.cam-larga{grid-column:1/-1}
+.cam-campo span{display:block;font-size:.82rem;font-weight:600;color:#475569;margin-bottom:5px}
+.cam-campo input,.cam-campo select{width:100%;padding:11px 12px;border:1.5px solid #e2e8f0;border-radius:10px;font:inherit;background:#fff;color:#1f2937}
+.cam-campo input:focus,.cam-campo select:focus,.cam-btn:focus-visible,.cam-termo:focus-visible{outline:3px solid rgba(20,184,166,.45);outline-offset:1px}
+.cam-termo{max-height:220px;overflow-y:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;font-size:.9rem;line-height:1.55}
+.cam-termo p+p{margin-top:10px}
+.cam-aceite{display:flex;gap:10px;align-items:flex-start;margin:14px 0;font-weight:600;font-size:.92rem}
+.cam-aceite input{width:20px;height:20px;accent-color:#0f766e;flex:none}
+.cam-botoes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cam-btn{padding:14px;border-radius:12px;font:700 .98rem Inter,sans-serif;cursor:pointer;border:2px solid #0f766e}
+.cam-sim{background:#0f766e;color:#fff}
+.cam-nao{background:#fff;color:#0f766e}
+.cam-btn:disabled{opacity:.55;cursor:wait}
+.cam-aviso{margin-top:12px;font-weight:600;text-align:center;color:#0f766e}
+@media (max-width:520px){.cam-grade,.cam-botoes{grid-template-columns:1fr}}
+.cam-passos{display:block;border-radius:16px;padding:14px;margin-bottom:16px}
+.cam-card[hidden]{display:none}
+.cam-avancar{width:100%;margin-top:16px}
+.cam-voltar{display:block;margin:12px auto 0;background:none;border:0;color:#475569;font:600 .9rem Inter,sans-serif;cursor:pointer;text-decoration:underline}
+.cam-pagina>.cam-aviso{background:#fffbeb;color:#92400e;border-radius:12px;padding:12px;margin:0 0 16px}
+.cam-aviso:empty{display:none}
+.cam-fim{text-align:center}
+.cam-fim>i{font-size:52px;color:#10b981;margin-bottom:12px}
+
+/* Introdução e acabamento */
+.cam-pagina{max-width:760px}
+.cam-pagina [hidden]{display:none!important}
+.cam-pagina .hero-section h1{margin-bottom:10px}
+.cam-pagina .intro-cards{grid-template-columns:repeat(3,1fr)}
+.cam-pagina .intro-card{transition:transform .2s,box-shadow .2s}
+.cam-pagina .intro-card:hover{transform:translateY(-3px);box-shadow:0 10px 22px rgba(15,118,110,.14)}
+.cam-pagina .btn-continuar-grande{gap:8px}
+.cam-topo{display:flex;align-items:center;justify-content:center;gap:14px;text-align:left}
+.cam-topo .cam-icone{width:52px;height:52px;margin:0;font-size:22px}
+.cam-topo h1{font-size:1.4rem;margin:0}
+.cam-topo p{margin:0;opacity:.85}
+.cam-card{border-top:4px solid #14b8a6;padding:26px}
+@media (max-width:620px){.cam-pagina .intro-cards{grid-template-columns:1fr}.cam-card{padding:20px 16px}}
+@media (prefers-reduced-motion:reduce){.cam-pagina *{transition:none!important;animation:none!important}}

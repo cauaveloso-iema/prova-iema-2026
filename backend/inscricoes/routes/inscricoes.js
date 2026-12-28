@@ -547,7 +547,7 @@ router.post('/publica', limitarTentativas, async (req, res) => {
 
         if (cfg.bloquearDuplicadas) {
             const existente = await Inscricao.findOne({
-                cpfHash: hashCPF(dados.aluno.cpf),
+                'aluno.cpfHash': hashCPF(dados.aluno.cpf),
                 anoLetivo: cfg.anoLetivo,
                 status: { $ne: 'Cancelada' }
             }).select('protocolo').lean();
@@ -874,7 +874,7 @@ router.get('/admin', authenticateToken, podeConsultar, async (req, res) => {
                 { 'endereco.bairro': rx },
                 { 'endereco.cidade': rx }
             ];
-            if (digitos.length === 11) or.push({ cpfHash: hashCPF(digitos) });
+            if (digitos.length === 11) or.push({ 'aluno.cpfHash': hashCPF(digitos) });
             filtro.$or = or;
         }
 
@@ -1099,7 +1099,7 @@ router.get('/publica/alunos-todos', async (req, res) => {
             if (turmaFiltro) filtroInscricao.serie = new RegExp(escaparRegex(turmaFiltro), 'i');
             const inscricoes = await Inscricao.find(filtroInscricao)
                 .sort({ 'aluno.nomeCompleto': 1 }).limit(50)
-                .select('protocolo aluno.nomeCompleto serie responsavel.nomeCompleto')
+                .select('protocolo aluno.nomeCompleto serie')
                 .lean();
             inscricoes.forEach(d => {
                 resultados.push({
@@ -1109,7 +1109,7 @@ router.get('/publica/alunos-todos', async (req, res) => {
                     turma: d.serie || '—',
                     curso: 'Inscrição',
                     origem: 'Inscrição',
-                    responsavel: d.responsavel?.nomeCompleto || '—'
+                    responsavel: '—'
                 });
             });
         } catch (e) {

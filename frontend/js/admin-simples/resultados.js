@@ -1,3 +1,20 @@
+// Selo com as interrupções da prova (queda, desligamento ou troca de aparelho)
+function seloInterrupcoes(lista) {
+    if (!lista || !lista.length) return '';
+    const nomes = { rosto_ausente: 'rosto ausente', mais_de_uma_pessoa: 'mais de uma pessoa', outra_pessoa: 'possível outra pessoa', desvio_olhar: 'desvio do olhar', camera_indisponivel: 'câmera indisponível', sem_camera: 'fez a prova sem câmera' };
+    const linha = (i) => {
+        const texto = i.camera
+            ? (nomes[i.camera] || 'alerta da câmera') + (i.segundos ? ` por ${i.segundos}s` : '')
+            : `${Math.ceil((i.segundos || 0) / 60)} min sem sinal${i.trocouAparelho ? ', <b>trocou de aparelho</b>' : ''}`;
+        return `<div>${new Date(i.em).toLocaleString('pt-BR')}: ${texto}${i.prova ? ' (' + String(i.prova).replace(/</g, '&lt;') + ')' : ''}</div>`;
+    };
+    const bloco = (itens, titulo) => itens.length
+        ? `<details style="font-size:0.75rem;font-weight:normal;color:#92400e"><summary>${titulo}</summary>${itens.map(linha).join('')}</details>` : '';
+    const quedas = lista.filter(i => !i.camera);
+    const camera = lista.filter(i => i.camera);
+    return bloco(quedas, `⚠️ ${quedas.length} interrupção(ões)`) + bloco(camera, `📷 ${camera.length} registro(s) da câmera`);
+}
+
 // frontend/js/admin-simples/resultados.js
 // Métodos da classe AdminSimples. São acoplados à classe pelo admin-simples.js,
 // por isso este arquivo precisa ser carregado ANTES dele.
@@ -91,6 +108,7 @@ window.__adminSimplesMixins['resultados'] = {
                     id: r.id || r._id,
                     alunoId: r.alunoId,
                     alunoNome: r.alunoNome || 'Aluno',
+                    interrupcoes: r.interrupcoes,
                     alunoEmail: r.alunoEmail || '',
                     alunoMatricula: r.alunoMatricula || '',
                     alunoTurma: r.alunoTurma || '',
@@ -263,6 +281,7 @@ window.__adminSimplesMixins['resultados'] = {
                         tipo: 'individual',
                         alunoId: r.alunoId,
                         alunoNome: r.alunoNome || aluno.nome || 'Aluno',
+                        interrupcoes: r.interrupcoes,
                         alunoEmail: r.alunoEmail || aluno.email || '',
                         alunoMatricula: aluno.matricula || '',
                         alunoTurma: r.turmaNome || prova.turma || aluno.turma || '',
@@ -2339,7 +2358,7 @@ window.__adminSimplesMixins['resultados'] = {
                 return `
                     <tr>
                         <td style="padding: 12px 16px; border-bottom: 1px solid #e9ecef; font-size: 13px; vertical-align: middle;">
-                            <strong>${esc(r.alunoNome || 'N/A')}</strong>
+                            <strong>${esc(r.alunoNome || 'N/A')}</strong>${seloInterrupcoes(r.interrupcoes)}
                             <div style="font-size: 11px; color: #6c757d;">${esc(r.alunoMatricula || '')}</div>
                         </td>
                         <td style="padding: 12px 16px; border-bottom: 1px solid #e9ecef; font-size: 13px; vertical-align: middle; color: #6c757d;">${esc(r.alunoEmail || '-')}</td>

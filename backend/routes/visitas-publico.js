@@ -273,7 +273,7 @@ router.get('/turmas', async (req, res) => {
   try {
     const config = await ConfiguracaoVisita.getConfig();
     
-    if (!config.visitasAbertas) {
+    if (!config.visitasAbertas && req.query.contexto !== 'biometria') {
       return res.json({
         success: true,
         visitasAbertas: false,
@@ -322,7 +322,7 @@ router.get('/cursos', async (req, res) => {
   try {
     const config = await ConfiguracaoVisita.getConfig();
     
-    if (!config.visitasAbertas) {
+    if (!config.visitasAbertas && req.query.contexto !== 'biometria') {
       return res.json({ success: true, visitasAbertas: false, cursos: [] });
     }
     
@@ -381,7 +381,8 @@ router.get('/alunos', async (req, res) => {
         nome: a.nome,
         matricula: a.matricula || '',
         turma: a.turma || '',
-        curso: a.curso || ''
+        curso: a.curso || '',
+        origem: 'Matrícula'
       })),
       total: alunos.length
     });
@@ -815,6 +816,15 @@ router.post('/autorizar/:termoId', rateLimit(3, 10), async (req, res) => {
       metodoAutenticacao,     // 'passkey' | 'totp' (ou omitido = totp)
       passkeyCredentialId
     } = req.body;
+
+    // Mesma regra do /status: fechado ou fora do prazo não autoriza
+    const config = await ConfiguracaoVisita.getConfig();
+    const agora = new Date();
+    const foraDoPrazo = config.dataAbertura && config.dataFechamento &&
+      (agora < config.dataAbertura || agora > config.dataFechamento);
+    if (!config.visitasAbertas || foraDoPrazo) {
+      return res.status(403).json({ success: false, error: 'As autorizações de visita estão fechadas.' });
+    }
 
     // ──────────────────────────────────────────────
     // Validações básicas

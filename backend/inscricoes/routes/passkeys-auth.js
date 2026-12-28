@@ -29,6 +29,10 @@ function obterOrigin(req) {
 // ============================================================================
 // GET /publica/disponivel — o frontend pergunta se há passkey ativa
 // ============================================================================
+function escaparRegex(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 router.get('/publica/disponivel', async (req, res) => {
     try {
         const { alunoId, nome, cpf } = req.query;
@@ -46,7 +50,7 @@ router.get('/publica/disponivel', async (req, res) => {
 
         // 🔥 PLANO B: Tenta pelo Nome exato (garante que acha o NICHOLAS)
         if (nome) {
-            const nomeLimpo = nome.trim();
+            const nomeLimpo = escaparRegex(String(nome).trim());
             condicoes.push({ alunoNome: new RegExp('^' + nomeLimpo + '$', 'i') });
         }
 
@@ -61,7 +65,7 @@ router.get('/publica/disponivel', async (req, res) => {
         const filtro = { ativo: true };
         if (condicoes.length > 0) filtro.$or = condicoes;
 
-        const credenciais = await PasskeyCredencial.find(filtro).lean();
+        const credenciais = await PasskeyCredencial.find(filtro).select('-publicKeyJwk').lean();
 
         console.log(`🔍 [PASSKEY] Busca -> ID: ${alunoId} | Nome: ${nome} | Achou: ${credenciais.length}`);
 
@@ -100,7 +104,7 @@ router.post('/autenticar/iniciar', async (req, res) => {
             chaveBusca = inscricaoId;
         } else if (nome) {
             // 🔥 Fallback por nome (mesma lógica do /publica/disponivel)
-            filtro.alunoNome = new RegExp('^' + nome.trim() + '$', 'i');
+            filtro.alunoNome = new RegExp('^' + escaparRegex(String(nome).trim()) + '$', 'i');
             chaveBusca = 'nome:' + nome.trim();
         } else {
             return res.status(400).json({
@@ -121,7 +125,7 @@ router.post('/autenticar/iniciar', async (req, res) => {
         if (!credenciais.length && matriculaId && nome) {
             const filtroNome = {
                 ativo: true,
-                alunoNome: new RegExp('^' + nome.trim() + '$', 'i')
+                alunoNome: new RegExp('^' + escaparRegex(String(nome).trim()) + '$', 'i')
             };
             credenciais = await PasskeyCredencial.find(filtroNome)
                 .select('credentialId transports')
@@ -222,6 +226,10 @@ router.post('/autenticar/concluir', async (req, res) => {
 
         if (clientData.origin !== obterOrigin(req)) {
             return res.status(400).json({ success: false, error: 'Origin não confere.' });
+        }
+
+        if (!passkeyCrypto.verificarAuthData(resp.authenticatorData, obterRpId(req))) {
+            return res.status(401).json({ success: false, error: 'Biometria não confirmada neste domínio.' });
         }
 
         // Valida a assinatura criptográfica

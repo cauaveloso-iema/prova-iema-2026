@@ -7,6 +7,8 @@ const TermoVisita = require('../models/TermoVisita');
 const ConsentimentoLGPD = require('../models/ConsentimentoLGPD');
 const AuditoriaVisita = require('../models/AuditoriaVisita');
 const { hash } = require('../utils/crypto-utils');
+// Consulta e revogação agora passam pela escola: antes bastava saber o CPF de alguém
+const { authenticateToken, podeEditar } = require('../inscricoes/middlewares/auth-inscricoes');
 
 // ============================================
 // HEALTH CHECK
@@ -18,7 +20,7 @@ router.get('/health', (req, res) => {
 // ============================================
 // 1. DIREITO DE ACESSO (Art. 18, II)
 // ============================================
-router.post('/solicitar-acesso', async (req, res) => {
+router.post('/solicitar-acesso', authenticateToken, podeEditar, async (req, res) => {
   try {
     const { cpf, email } = req.body;
     
@@ -202,7 +204,7 @@ router.post('/solicitar-exclusao', async (req, res) => {
 // ============================================
 // 4. REVOGAÇÃO DE CONSENTIMENTO (Art. 18, IX)
 // ============================================
-router.post('/revogar-consentimento', async (req, res) => {
+router.post('/revogar-consentimento', authenticateToken, podeEditar, async (req, res) => {
   try {
     const { cpf, email, termoId } = req.body;
     
