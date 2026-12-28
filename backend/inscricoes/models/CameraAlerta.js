@@ -7,7 +7,9 @@ const schema = new mongoose.Schema({
   alunoId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   tipo: { type: String, enum: TIPOS, required: true },
   em: { type: Date, default: Date.now },
-  segundos: { type: Number, default: 0 }
+  segundos: { type: Number, default: 0 },
+  aberta: Boolean,     // tentativa em andamento (registros antigos não têm)
+  entregueEm: Date     // quando a tentativa foi entregue ou cancelada
 });
 schema.index({ provaId: 1, alunoId: 1 });
 schema.index({ em: 1 }, { expireAfterSeconds: 180 * 24 * 60 * 60 });

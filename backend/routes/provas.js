@@ -543,8 +543,30 @@ router.post('/:id/progresso', authenticateToken, async (req, res) => {
     let p = await ProvaProgresso.findOne({ provaId, alunoId });
     const mesmoAparelho = !p || p.sessao === sessao;
 
+    const rivalAtivo = () => !!p.rival && Date.now() - new Date(p.rivalEm).getTime() < LIMITE_APARELHO * 1000;
+
+    // O aluno escolheu desconectar este aparelho: o outro continua
+    if (req.body.desconectar) {
+      if (p && !p.finalizada) {
+        if (p.sessao === sessao) {
+          if (respostas && typeof respostas === 'object') { p.respostas = respostas; p.markModified('respostas'); }
+          if (rivalAtivo()) Object.assign(p, { sessao: p.rival, passou: true, ultimoSinal: new Date() });
+          else p.ultimoSinal = new Date(Date.now() - LIMITE_APARELHO * 1000);
+          p.rival = null;
+        } else if (p.rival === sessao) {
+          p.rival = null;
+        }
+        await p.save();
+      }
+      return res.json({ success: true });
+    }
+
     // O aparelho dono da prova avisou que está saindo: libera na hora
     if (req.body.saindo) {
+      if (p && p.rival === sessao) {
+        p.rival = null;
+        await p.save();
+      }
       if (p && p.sessao === sessao) {
         p.ultimoSinal = new Date(Date.now() - LIMITE_APARELHO * 1000);
         await p.save();
@@ -556,12 +578,23 @@ router.post('/:id/progresso', authenticateToken, async (req, res) => {
       p = new ProvaProgresso({ provaId, alunoId, sessao });
     } else if (p.finalizada) {
       // liberaram o aluno para refazer: começa do zero
-      Object.assign(p, { sessao, inicio: new Date(), respostas: {}, interrupcoes: [], finalizada: false });
+      Object.assign(p, { sessao, inicio: new Date(), respostas: {}, interrupcoes: [], finalizada: false, rival: null, passou: false });
     } else {
       const parado = Math.round((Date.now() - p.ultimoSinal.getTime()) / 1000);
       if (!mesmoAparelho && parado < LIMITE_APARELHO) {
-        return res.status(409).json({ success: false, aguarde: Math.max(1, LIMITE_APARELHO - parado), vistoHa: parado, error: 'Esta prova está aberta em outro aparelho. Feche lá e aguarde.' });
+        // segundo aparelho: registra e bloqueia; o dono também será bloqueado no próximo sinal
+        p.rival = sessao;
+        p.rivalEm = new Date();
+        await p.save();
+        return res.status(409).json({ success: false, dono: false, error: 'Esta prova está aberta em dois aparelhos.' });
       }
+      if (mesmoAparelho && rivalAtivo()) {
+        if (respostas && typeof respostas === 'object') { p.respostas = respostas; p.markModified('respostas'); }
+        p.ultimoSinal = new Date();
+        await p.save();
+        return res.status(409).json({ success: false, dono: true, error: 'Esta prova está aberta em dois aparelhos.' });
+      }
+      p.rival = null;
       if (!mesmoAparelho || parado > 90) {
         p.interrupcoes.push({ em: new Date(), segundos: parado, aparelho, trocouAparelho: !mesmoAparelho });
         logger.info(`⚠️ Prova ${provaId}: aluno ${alunoId} voltou após ${parado}s${mesmoAparelho ? '' : ' em OUTRO aparelho'}`);
@@ -569,7 +602,12 @@ router.post('/:id/progresso', authenticateToken, async (req, res) => {
       p.sessao = sessao;
     }
 
-    if (respostas && typeof respostas === 'object') {
+    // Quem acabou de receber a prova usa as respostas do servidor, não as antigas dele
+    const recebeu = p.passou && p.sessao === sessao;
+    if (recebeu) {
+      p.passou = false;
+      p.interrupcoes.push({ em: new Date(), segundos: 0, aparelho, trocouAparelho: true });
+    } else if (respostas && typeof respostas === 'object') {
       p.respostas = respostas;
       p.markModified('respostas');
     }
@@ -578,7 +616,7 @@ router.post('/:id/progresso', authenticateToken, async (req, res) => {
 
     res.json({
       success: true,
-      mesmoAparelho,
+      mesmoAparelho: mesmoAparelho && !recebeu,
       respostas: p.respostas || {},
       decorridoSegundos: Math.floor((Date.now() - p.inicio.getTime()) / 1000)
     });

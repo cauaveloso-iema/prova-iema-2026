@@ -50,15 +50,15 @@
       if (!e) { episodios[tipo] = { desde: agora, avisado: false }; return; }
       const dur = (agora - e.desde) / 1000;
       if (dur >= minimo && !e.avisado) { e.avisado = true; avisar(AVISOS[tipo === 'cabeca_baixa' ? 'desvio_olhar' : tipo]); if (tipo === 'desvio_olhar' || tipo === 'cabeca_baixa') desvios++; }
-      if (dur >= 30) { registrar(tipo, dur); e.desde = agora; }
+      if (dur >= 30) { registrar(tipo, dur, e.enviado); e.enviado = true; e.desde = agora; }
     } else if (e) {
       // ignora a sobra de menos de 1,5s depois de um envio de 30s
-      if (e.avisado && agora - e.desde >= 1500) registrar(tipo, (agora - e.desde) / 1000);
+      if (e.avisado && agora - e.desde >= 1500) registrar(tipo, (agora - e.desde) / 1000, e.enviado);
       delete episodios[tipo];
     }
   }
   // Cabeça baixa é gravada como desvio do olhar (tipo que o servidor já aceita)
-  const registrar = (tipo, segundos) => enviar('alerta', { tipo: tipo === 'cabeca_baixa' ? 'desvio_olhar' : tipo, segundos: Math.round(segundos) });
+  const registrar = (tipo, segundos, continuacao) => enviar('alerta', { tipo: tipo === 'cabeca_baixa' ? 'desvio_olhar' : tipo, segundos: Math.round(segundos), continuacao: !!continuacao });
 
   // Giro da cabeça pela posição do nariz entre os olhos e o queixo
   function desviou(l) {
@@ -127,7 +127,7 @@
     situacao.textContent = 'Iniciando câmera...';
     const total = document.createElement('div');
     total.id = 'totalDesvios';
-    total.textContent = acess ? 'Olhar não avaliado (acessibilidade)' : 'Desvios de olhar: 0';
+    total.textContent = acess ? 'Olhar não avaliado (acessibilidade)' : `Desvios de olhar: ${desvios}`;
     const textos = document.createElement('div');
     textos.className = 'textos-camera';
     textos.append(situacao, total);
@@ -197,6 +197,7 @@
     const r = await enviar('prova', {});
     if (!r.success || !r.monitorar) return;
     acess = !!r.acessibilidade;
+    desvios = r.desvios || 0;
     video = document.createElement('video');
     video.muted = true; video.playsInline = true; video.autoplay = true;
     video.setAttribute('aria-label', 'Sua câmera');

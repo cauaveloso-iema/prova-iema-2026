@@ -170,10 +170,16 @@ async function alunoNaProva(req, res) {
   if (!u || u.role !== 'aluno' || !await cameraAtiva()) { res.json({ success: true, monitorar: false }); return null; }
   return { provaId, alunoId: req.userId, acessibilidade: !!u.precisaAcessibilidade };
 }
-async function gravar(a, tipo, segundos) {
-  const filtro = { provaId: a.provaId, alunoId: a.alunoId };
+async function gravar(a, tipo, segundos, continuacao) {
+  const Resultado = require('../../models/Resultado');
+  if (await Resultado.exists({ provaId: a.provaId, userId: a.alunoId })) return; // já entregue
+  const filtro = { provaId: a.provaId, alunoId: a.alunoId, aberta: true };
+  const tempo = Math.min(3600, Math.max(0, Number(segundos) || 0));
+  // Continuação de um episódio longo: soma no mesmo registro, sem contar de novo
+  if (continuacao && await CameraAlerta.findOneAndUpdate(
+    { ...filtro, tipo }, { $inc: { segundos: tempo }, $set: { em: new Date() } }, { sort: { em: -1 } })) return;
   if (await CameraAlerta.countDocuments(filtro) >= 200) return;
-  await CameraAlerta.create({ ...filtro, tipo, segundos: Math.min(3600, Math.max(0, Number(segundos) || 0)) });
+  await CameraAlerta.create({ ...filtro, tipo, segundos: tempo });
 }
 
 router.post('/prova', authenticateToken, semTemp, rota(async (req, res) => {
@@ -181,16 +187,18 @@ router.post('/prova', authenticateToken, semTemp, rota(async (req, res) => {
   if (!a) return;
   const monitorar = await statusCamera(a.alunoId) === 'autorizado';
   if (!monitorar) {
-    await CameraAlerta.updateOne({ provaId: a.provaId, alunoId: a.alunoId, tipo: 'sem_camera' }, { $setOnInsert: { em: new Date() } }, { upsert: true });
+    await CameraAlerta.updateOne({ provaId: a.provaId, alunoId: a.alunoId, tipo: 'sem_camera', aberta: true }, { $setOnInsert: { em: new Date() } }, { upsert: true });
   }
-  res.json({ success: true, monitorar, acessibilidade: a.acessibilidade });
+  // O contador da tela começa do que já está gravado nesta tentativa
+  const desvios = await CameraAlerta.countDocuments({ provaId: a.provaId, alunoId: a.alunoId, aberta: true, tipo: 'desvio_olhar' });
+  res.json({ success: true, monitorar, acessibilidade: a.acessibilidade, desvios });
 }));
 
 router.post('/alerta', authenticateToken, semTemp, rota(async (req, res) => {
   const a = await alunoNaProva(req, res);
   if (!a) return;
   if (!CameraAlerta.TIPOS.includes(req.body.tipo) || req.body.tipo === 'sem_camera') return falha(res, 400, 'Tipo inválido.');
-  await gravar(a, req.body.tipo, req.body.segundos);
+  await gravar(a, req.body.tipo, req.body.segundos, req.body.continuacao === true);
   res.json({ success: true });
 }));
 

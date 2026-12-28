@@ -7,6 +7,9 @@ const schema = new mongoose.Schema({
   sessao: { type: String, required: true },          // aparelho que está com a prova
   inicio: { type: Date, default: Date.now },
   ultimoSinal: { type: Date, default: Date.now },
+  rival: { type: String, default: null },           // segundo aparelho aguardando a escolha
+  rivalEm: Date,
+  passou: { type: Boolean, default: false },        // a prova acabou de mudar de aparelho
   respostas: { type: mongoose.Schema.Types.Mixed, default: {} },
   finalizada: { type: Boolean, default: false },
   interrupcoes: [{ _id: false, em: Date, segundos: Number, aparelho: String, trocouAparelho: Boolean }]
@@ -18,6 +21,13 @@ schema.index({ ultimoSinal: 1 }, { expireAfterSeconds: 180 * 24 * 60 * 60 });
 
 // Prova entregue ou cancelada: sem interrupção, apaga; com interrupção, guarda só o histórico
 schema.statics.encerrar = async function (provaId, alunoId) {
+  try {
+    // fecha os alertas da câmera desta tentativa
+    await require('../inscricoes/models/CameraAlerta')
+      .updateMany({ provaId, alunoId, aberta: true }, { $set: { aberta: false, entregueEm: new Date() } });
+  } catch (e) {
+    console.warn('[ProvaProgresso] falha ao fechar alertas da câmera:', e.message);
+  }
   try {
     await this.deleteOne({ provaId, alunoId, 'interrupcoes.0': { $exists: false } });
     await this.updateOne({ provaId, alunoId }, { $set: { respostas: {}, finalizada: true } });
@@ -45,8 +55,16 @@ schema.statics.anexar = async function (lista) {
 };
 
 // Só os alertas da tentativa entregue: os de tentativas antigas continuam no banco, mas não são somados
-function daTentativa(alertas, r) {
+function daTentativa(todos, r) {
   const fim = new Date(r.dataEntrega || r.dataRealizacao || 0).getTime();
+  // alertas fechados junto com esta entrega
+  const fechados = todos.filter(a => a.entregueEm);
+  const ultima = Math.max(0, ...fechados.map(a => new Date(a.entregueEm).getTime()));
+  if (ultima && (!fim || Math.abs(ultima - fim) < 300000)) {
+    return fechados.filter(a => new Date(a.entregueEm).getTime() === ultima);
+  }
+  // registros anteriores a esta atualização: separa pelo horário
+  const alertas = todos.filter(a => !a.entregueEm && !a.aberta);
   const minutos = Number(r.tempoGasto) || 0;
   if (!fim || !minutos) return alertas; // sem data ou duração não dá para separar
   let inicio = fim - minutos * 60000;

@@ -2612,53 +2612,54 @@ function formatarTempo(min) {
     
     // Prova aberta em outro aparelho: contagem regressiva e botão para verificar de novo
     let contagemAparelho = null;
-    let restaAparelho = 0, conectado = true;
-    function aguardarOutroAparelho(segundos, verificar) {
-        restaAparelho = segundos;
-        conectado = true;
+    let conectado = true;
+    // A prova está em dois aparelhos: os dois ficam bloqueados até um ser desconectado
+    function aguardarOutroAparelho(verificar) {
         window.outroAparelho = true;
-        if (document.getElementById('avisoOutroAparelho')) return; // já está aguardando: só ajusta o tempo
+        if (document.getElementById('avisoOutroAparelho')) return;
         const tela = document.createElement('div');
         tela.id = 'avisoOutroAparelho';
         tela.setAttribute('role', 'alertdialog');
         tela.setAttribute('data-ignorar-monitoramento', 'true');
         tela.classList.add('rp-outro-aparelho');
         const texto = document.createElement('p');
-        texto.textContent = 'Esta prova está aberta em outro aparelho. Feche lá para continuar aqui.';
-        const numero = document.createElement('strong');
-        numero.className = 'rp-outro-contagem';
+        texto.textContent = 'Esta prova está aberta em dois aparelhos. Desconecte o que você não vai usar; o outro continua normalmente.';
         const situacao = document.createElement('small');
         situacao.id = 'situacaoAparelho';
         const botao = document.createElement('button');
-        botao.id = 'btnVerificarAparelho';
         botao.type = 'button';
-        botao.textContent = 'Verificar agora';
+        botao.textContent = 'Desconectar este aparelho';
         botao.setAttribute('data-seguro', 'true');
         botao.classList.add('rp-outro-botao');
-        botao.addEventListener('click', () => {
+        botao.addEventListener('click', async () => {
             botao.disabled = true;
-            botao.textContent = 'Verificando...';
-            verificar();
+            try {
+                const r = await fetch(`${API_BASE_URL}/provas/${prova._id}/progresso`, {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ sessao: idDoAparelho(), desconectar: true, respostas: window.donoDaProva ? respostas : undefined })
+                });
+                if (!(await r.json()).success) throw new Error();
+                clearInterval(contagemAparelho);
+                window._permitirSaidaProva = true;
+                monitoramento?.bloqueioNavegacao?.permitirSaida();
+                if (monitoramento) monitoramento.provaCancelada = true; // sai sem cancelar no servidor
+                provaFinalizada = window.provaFinalizada = true;
+                window.location.replace('/aluno.html');
+            } catch (e) {
+                botao.disabled = false;
+                situacaoDoAparelho('Não foi possível desconectar. Verifique a internet e tente de novo.', false);
+            }
         });
-        tela.append(texto, numero, situacao, botao);
+        tela.append(texto, situacao, botao);
         document.body.appendChild(tela);
-        let passos = 0;
-        const passo = () => {
-            // a contagem só anda enquanto o servidor está respondendo
-            numero.textContent = !conectado ? '--' : restaAparelho > 0 ? restaAparelho + 's' : 'Liberando...';
-            if (conectado) restaAparelho--;
-            if (++passos % 3 === 0) verificar();
-        };
-        passo();
-        contagemAparelho = setInterval(passo, 1000);
+        contagemAparelho = setInterval(verificar, 3000);
     }
     // Mostra o resultado da última verificação
     function situacaoDoAparelho(texto, respondeu) {
         conectado = respondeu;
         const s = document.getElementById('situacaoAparelho');
         if (s) s.textContent = texto;
-        const botao = document.getElementById('btnVerificarAparelho');
-        if (botao) { botao.disabled = false; botao.textContent = 'Verificar agora'; }
     }
     function liberarEsteAparelho() {
         clearInterval(contagemAparelho);
@@ -2697,9 +2698,10 @@ function formatarTempo(min) {
                 if (r.status === 409) {
                     clearInterval(intervalo);
                     intervalo = null;
-                    sincronizado = false; // ao voltar, buscar no servidor o que foi feito no outro aparelho
-                    aguardarOutroAparelho(d.aguarde || 30, enviar);
-                    situacaoDoAparelho(`Conectado ao servidor. O outro aparelho deu sinal há ${d.vistoHa ?? 0}s.`, true);
+                    window.donoDaProva = !!d.dono;
+                    if (!d.dono) sincronizado = false; // se ficar com a prova, busca as respostas no servidor
+                    aguardarOutroAparelho(enviar);
+                    situacaoDoAparelho('', true);
                     return;
                 }
                 if (!d.success) {
