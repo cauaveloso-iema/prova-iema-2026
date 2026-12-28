@@ -1721,6 +1721,7 @@
         
         // ============ REGISTRAR PERDA DE FOCO (VERSÃO CORRIGIDA COM IGNORAR ROTAÇÃO) ============
         registrarPerdaFoco() {
+            if (window.pedindoCamera) return;
             // 🔥 NOVO: Verificar se é mudança de orientação (pelo resize)
             if (this._isRotating) {
                 console.log('📱 Perda de foco ignorada - rotação de tela em andamento');
@@ -4457,5 +4458,23 @@
 
 
 
+<style>
+/* Celular: a página inteira rola (sem rolagem dentro de rolagem) e o cabeçalho fica compacto */
+@media (max-width: 768px), (max-height: 500px) and (orientation: landscape) {
+  /* overscroll: puxar a tela para baixo não recarrega a página (recarregar cancela a prova) */
+  html, body { height: auto !important; overflow-y: auto !important; overscroll-behavior-y: contain; }
+  html[data-page="realizar-prova"] .questao-container-wrapper, .questao-container-wrapper, .questao-container { flex: none !important; max-height: none !important; }
+  .container, .questao-container-wrapper, .questao-container, #questoesContainer, .questao-atual-container {
+    height: auto !important; max-height: none !important; min-height: 0 !important; overflow-y: visible !important; }
+  .container { padding: 6px !important; margin: 0 auto !important; }
+  .prova-header { padding: 10px 12px !important; margin-bottom: 8px !important; }
+  .prova-header h1 { font-size: 1.05rem !important; margin: 0 !important; }
+  #provaConteudo, #periodoBadge, #infoHorario, .meta-left { display: none !important; }
+  .prova-meta { margin-top: 6px !important; justify-content: center !important; }
+  .timer-container { padding: 4px 12px !important; font-size: 1rem !important; }
+  .navegacao-container { padding: 6px !important; gap: 6px !important; }
+  .monitor-panel, .menu-questoes-rapido { position: static !important; width: auto !important; max-height: none !important; margin: 12px 6px !important; transform: none !important; }
+}
+</style>
 </body>
 </html>

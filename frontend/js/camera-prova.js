@@ -11,6 +11,7 @@
     camera_indisponivel: 'Câmera indisponível. Isso será registrado para o professor.'
   };
   let provaId, video, acess = false, falhasId = 0, ultimaId = 0;
+  let falhaDesde = 0;
   let desvios = 0, ultimoDesvio = 0, situacao;
   const MINIMO_DESVIO = 2; // segundos virado para os lados ou para cima
   const MINIMO_CABECA_BAIXA = 30; // tempo maior: o aluno pode estar fazendo conta
@@ -72,8 +73,7 @@
   async function analisar() {
     try {
       const viva = video.srcObject.getVideoTracks()[0]?.readyState === 'live';
-      marcar('camera_indisponivel', !viva, 5);
-      if (viva && !document.hidden && video.readyState >= 2) {
+      if (viva && !falhaDesde && !document.hidden && video.readyState >= 2) {
         const opcoes = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 });
         const rostos = await faceapi.detectAllFaces(video, opcoes).withFaceLandmarks();
         const direcao = rostos.length === 1 ? desviou(rostos[0].landmarks) : '';
@@ -188,16 +188,83 @@
     const r = await enviar('prova', {});
     if (!r.success || !r.monitorar) return;
     acess = !!r.acessibilidade;
+    video = document.createElement('video');
+    video.muted = true; video.playsInline = true; video.autoplay = true;
+    video.setAttribute('aria-label', 'Sua câmera');
+    criarCampo();
+    try { await abrir(); } catch (e) {
+      falhaDesde = 1; // sem câmera desde o início: bloqueia já
+      falhou(e);
+      bloquear(true);
+    }
+    setInterval(vigiar, 1000);
+    carregarModelos().then(analisar).catch(e => console.warn('[camera-prova] detector:', e));
+  }
+
+  async function abrir() {
+    window.pedindoCamera = true; // o pedido de permissão não conta como perda de foco
     try {
       const pedido = navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 }, audio: false });
       const stream = await Promise.race([pedido, new Promise((_, n) => setTimeout(() => n(new Error('sem resposta')), 30000))]);
-      video = document.createElement('video');
-      video.muted = true; video.playsInline = true; video.autoplay = true; video.srcObject = stream;
-      video.setAttribute('aria-label', 'Sua câmera');
-      criarCampo();
+      video.srcObject?.getTracks().forEach(t => t.stop());
+      video.srcObject = stream;
       await video.play();
-      carregarModelos().then(analisar).catch(falhou);
-    } catch (e) { falhou(e); }
+    } finally {
+      setTimeout(() => { window.pedindoCamera = false; }, 1000);
+    }
+  }
+
+  // Lente tampada ou imagem preta: a imagem fica praticamente de uma cor só
+  const amostra = document.createElement('canvas');
+  amostra.width = 16; amostra.height = 12;
+  function tampada() {
+    const c = amostra.getContext('2d', { willReadFrequently: true });
+    c.drawImage(video, 0, 0, 16, 12);
+    const d = c.getImageData(0, 0, 16, 12).data;
+    let min = 255, max = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const luz = (d[i] + d[i + 1] + d[i + 2]) / 3;
+      min = Math.min(min, luz); max = Math.max(max, luz);
+    }
+    return max - min < 16;
+  }
+
+  function vigiar() {
+    if (document.getElementById('cancelMessage')?.classList.contains('active')) return bloquear(false);
+    if (document.hidden) return;
+    const t = video.srcObject?.getVideoTracks()[0];
+    const ok = !!t && t.readyState === 'live' && !t.muted && !(video.readyState >= 2 && tampada());
+    marcar('camera_indisponivel', !ok, 5);
+    if (ok) { falhaDesde = 0; bloquear(false); return; }
+    falhaDesde ||= Date.now();
+    situacao.textContent = 'Câmera desligada';
+    document.getElementById('campoCamera').classList.add('alerta');
+    if (Date.now() - falhaDesde >= 5000) bloquear(true);
+  }
+
+  // Esconde as questões até a câmera voltar. O tempo da prova continua.
+  function bloquear(sim) {
+    let tela = document.getElementById('bloqueioCamera');
+    if (!sim) { tela?.remove(); return; }
+    if (tela) return;
+    tela = document.createElement('div');
+    tela.id = 'bloqueioCamera';
+    tela.setAttribute('role', 'alertdialog');
+    tela.setAttribute('data-ignorar-monitoramento', 'true');
+    tela.style.cssText = 'position:fixed;inset:0;z-index:100500;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;background:#111827;color:#fff;font:16px/1.5 system-ui,sans-serif;text-align:center';
+    const texto = document.createElement('p');
+    texto.textContent = 'A câmera está desligada ou tampada. As questões voltam quando ela for reativada. O tempo da prova continua contando.';
+    texto.style.maxWidth = '420px';
+    const botao = document.createElement('button');
+    botao.type = 'button';
+    botao.textContent = 'Reativar câmera';
+    botao.setAttribute('data-seguro', 'true');
+    botao.style.cssText = 'padding:14px 24px;border:0;border-radius:8px;background:#10b981;color:#fff;font-weight:700;font-size:16px;cursor:pointer';
+    botao.addEventListener('click', () => abrir().then(vigiar).catch(() => {
+      texto.textContent = 'Não foi possível abrir a câmera. Libere a permissão no ícone ao lado do endereço, destampe a lente, feche outros apps que a usam e tente de novo. Se não resolver, chame o professor.';
+    }));
+    tela.append(texto, botao);
+    document.body.appendChild(tela);
   }
 
   window.addEventListener('pagehide', () => { for (const t of Object.keys(episodios)) marcar(t, false, 0); });

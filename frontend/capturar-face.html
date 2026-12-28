@@ -26,6 +26,17 @@
     <link rel="stylesheet" href="css/capturar-face.css">
     <script src="js/dialog-helper.js"></script>
 
+<style>
+/* Só no computador: câmera maior. No celular nada muda. */
+@media (min-width: 900px) and (min-height: 600px) {
+  body { overflow-y: auto !important; }
+  .container { width: 94vw !important; max-width: 960px !important; }
+  .camera-box { width: min(100%, calc(64vh * 4 / 3)) !important; max-width: none !important; height: auto !important; max-height: none !important; aspect-ratio: 4 / 3 !important; margin-left: auto !important; margin-right: auto !important; padding: 0 !important; }
+  .camera-box video, .camera-box canvas { width: 100% !important; height: 100% !important; object-fit: cover !important; }
+  .circle-guide { height: 70% !important; width: auto !important; aspect-ratio: 1 !important; max-width: none !important; max-height: none !important; }
+  .instruction-box { font-size: 1.15rem !important; }
+}
+</style>
 </head>
 <body>
     <div class="container">
