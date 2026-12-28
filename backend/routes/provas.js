@@ -524,6 +524,8 @@ router.put('/:id', authenticateToken, async (req, res) => {
 // ============================================================================
 // Andamento da prova: salva respostas, guarda o início e permite um aparelho por vez
 const ProvaProgresso = require('../models/ProvaProgresso');
+// Sem sinal por este tempo, o outro aparelho é considerado desconectado (cada um avisa a cada 5s)
+const LIMITE_APARELHO = 20;
 
 router.post('/:id/progresso', authenticateToken, async (req, res) => {
   try {
@@ -541,6 +543,15 @@ router.post('/:id/progresso', authenticateToken, async (req, res) => {
     let p = await ProvaProgresso.findOne({ provaId, alunoId });
     const mesmoAparelho = !p || p.sessao === sessao;
 
+    // O aparelho dono da prova avisou que está saindo: libera na hora
+    if (req.body.saindo) {
+      if (p && p.sessao === sessao) {
+        p.ultimoSinal = new Date(Date.now() - LIMITE_APARELHO * 1000);
+        await p.save();
+      }
+      return res.json({ success: true });
+    }
+
     if (!p) {
       p = new ProvaProgresso({ provaId, alunoId, sessao });
     } else if (p.finalizada) {
@@ -548,8 +559,8 @@ router.post('/:id/progresso', authenticateToken, async (req, res) => {
       Object.assign(p, { sessao, inicio: new Date(), respostas: {}, interrupcoes: [], finalizada: false });
     } else {
       const parado = Math.round((Date.now() - p.ultimoSinal.getTime()) / 1000);
-      if (!mesmoAparelho && parado < 30) {
-        return res.status(409).json({ success: false, aguarde: Math.max(1, 30 - parado), error: 'Esta prova está aberta em outro aparelho. Feche lá e aguarde.' });
+      if (!mesmoAparelho && parado < LIMITE_APARELHO) {
+        return res.status(409).json({ success: false, aguarde: Math.max(1, LIMITE_APARELHO - parado), vistoHa: parado, error: 'Esta prova está aberta em outro aparelho. Feche lá e aguarde.' });
       }
       if (!mesmoAparelho || parado > 90) {
         p.interrupcoes.push({ em: new Date(), segundos: parado, aparelho, trocouAparelho: !mesmoAparelho });

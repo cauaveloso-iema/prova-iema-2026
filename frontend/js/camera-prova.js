@@ -70,10 +70,19 @@
     return vertical > 0.55 ? 'baixo' : '';
   }
 
+  // Prova aberta em outro aparelho: nada é contado nem enviado
+  function pausar() {
+    for (const t of Object.keys(episodios)) delete episodios[t];
+    baixaDesde = ultimaBaixa = ultimoDesvio = falhaDesde = 0;
+    situacao.textContent = 'Monitoramento pausado';
+    document.getElementById('campoCamera').classList.remove('alerta');
+  }
+
   async function analisar() {
     try {
       const viva = video.srcObject.getVideoTracks()[0]?.readyState === 'live';
-      if (viva && !falhaDesde && !document.hidden && video.readyState >= 2) {
+      if (window.outroAparelho) pausar();
+      else if (viva && !falhaDesde && !document.hidden && video.readyState >= 2) {
         const opcoes = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 });
         const rostos = await faceapi.detectAllFaces(video, opcoes).withFaceLandmarks();
         const direcao = rostos.length === 1 ? desviou(rostos[0].landmarks) : '';
@@ -110,20 +119,6 @@
 
   // Campo fixo da câmera, com a direção do olhar e a contagem de desvios
   function criarCampo() {
-    const estilo = document.createElement('style');
-    // Faixa fina no topo, com a câmera à direita: não cobre as questões
-    estilo.textContent = `
-      .campo-camera{position:fixed;left:0;right:0;top:0;z-index:9000;box-sizing:content-box;height:66px;padding:env(safe-area-inset-top,0px) 10px 0;display:flex;align-items:center;justify-content:flex-end;gap:10px;background:#fff;color:#111827;border-bottom:3px solid #10b981;font:600 12px/1.35 system-ui,sans-serif;text-align:right}
-      .campo-camera.alerta{border-color:#ef4444}
-      #relogioCamera{margin-right:auto;font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
-      .campo-camera.lateral #relogioCamera{display:none}
-      .campo-camera video{width:80px;height:60px;object-fit:cover;transform:scaleX(-1);border-radius:6px;background:#000;flex:none}
-      body.camera-topo{padding-top:calc(69px + env(safe-area-inset-top,0px))}
-      .camera-topo .monitor-panel,.camera-topo .menu-questoes-rapido{margin-top:69px}
-      @media (max-width:700px){.campo-camera{height:52px;font-size:11px}.campo-camera video{width:61px;height:46px}body.camera-topo{padding-top:calc(55px + env(safe-area-inset-top,0px))}.camera-topo .monitor-panel,.camera-topo .menu-questoes-rapido{margin-top:55px}}
-      .campo-camera.lateral{right:auto;box-sizing:border-box;height:auto;padding:8px;flex-direction:column-reverse;gap:6px;border:2px solid #10b981;border-radius:12px;text-align:center}
-      .campo-camera.lateral.alerta{border-color:#ef4444}
-      .campo-camera.lateral video{width:100%;max-width:220px;height:auto;aspect-ratio:4/3}`;
     const campo = document.createElement('section');
     campo.className = 'campo-camera';
     campo.id = 'campoCamera';
@@ -134,11 +129,16 @@
     total.id = 'totalDesvios';
     total.textContent = acess ? 'Olhar não avaliado (acessibilidade)' : 'Desvios de olhar: 0';
     const textos = document.createElement('div');
+    textos.className = 'textos-camera';
     textos.append(situacao, total);
-    const relogio = document.createElement('div');
-    relogio.id = 'relogioCamera';
-    campo.append(relogio, textos, video);
-    document.head.appendChild(estilo);
+    const cabecalho = document.createElement('div');
+    cabecalho.id = 'cabecalhoCamera';
+    for (const id of ['tituloCamera', 'infoCamera', 'relogioCamera']) {
+      const linha = document.createElement('div');
+      linha.id = id;
+      cabecalho.appendChild(linha);
+    }
+    campo.append(cabecalho, textos, video);
     document.body.appendChild(campo);
     posicionar();
     setInterval(posicionar, 500); // o quadro de questões é recriado durante a prova
@@ -152,7 +152,10 @@
     const lateral = window.innerWidth > 900 && !!r && r.width > 0 && r.width < 400
       && r.left > window.innerWidth * 0.6 && r.bottom + 260 < window.innerHeight;
     // Na faixa do topo, o cronômetro fica sempre à vista enquanto o aluno rola
-    document.getElementById('relogioCamera').textContent = document.getElementById('contadorTempo')?.textContent || '';
+    const ler = id => document.getElementById(id)?.textContent.trim() || '';
+    document.getElementById('relogioCamera').textContent = ler('contadorTempo');
+    document.getElementById('tituloCamera').textContent = ler('provaTitulo');
+    document.getElementById('infoCamera').textContent = `${ler('periodoTexto')}, ${ler('infoHorarioText')}`;
     campo.classList.toggle('lateral', lateral);
     document.body.classList.toggle('camera-topo', !lateral);
     campo.style.top = lateral ? `${r.bottom + 12}px` : '';
@@ -236,6 +239,7 @@
   }
 
   function vigiar() {
+    if (window.outroAparelho) { pausar(); return bloquear(false); }
     if (document.getElementById('cancelMessage')?.classList.contains('active')) return bloquear(false);
     if (document.hidden) return;
     const t = video.srcObject?.getVideoTracks()[0];
@@ -257,15 +261,15 @@
     tela.id = 'bloqueioCamera';
     tela.setAttribute('role', 'alertdialog');
     tela.setAttribute('data-ignorar-monitoramento', 'true');
-    tela.style.cssText = 'position:fixed;inset:0;z-index:100500;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;background:#111827;color:#fff;font:16px/1.5 system-ui,sans-serif;text-align:center';
+    tela.classList.add('camera-bloqueio');
     const texto = document.createElement('p');
     texto.textContent = 'A câmera está desligada ou tampada. As questões voltam quando ela for reativada. O tempo da prova continua contando.';
-    texto.style.maxWidth = '420px';
+    texto.className = 'camera-bloqueio-texto';
     const botao = document.createElement('button');
     botao.type = 'button';
     botao.textContent = 'Reativar câmera';
     botao.setAttribute('data-seguro', 'true');
-    botao.style.cssText = 'padding:14px 24px;border:0;border-radius:8px;background:#10b981;color:#fff;font-weight:700;font-size:16px;cursor:pointer';
+    botao.classList.add('camera-bloqueio-botao');
     botao.addEventListener('click', () => abrir().then(vigiar).catch(() => {
       texto.textContent = 'Não foi possível abrir a câmera. Libere a permissão no ícone ao lado do endereço, destampe a lente, feche outros apps que a usam e tente de novo. Se não resolver, chame o professor.';
     }));
