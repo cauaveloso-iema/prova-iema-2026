@@ -54,3 +54,12 @@ body.camera-topo{padding-top:calc(69px + env(safe-area-inset-top,0px))}
     font-size:16px;
     cursor:pointer;
 }
+
+/* Visual da faixa do topo (mesmo layout, nas cores do cabeçalho da prova) */
+@media (max-width:768px),(max-height:500px) and (orientation:landscape){
+  .campo-camera:not(.lateral){background:linear-gradient(135deg,#4f46e5,#3730a3);color:#fff;box-shadow:0 4px 14px rgba(30,27,75,.3)}
+  .campo-camera:not(.lateral) #tituloCamera{font-size:14px;letter-spacing:.2px}
+  .campo-camera:not(.lateral) #infoCamera{color:#c7d2fe}
+  .campo-camera:not(.lateral) #relogioCamera{display:inline-block;margin-top:2px;padding:0 10px;border-radius:999px;background:#fef3c7;color:#92400e;font-size:15px}
+  .campo-camera:not(.lateral) video{border:2px solid rgba(255,255,255,.85);border-radius:10px;box-sizing:border-box}
+}

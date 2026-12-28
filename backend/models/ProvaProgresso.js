@@ -31,13 +31,48 @@ schema.statics.anexar = async function (lista) {
   try {
     const provas = [...new Set(lista.map(r => String(r.provaId || '')).filter(id => mongoose.Types.ObjectId.isValid(id)))];
     const docs = await this.find({ provaId: { $in: provas }, 'interrupcoes.0': { $exists: true } })
-      .select('provaId alunoId interrupcoes').lean();
+      .select('provaId alunoId interrupcoes inicio').lean();
     const mapa = new Map(docs.map(d => [`${d.provaId}-${d.alunoId}`, d.interrupcoes]));
-    lista.forEach(r => { r.interrupcoes = mapa.get(`${r.provaId}-${r.alunoId}`) || []; });
+    const inicios = new Map(docs.map(d => [`${d.provaId}-${d.alunoId}`, d.inicio]));
+    lista.forEach(r => {
+      const k = `${r.provaId}-${r.alunoId}`;
+      r.interrupcoes = mapa.get(k) || [];
+      r.inicioTentativa = inicios.get(k);
+    });
   } catch (e) {
     console.warn('[ProvaProgresso] não foi possível anexar interrupções:', e.message);
   }
 };
+
+// Só os alertas da tentativa entregue: os de tentativas antigas continuam no banco, mas não são somados
+function daTentativa(alertas, r) {
+  const fim = new Date(r.dataEntrega || r.dataRealizacao || 0).getTime();
+  const minutos = Number(r.tempoGasto) || 0;
+  if (!fim || !minutos) return alertas; // sem data ou duração não dá para separar
+  let inicio = fim - minutos * 60000;
+  if (r.inicioTentativa) inicio = Math.min(inicio, new Date(r.inicioTentativa).getTime());
+  return alertas.filter(a => {
+    const em = new Date(a.em).getTime();
+    return em >= inicio - 120000 && em <= fim + 60000; // folga para envio e relógio
+  });
+}
+
+// Um episódio longo chega em partes de 30s: junta as partes em um só registro
+function juntarEpisodios(alertas) {
+  const lista = [], ultimo = {};
+  for (const a of alertas) {
+    const u = ultimo[a.tipo];
+    const inicio = new Date(a.em).getTime() - (a.segundos || 0) * 1000;
+    if (u && u.parte >= 30 && inicio - new Date(u.em).getTime() <= 2000) {
+      u.segundos += a.segundos || 0;
+      u.parte = a.segundos;
+      u.em = a.em;
+    } else {
+      lista.push(ultimo[a.tipo] = { camera: a.tipo, em: a.em, segundos: a.segundos, parte: a.segundos });
+    }
+  }
+  return lista.map(({ parte, ...item }) => item);
+}
 
 // Junta também os alertas da câmera (guardados à parte: não são apagados na entrega)
 const anexarInterrupcoes = schema.statics.anexar;
@@ -51,9 +86,13 @@ schema.statics.anexar = async function (lista) {
     docs.forEach(d => {
       const k = `${d.provaId}-${d.alunoId}`;
       if (!mapa.has(k)) mapa.set(k, []);
-      mapa.get(k).push({ camera: d.tipo, em: d.em, segundos: d.segundos });
+      mapa.get(k).push(d);
     });
-    lista.forEach(r => { r.interrupcoes = [...(r.interrupcoes || []), ...(mapa.get(`${r.provaId}-${r.alunoId}`) || [])]; });
+    lista.forEach(r => {
+      const alertas = daTentativa(mapa.get(`${r.provaId}-${r.alunoId}`) || [], r);
+      r.interrupcoes = [...(r.interrupcoes || []), ...juntarEpisodios(alertas)];
+      delete r.inicioTentativa;
+    });
   } catch (e) {
     console.warn('[ProvaProgresso] não foi possível anexar alertas da câmera:', e.message);
   }

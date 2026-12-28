@@ -21,7 +21,7 @@ function seloInterrupcoes(lista) {
     });
     const revisar = Object.values(porProva).some(t => t.vezes > 10 || t.segundos > 60)
         ? '<div style="font-size:0.75rem;font-weight:bold;color:#b91c1c">🔎 Revisar: muitos desvios do olhar</div>' : '';
-    return revisar + bloco(quedas, `⚠️ ${quedas.length} interrupção(ões)`) + bloco(camera, `📷 ${camera.length} registro(s) da câmera`);
+    return revisar + bloco(quedas, `⚠️ ${quedas.length} interrupção(ões)`) + bloco(camera, `📷 ${camera.filter(i => i.camera === 'desvio_olhar').length} desvio(s) do olhar, ${camera.filter(i => i.camera !== 'desvio_olhar').length} outro(s) alerta(s)`);
 }
 
 // frontend/js/admin-simples/resultados.js

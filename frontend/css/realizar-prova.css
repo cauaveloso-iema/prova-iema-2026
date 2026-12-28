@@ -1312,6 +1312,8 @@ html[lang] :is(.rp-destaque, #_) {
   html[data-page="realizar-prova"][lang] body { height: auto !important; min-height: 0 !important; overflow: visible !important; overscroll-behavior: auto !important; touch-action: auto !important; display: block !important; padding-bottom: 90px !important; }
   html[data-page="realizar-prova"][lang] .container, html[data-page="realizar-prova"][lang] #provaContent, html[data-page="realizar-prova"][lang] .questao-container-wrapper, html[data-page="realizar-prova"][lang] .questao-container, html[data-page="realizar-prova"][lang] .questao-atual-container {
     height: auto !important; max-height: none !important; min-height: 0 !important; overflow: visible !important; flex: none !important; }
+  /* o que sobra abaixo da prova fica branco, sem aparecer o fundo escuro */
+  html[data-page="realizar-prova"][lang], html[data-page="realizar-prova"][lang] body { background: #fff !important; }
   html[data-page="realizar-prova"][lang] .container { width: 100% !important; margin: 0 !important; padding: 6px !important; box-sizing: border-box; }
   html[data-page="realizar-prova"][lang] .prova-header { position: relative !important; padding: 18px 12px 10px !important; margin: 0 0 8px !important; text-align: center; }
   html[data-page="realizar-prova"][lang] .prova-header h1 { font-size: 1.15rem !important; }
