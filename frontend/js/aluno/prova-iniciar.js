@@ -1,5 +1,12 @@
 // frontend/js/aluno/prova-iniciar.js (extraído de aluno.js)
 
+// Ex.: 147 -> "2h 27min"
+function tempoLegivel(min) {
+    min = Math.max(0, Math.round(Number(min) || 0));
+    const h = Math.floor(min / 60), m = min % 60;
+    return h ? `${h}h${m ? ' ' + m + 'min' : ''}` : `${m} min`;
+}
+
 // ============ FUNÇÃO CORRIGIDA - selecionarProva ============
 async function selecionarProva(provaId) {
     console.log('🎯 selecionarProva chamada com ID:', provaId);
@@ -83,7 +90,7 @@ async function selecionarProva(provaId) {
             if (minutosRestantes > 0) {
                 if (minutosRestantes > 60) {
                     const horas = Math.floor(minutosRestantes / 60);
-                    mensagem += ` (em ${horas} hora${horas > 1 ? 's' : ''})`;
+                    mensagem += ` (em ${tempoLegivel(minutosRestantes)})`;
                 } else {
                     mensagem += ` (em ${minutosRestantes} minuto${minutosRestantes > 1 ? 's' : ''})`;
                 }
@@ -184,7 +191,7 @@ async function selecionarProva(provaId) {
                 <div style="text-align: center; margin-top: 10px;">
                     <div style="font-size: 0.85rem; color: #6b7280; margin-bottom: 5px;">Duração Total</div>
                     <div style="font-size: 1.3rem; font-weight: bold; color: #4f46e5;">
-                        ${provaSelecionada.duracaoFormatada || (provaSelecionada.duracaoMinutos ? provaSelecionada.duracaoMinutos + ' minutos' : '60 minutos')}
+                        ${tempoLegivel(provaSelecionada.duracaoMinutos || 60)}
                     </div>
                 </div>
             </div>
@@ -231,7 +238,7 @@ async function selecionarProva(provaId) {
             <li>Certifique-se que a localização esteja habilitada para validar o acesso</li>
             ${mostrarMensagemAlunoaData ? '<li><strong>Esta prova precisa ser entregue HOJE!</strong></li>' : ''}
             ${provaSelecionada.horarioInicio ? 
-                `<li><strong>Horário específico:</strong> Esta prova só pode ser realizada das <strong>${provaSelecionada.horarioInicio}</strong> às <strong>${provaSelecionada.horarioTermino}</strong> (${provaSelecionada.duracaoFormatada || provaSelecionada.duracaoMinutos + ' minutos'})</li>` : 
+                `<li><strong>Horário específico:</strong> Esta prova só pode ser realizada das <strong>${provaSelecionada.horarioInicio}</strong> às <strong>${provaSelecionada.horarioTermino}</strong> (${tempoLegivel(provaSelecionada.duracaoMinutos || 60)})</li>` : 
                 ''}
         </ul>
     `;

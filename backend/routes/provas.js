@@ -549,7 +549,7 @@ router.post('/:id/progresso', authenticateToken, async (req, res) => {
     } else {
       const parado = Math.round((Date.now() - p.ultimoSinal.getTime()) / 1000);
       if (!mesmoAparelho && parado < 30) {
-        return res.status(409).json({ success: false, error: 'Esta prova está aberta em outro aparelho. Feche lá e aguarde 30 segundos.' });
+        return res.status(409).json({ success: false, aguarde: Math.max(1, 30 - parado), error: 'Esta prova está aberta em outro aparelho. Feche lá e aguarde.' });
       }
       if (!mesmoAparelho || parado > 90) {
         p.interrupcoes.push({ em: new Date(), segundos: parado, aparelho, trocouAparelho: !mesmoAparelho });

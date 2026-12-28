@@ -35,6 +35,12 @@
   .instruction-box { font-size: 1.15rem !important; }
 }
 </style>
+<style>
+/* Celular: o botão fica na frente da tela, sem precisar rolar */
+@media (max-width: 899px), (max-height: 599px) {
+  #btnValidar.na-frente { position: fixed !important; left: 16px; right: 16px; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); width: auto !important; margin: 0 !important; padding: 18px !important; font-size: 1.15rem !important; justify-content: center; z-index: 10000; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+}
+</style>
 </head>
 <body>
     <div class="container">
@@ -634,6 +640,7 @@
             estado.rodando = false;
             btnValidar.disabled = false;
             btnValidar.style.display = '';
+            btnValidar.classList.add('na-frente');
             btnValidar.innerHTML = '<i class="fas fa-redo"></i> Tentar novamente';
             btnCancelar.disabled = false;
         }
@@ -643,6 +650,7 @@
             estado.rodando = true;
             estado.cancelado = false;
             btnValidar.disabled = true;
+            btnValidar.classList.remove('na-frente');
             btnValidar.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Validando...';
             setCirculo('neutro');
             setProgresso(0);
@@ -756,6 +764,7 @@
                 btnValidar.innerHTML = '<i class="fas fa-play"></i> Começar a prova';
                 btnValidar.style.display = '';
                 btnValidar.disabled = false;
+                btnValidar.classList.add('na-frente');
                 btnValidar.addEventListener('click', async () => {
                     await tela.requestFullscreen().catch(() => {});
                     window.location.href = destino;

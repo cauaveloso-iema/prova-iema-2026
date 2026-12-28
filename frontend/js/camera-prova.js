@@ -115,6 +115,8 @@
     estilo.textContent = `
       .campo-camera{position:fixed;left:0;right:0;top:0;z-index:9000;box-sizing:content-box;height:66px;padding:env(safe-area-inset-top,0px) 10px 0;display:flex;align-items:center;justify-content:flex-end;gap:10px;background:#fff;color:#111827;border-bottom:3px solid #10b981;font:600 12px/1.35 system-ui,sans-serif;text-align:right}
       .campo-camera.alerta{border-color:#ef4444}
+      #relogioCamera{margin-right:auto;font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+      .campo-camera.lateral #relogioCamera{display:none}
       .campo-camera video{width:80px;height:60px;object-fit:cover;transform:scaleX(-1);border-radius:6px;background:#000;flex:none}
       body.camera-topo{padding-top:calc(69px + env(safe-area-inset-top,0px))}
       .camera-topo .monitor-panel,.camera-topo .menu-questoes-rapido{margin-top:69px}
@@ -133,7 +135,9 @@
     total.textContent = acess ? 'Olhar não avaliado (acessibilidade)' : 'Desvios de olhar: 0';
     const textos = document.createElement('div');
     textos.append(situacao, total);
-    campo.append(textos, video);
+    const relogio = document.createElement('div');
+    relogio.id = 'relogioCamera';
+    campo.append(relogio, textos, video);
     document.head.appendChild(estilo);
     document.body.appendChild(campo);
     posicionar();
@@ -147,6 +151,8 @@
     const r = document.getElementById('menuQuestoesRapido')?.getBoundingClientRect();
     const lateral = window.innerWidth > 900 && !!r && r.width > 0 && r.width < 400
       && r.left > window.innerWidth * 0.6 && r.bottom + 260 < window.innerHeight;
+    // Na faixa do topo, o cronômetro fica sempre à vista enquanto o aluno rola
+    document.getElementById('relogioCamera').textContent = document.getElementById('contadorTempo')?.textContent || '';
     campo.classList.toggle('lateral', lateral);
     document.body.classList.toggle('camera-topo', !lateral);
     campo.style.top = lateral ? `${r.bottom + 12}px` : '';

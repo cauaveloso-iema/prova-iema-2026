@@ -1303,7 +1303,7 @@
             const chaveSaida = 'saiu_prova_' + prova._id + '_' + JSON.parse(localStorage.getItem('user_data') || '{}').id;
             this.chaveSaida = chaveSaida;
             const zerar = () => {
-                if (this.provaCancelada || this.provaSendoFinalizada || window._permitirSaidaProva
+                if (this.provaCancelada || this.provaSendoFinalizada || window._permitirSaidaProva || window.outroAparelho
                     || this.bloqueioNavegacao?.saidaConfirmada) return;
                 localStorage.setItem(chaveSaida, '1'); // se o envio falhar, zera quando voltar
                 this.provaCancelada = true;
@@ -2685,6 +2685,48 @@
         return id;
     }
 
+function formatarTempo(min) {
+        min = Math.max(0, Math.round(Number(min) || 0));
+        const h = Math.floor(min / 60), m = min % 60;
+        return h ? `${h}h${m ? ' ' + m + 'min' : ''}` : `${m} min`;
+    }
+    
+    // Prova aberta em outro aparelho: contagem regressiva e botão para verificar de novo
+    let contagemAparelho = null;
+    function aguardarOutroAparelho(segundos, verificar) {
+        liberarEsteAparelho();
+        window.outroAparelho = true;
+        const tela = document.createElement('div');
+        tela.id = 'avisoOutroAparelho';
+        tela.setAttribute('role', 'alertdialog');
+        tela.setAttribute('data-ignorar-monitoramento', 'true');
+        tela.style.cssText = 'position:fixed;inset:0;z-index:100001;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:#fef3c7;color:#78350f';
+        const texto = document.createElement('p');
+        texto.textContent = 'Esta prova está aberta em outro aparelho. Feche lá para continuar aqui.';
+        const numero = document.createElement('strong');
+        numero.style.fontSize = '3.5rem';
+        const botao = document.createElement('button');
+        botao.type = 'button';
+        botao.textContent = 'Atualizar';
+        botao.setAttribute('data-seguro', 'true');
+        botao.style.cssText = 'padding:14px 32px;border:0;border-radius:8px;background:#4f46e5;color:#fff;font-weight:700;font-size:1rem';
+        botao.addEventListener('click', verificar);
+        tela.append(texto, numero, botao);
+        document.body.appendChild(tela);
+        let resta = segundos;
+        const passo = () => {
+            numero.textContent = resta > 0 ? resta + 's' : 'Verificando...';
+            if (resta-- <= 0) { clearInterval(contagemAparelho); verificar(); }
+        };
+        passo();
+        contagemAparelho = setInterval(passo, 1000);
+    }
+    function liberarEsteAparelho() {
+        clearInterval(contagemAparelho);
+        window.outroAparelho = false;
+        document.getElementById('avisoOutroAparelho')?.remove();
+    }
+
     function avisoFixo(id, texto, telaToda) {
         let el = document.getElementById(id);
         if (!texto) { if (el) el.remove(); return; }
@@ -2716,11 +2758,14 @@
                 const d = await r.json();
                 if (r.status === 409) {
                     clearInterval(intervalo);
-                    avisoFixo('avisoOutroAparelho', d.error, true);
+                    intervalo = null;
+                    aguardarOutroAparelho(d.aguarde || 30, enviar);
                     return;
                 }
                 if (!d.success) return;
                 avisoFixo('avisoSemConexao');
+                liberarEsteAparelho();
+                intervalo ||= setInterval(enviar, 10000);
                 if (!sincronizado) {
                     // mesmo aparelho: o que está aqui é mais novo; outro aparelho: vale o servidor
                     respostas = d.mesmoAparelho ? { ...d.respostas, ...respostas } : d.respostas;
@@ -2795,7 +2840,7 @@
         if (prova.horarioInicio && prova.horarioTermino) {
             // Calcular duração total da prova em minutos
             const duracaoTotal = calcularDuracaoProva();
-            document.getElementById('provaDuracao').textContent = duracaoTotal + ' minutos';
+            document.getElementById('provaDuracao').textContent = formatarTempo(duracaoTotal);
             
             // Adicionar informações de horário ao header
             const metaLeft = document.querySelector('.meta-left');
@@ -2815,7 +2860,7 @@
 
             }
         } else {
-            document.getElementById('provaDuracao').textContent = (prova.duracaoMinutos || 30) + ' minutos';
+            document.getElementById('provaDuracao').textContent = formatarTempo(prova.duracaoMinutos || 30);
         }
 
          // 🆕 Aviso se a prova tem discursivas
@@ -2931,7 +2976,7 @@
 
             // Calcular e mostrar duração correta
             const duracaoTotal = calcularDuracaoProva();
-            infoDuracaoElement.textContent = duracaoTotal + ' minutos';
+            infoDuracaoElement.textContent = formatarTempo(duracaoTotal);
             
             // Adicionar informação de tempo restante baseado no horário de término
             if (prova.horarioInicio && prova.horarioTermino) {
@@ -2951,7 +2996,7 @@
             
             // 3. Atualizar duração (IMPORTANTE!)
             const duracao = prova.duracaoMinutos || prova.duracao || 30;
-            infoDuracaoElement.textContent = duracao + ' minutos';
+            infoDuracaoElement.textContent = formatarTempo(duracao);
             
             console.log('✅ Informações de horário atualizadas:', {
                 data: infoDataElement.textContent,
@@ -4459,21 +4504,25 @@
 
 
 <style>
-/* Celular: a página inteira rola (sem rolagem dentro de rolagem) e o cabeçalho fica compacto */
+/* Celular: a página inteira rola e o cabeçalho aparece completo, em tamanho compacto */
 @media (max-width: 768px), (max-height: 500px) and (orientation: landscape) {
-  /* overscroll: puxar a tela para baixo não recarrega a página (recarregar cancela a prova) */
-  html, body { height: auto !important; overflow-y: auto !important; overscroll-behavior-y: contain; }
-  html[data-page="realizar-prova"] .questao-container-wrapper, .questao-container-wrapper, .questao-container { flex: none !important; max-height: none !important; }
-  .container, .questao-container-wrapper, .questao-container, #questoesContainer, .questao-atual-container {
-    height: auto !important; max-height: none !important; min-height: 0 !important; overflow-y: visible !important; }
-  .container { padding: 6px !important; margin: 0 auto !important; }
-  .prova-header { padding: 10px 12px !important; margin-bottom: 8px !important; }
-  .prova-header h1 { font-size: 1.05rem !important; margin: 0 !important; }
-  #provaConteudo, #periodoBadge, #infoHorario, .meta-left { display: none !important; }
-  .prova-meta { margin-top: 6px !important; justify-content: center !important; }
-  .timer-container { padding: 4px 12px !important; font-size: 1rem !important; }
-  .navegacao-container { padding: 6px !important; gap: 6px !important; }
-  .monitor-panel, .menu-questoes-rapido { position: static !important; width: auto !important; max-height: none !important; margin: 12px 6px !important; transform: none !important; }
+  html[data-page="realizar-prova"], html[data-page="realizar-prova"] body { height: auto !important; min-height: 0 !important; overflow-x: hidden !important; overflow-y: auto !important; overscroll-behavior-y: contain; }
+  html[data-page="realizar-prova"] body { display: block !important; padding-bottom: 40px !important; }
+  html[data-page="realizar-prova"] .container, html[data-page="realizar-prova"] #provaContent, html[data-page="realizar-prova"] .questao-container-wrapper, html[data-page="realizar-prova"] .questao-container, html[data-page="realizar-prova"] .questao-atual-container {
+    height: auto !important; max-height: none !important; min-height: 0 !important; overflow: visible !important; flex: none !important; }
+  html[data-page="realizar-prova"] .container { width: 100% !important; margin: 0 !important; padding: 6px !important; box-sizing: border-box; }
+  html[data-page="realizar-prova"] .prova-header { position: relative !important; padding: 18px 12px 10px !important; margin: 0 0 8px !important; text-align: center; }
+  html[data-page="realizar-prova"] .prova-header h1 { font-size: 1.15rem !important; }
+  html[data-page="realizar-prova"] #provaConteudo { margin: 2px 0 !important; font-size: .85rem !important; }
+  html[data-page="realizar-prova"] #periodoBadge { margin: 4px 0 !important; }
+  html[data-page="realizar-prova"] #infoHorario { margin: 4px 0 !important; font-size: .78rem !important; }
+  html[data-page="realizar-prova"] #infoHorario > div { justify-content: center; gap: 4px 12px !important; }
+  html[data-page="realizar-prova"] .prova-meta, html[data-page="realizar-prova"] .meta-left { display: flex !important; flex-direction: row !important; flex-wrap: wrap !important; justify-content: center !important; gap: 6px !important; margin: 6px 0 0 !important; }
+  html[data-page="realizar-prova"] .timer-container { font-size: 1.15rem !important; }
+  html[data-page="realizar-prova"] .navegacao-container { display: grid !important; grid-template-columns: 1fr 1fr; gap: 8px !important; position: static !important; }
+  html[data-page="realizar-prova"] .navegacao-container > .contador-questao { grid-column: 1 / -1; grid-row: 1; text-align: center; }
+  html[data-page="realizar-prova"] .navegacao-container > div:not(.contador-questao) { grid-column: 1 / -1; grid-row: 2; justify-content: center; flex-wrap: wrap; gap: 8px !important; }
+  html[data-page="realizar-prova"] .navegacao-container > button { width: 100% !important; min-width: 0 !important; margin: 0 !important; }
 }
 </style>
 </body>
