@@ -245,7 +245,7 @@ async function selecionarProva(provaId) {
 }
 
 // Função para iniciar prova selecionada (chamada pelo modal)
-function iniciarProvaSelecionada() {
+async function iniciarProvaSelecionada() {
     if (!provaSelecionada) {
         mostrarMensagemAluno('Nenhuma prova selecionada', 'info');
         return;
@@ -253,9 +253,50 @@ function iniciarProvaSelecionada() {
     
     console.log('🔄 Iniciando prova selecionada:', provaSelecionada._id);
     
+    // Precisa ser pedido aqui, ainda dentro do clique do aluno
+    const tela = document.documentElement;
+    if (tela.requestFullscreen) tela.requestFullscreen().catch(() => {});
+    
     fecharModal('modalIniciarProva');
     
-    iniciarProva(provaSelecionada._id);
+    await iniciarProva(provaSelecionada._id);
+    
+    // Se a prova não abriu (erro ou aviso), sai da tela cheia
+    if (!document.getElementById('telaProva') && document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+    }
+}
+
+// Mudar de página derruba a tela cheia. Por isso, a validação e a prova
+// abrem num quadro por cima da área do aluno.
+function abrirEmTelaCheia(url) {
+    if (!document.fullscreenElement) {
+        window.location.href = url; // navegador sem tela cheia (ex.: iPhone)
+        return;
+    }
+    const quadro = document.createElement('iframe');
+    quadro.id = 'telaProva';
+    quadro.title = 'Prova';
+    quadro.allow = 'camera; geolocation; fullscreen';
+    quadro.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;z-index:2147483647;background:#fff';
+    quadro.addEventListener('load', () => {
+        let destino;
+        try { destino = quadro.contentWindow.location; destino.pathname; } catch (_) { window.location.href = url; return; }
+        // Terminou, cancelou ou saiu: volta à navegação normal
+        if (!/(validar-face-prova|realizar-prova)/.test(destino.pathname)) window.location.replace(destino.href);
+        else quadro.contentWindow.focus();
+    });
+    // Se o aluno sair da tela cheia, avisa a prova para registrar
+    let cheia = true;
+    document.addEventListener('fullscreenchange', () => {
+        const pagina = quadro.contentWindow;
+        if (!document.fullscreenElement && cheia && pagina.location.pathname.includes('realizar-prova')) {
+            pagina.document.dispatchEvent(new Event('fullscreenchange'));
+        }
+        cheia = document.fullscreenElement === document.documentElement;
+    });
+    quadro.src = url;
+    document.body.appendChild(quadro);
 }
 
 // ============ FUNÇÃO PARA INICIAR PROVA ============
@@ -340,7 +381,7 @@ async function iniciarProva(provaId) {
                 localStorage.setItem('provaData_temp', JSON.stringify(acessoData.prova));
             }
             
-            window.location.href = `/validar-face-prova.html?provaId=${provaId}`;
+            abrirEmTelaCheia(`/validar-face-prova.html?provaId=${provaId}`);
             return;
         }
         
@@ -353,7 +394,7 @@ async function iniciarProva(provaId) {
         }
         
         esconderLoading();
-        window.location.href = `/realizar-prova.html?token=${acessoData.provaToken}`;
+        abrirEmTelaCheia(`/realizar-prova.html?token=${acessoData.provaToken}`);
         
     } catch (error) {
         console.error('❌ Erro ao iniciar prova:', error);

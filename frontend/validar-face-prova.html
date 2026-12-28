@@ -54,7 +54,7 @@
 
         <div class="localizacao-status" id="localizacaoStatus">
             <i class="fas fa-map-marker-alt"></i>
-            <span id="localizacaoTexto">A localização será verificada ao iniciar</span>
+            <span id="localizacaoTexto">A localização será verificada automaticamente</span>
         </div>
 
         <div class="prova-info-card" id="provaInfo">
@@ -64,7 +64,7 @@
         </div>
 
         <div class="btn-group">
-            <button type="button" class="btn btn-primary" id="btnValidar" disabled>
+            <button type="button" class="btn btn-primary" id="btnValidar" disabled style="display:none">
                 <i class="fas fa-camera"></i> Iniciar Validação
             </button>
             <button type="button" class="btn btn-outline" id="btnCancelar">
@@ -232,10 +232,10 @@
                 if (dados.conteudo) partes.push(`📚 ${String(dados.conteudo).substring(0, 100)}${String(dados.conteudo).length > 100 ? '...' : ''}`);
                 if (dados.quantidadeQuestoes) partes.push(`${dados.quantidadeQuestoes} questões`);
                 if (dados.periodo) partes.push(`${dados.periodo}º Período`);
-                provaDetalhes.textContent = partes.join(' | ') || 'Clique em "Iniciar Validação" para começar';
+                provaDetalhes.textContent = partes.join(' | ') || 'A validação começa automaticamente';
             } else {
                 provaTitulo.textContent = 'Prova selecionada';
-                provaDetalhes.textContent = 'Clique em "Iniciar Validação" para continuar';
+                provaDetalhes.textContent = 'A validação começa automaticamente';
             }
             return true;
         }
@@ -329,8 +329,7 @@
                 return;
             }
 
-            setInstrucao('Clique em "Iniciar Validação" e siga as instruções');
-            btnValidar.disabled = false;
+            iniciarValidacao(); // começa sozinha; o botão só aparece para tentar de novo
         }
 
         // ============================================
@@ -623,6 +622,7 @@
         function liberarBotoes() {
             estado.rodando = false;
             btnValidar.disabled = false;
+            btnValidar.style.display = '';
             btnValidar.innerHTML = '<i class="fas fa-redo"></i> Tentar novamente';
             btnCancelar.disabled = false;
         }

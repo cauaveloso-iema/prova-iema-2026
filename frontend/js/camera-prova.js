@@ -11,6 +11,10 @@
     camera_indisponivel: 'Câmera indisponível. Isso será registrado para o professor.'
   };
   let provaId, video, acess = false, falhasId = 0, ultimaId = 0;
+  let desvios = 0, ultimoDesvio = 0, situacao;
+  const MINIMO_DESVIO = 2; // segundos virado para os lados ou para cima
+  const MINIMO_CABECA_BAIXA = 30; // tempo maior: o aluno pode estar fazendo conta
+  let baixaDesde = 0, ultimaBaixa = 0;
   const episodios = {}; // tipo -> { desde, avisado, enviado }
 
   function enviar(rota, corpo) {
@@ -44,14 +48,16 @@
     if (acontecendo) {
       if (!e) { episodios[tipo] = { desde: agora, avisado: false }; return; }
       const dur = (agora - e.desde) / 1000;
-      if (dur >= minimo && !e.avisado) { e.avisado = true; avisar(AVISOS[tipo]); }
+      if (dur >= minimo && !e.avisado) { e.avisado = true; avisar(AVISOS[tipo === 'cabeca_baixa' ? 'desvio_olhar' : tipo]); if (tipo === 'desvio_olhar' || tipo === 'cabeca_baixa') desvios++; }
       if (dur >= 30) { registrar(tipo, dur); e.desde = agora; }
     } else if (e) {
-      if (e.avisado) registrar(tipo, (agora - e.desde) / 1000);
+      // ignora a sobra de menos de 1,5s depois de um envio de 30s
+      if (e.avisado && agora - e.desde >= 1500) registrar(tipo, (agora - e.desde) / 1000);
       delete episodios[tipo];
     }
   }
-  const registrar = (tipo, segundos) => enviar('alerta', { tipo, segundos: Math.round(segundos) });
+  // Cabeça baixa é gravada como desvio do olhar (tipo que o servidor já aceita)
+  const registrar = (tipo, segundos) => enviar('alerta', { tipo: tipo === 'cabeca_baixa' ? 'desvio_olhar' : tipo, segundos: Math.round(segundos) });
 
   // Giro da cabeça pela posição do nariz entre os olhos e o queixo
   function desviou(l) {
@@ -59,7 +65,8 @@
     const lado = (p[30].x - p[0].x) / Math.max(1, p[16].x - p[0].x);
     const olhos = (p[36].y + p[45].y) / 2;
     const vertical = (p[30].y - olhos) / Math.max(1, p[8].y - olhos);
-    return lado < 0.3 || lado > 0.7 || vertical > 0.55 || vertical < 0.15;
+    if (lado < 0.37 || lado > 0.63 || vertical < 0.15) return 'fora';
+    return vertical > 0.55 ? 'baixo' : '';
   }
 
   async function analisar() {
@@ -69,12 +76,25 @@
       if (viva && !document.hidden && video.readyState >= 2) {
         const opcoes = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 });
         const rostos = await faceapi.detectAllFaces(video, opcoes).withFaceLandmarks();
-        marcar('rosto_ausente', rostos.length === 0, acess ? 15 : 5);
+        const direcao = rostos.length === 1 ? desviou(rostos[0].landmarks) : '';
+        const sumiu = rostos.length === 0;
+        const agora = Date.now();
+        // Rosto que some enquanto estava virado ou abaixado continua no mesmo movimento
+        const virado = direcao === 'fora' || (sumiu && !!episodios.desvio_olhar && !episodios.rosto_ausente?.avisado);
+        if (virado) ultimoDesvio = agora;
+        if (direcao === 'baixo' || (sumiu && !virado && baixaDesde)) ultimaBaixa = agora;
+        // Passagens de menos de 0,8s não zeram a contagem
+        const baixa = !virado && agora - ultimaBaixa < 800;
+        baixaDesde = baixa ? baixaDesde || agora : 0;
+        const fazendoConta = baixa && agora - baixaDesde < MINIMO_CABECA_BAIXA * 1000;
+        marcar('rosto_ausente', sumiu && !fazendoConta, acess ? 15 : 5);
         marcar('mais_de_uma_pessoa', rostos.length > 1, 3);
-        marcar('desvio_olhar', !acess && rostos.length === 1 && desviou(rostos[0].landmarks), 5);
+        marcar('desvio_olhar', !acess && agora - ultimoDesvio < 800, MINIMO_DESVIO);
+        marcar('cabeca_baixa', !acess && baixa, MINIMO_CABECA_BAIXA);
+        mostrarSituacao(rostos.length, virado, baixa);
 
         // Confere a identidade a cada 60s (10s depois de uma falha)
-        if (rostos.length === 1 && Date.now() - ultimaId > (falhasId ? 10000 : 60000)) {
+        if (rostos.length === 1 && !direcao && Date.now() - ultimaId > (falhasId ? 10000 : 60000)) {
           const d = await faceapi.detectSingleFace(video, opcoes).withFaceLandmarks().withFaceDescriptor();
           if (d) {
             ultimaId = Date.now();
@@ -85,7 +105,41 @@
         }
       }
     } catch (e) { console.warn('[camera-prova]', e); }
-    setTimeout(analisar, 1000);
+    setTimeout(analisar, 300);
+  }
+
+  // Campo fixo da câmera, com a direção do olhar e a contagem de desvios
+  function criarCampo() {
+    const estilo = document.createElement('style');
+    estilo.textContent = `
+      .campo-camera{position:fixed;left:12px;bottom:12px;z-index:9000;width:200px;background:#fff;color:#111827;border:2px solid #10b981;border-radius:10px;overflow:hidden;font:600 13px system-ui,sans-serif;text-align:center}
+      .campo-camera.alerta{border-color:#ef4444}
+      .campo-camera video{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;transform:scaleX(-1);background:#000}
+      .campo-camera div{padding:6px}
+      @media (min-width:1100px){body.com-camera{padding-left:224px}}
+      @media (max-width:700px){.campo-camera{width:120px;font-size:11px}body.com-camera{padding-bottom:150px}}`;
+    const campo = document.createElement('section');
+    campo.className = 'campo-camera';
+    campo.id = 'campoCamera';
+    campo.setAttribute('aria-label', 'Monitoramento por câmera');
+    situacao = document.createElement('div');
+    situacao.textContent = 'Iniciando câmera...';
+    const total = document.createElement('div');
+    total.id = 'totalDesvios';
+    total.textContent = acess ? 'Olhar não avaliado (acessibilidade)' : 'Desvios de olhar: 0';
+    campo.append(video, situacao, total);
+    document.head.appendChild(estilo);
+    document.body.appendChild(campo);
+    document.body.classList.add('com-camera');
+  }
+
+  function mostrarSituacao(rostos, virado, baixa) {
+    const longa = baixa && Date.now() - baixaDesde >= MINIMO_CABECA_BAIXA * 1000;
+    const texto = rostos > 1 ? 'Mais de uma pessoa' : virado && !acess ? 'Olhar desviado'
+      : baixa && !acess ? 'Cabeça baixa' : rostos === 0 ? 'Rosto não encontrado' : 'Olhando para a tela';
+    situacao.textContent = texto;
+    situacao.parentElement.classList.toggle('alerta', texto !== 'Olhando para a tela' && (texto !== 'Cabeça baixa' || longa));
+    if (!acess) document.getElementById('totalDesvios').textContent = `Desvios de olhar: ${desvios}`;
   }
 
   async function carregarModelos() {
@@ -119,8 +173,7 @@
       video = document.createElement('video');
       video.muted = true; video.playsInline = true; video.autoplay = true; video.srcObject = stream;
       video.setAttribute('aria-label', 'Sua câmera');
-      video.className = 'camera-previa';
-      document.body.appendChild(video);
+      criarCampo();
       await video.play();
       carregarModelos().then(analisar).catch(falhou);
     } catch (e) { falhou(e); }

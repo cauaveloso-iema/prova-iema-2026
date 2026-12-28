@@ -12,7 +12,16 @@ function seloInterrupcoes(lista) {
         ? `<details style="font-size:0.75rem;font-weight:normal;color:#92400e"><summary>${titulo}</summary>${itens.map(linha).join('')}</details>` : '';
     const quedas = lista.filter(i => !i.camera);
     const camera = lista.filter(i => i.camera);
-    return bloco(quedas, `⚠️ ${quedas.length} interrupção(ões)`) + bloco(camera, `📷 ${camera.length} registro(s) da câmera`);
+    // Destaque para o professor conferir (não altera nota nem cancela). Calculado por prova.
+    const porProva = {};
+    camera.filter(i => i.camera === 'desvio_olhar').forEach(i => {
+        const t = porProva[i.prova || ''] ||= { vezes: 0, segundos: 0 };
+        t.vezes++;
+        t.segundos += i.segundos || 0;
+    });
+    const revisar = Object.values(porProva).some(t => t.vezes > 10 || t.segundos > 60)
+        ? '<div style="font-size:0.75rem;font-weight:bold;color:#b91c1c">🔎 Revisar: muitos desvios do olhar</div>' : '';
+    return revisar + bloco(quedas, `⚠️ ${quedas.length} interrupção(ões)`) + bloco(camera, `📷 ${camera.length} registro(s) da câmera`);
 }
 
 // ============================================================================
