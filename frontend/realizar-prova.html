@@ -2708,12 +2708,18 @@ function formatarTempo(min) {
                     if (r.status < 500) {
                         clearInterval(intervalo);
                         clearInterval(contagemAparelho);
-                        await alert(d.error || 'Não foi possível continuar a prova.');
+                        const jaFez = /já realizou/i.test(d.error || '');
+                        if (!jaFez) await alert(d.error || 'Não foi possível continuar a prova.');
                         window._permitirSaidaProva = true;
                         monitoramento?.bloqueioNavegacao?.permitirSaida();
                         if (monitoramento) monitoramento.provaCancelada = true;
                         provaFinalizada = window.provaFinalizada = true;
-                        window.location.replace('/aluno.html');
+                        if (jaFez) {
+                            liberarEsteAparelho();
+                            mostrarErro('Prova já realizada', d.error);
+                        } else {
+                            window.location.replace('/aluno.html');
+                        }
                         return;
                     }
                     throw new Error(d.error);
@@ -4033,6 +4039,18 @@ function formatarTempo(min) {
             document.getElementById('errorScreen').style.display = 'flex';
             document.getElementById('errorTitle').textContent = titulo;
             document.getElementById('errorMessage').textContent = mensagem;
+
+            // Tela de erro sempre por cima, com um botão que volta direto para a página inicial
+            const tela = document.getElementById('errorScreen');
+            document.body.appendChild(tela);
+            tela.style.zIndex = '100600';
+            tela.setAttribute('data-ignorar-monitoramento', 'true');
+            const botao = tela.querySelector('.btn-voltar');
+            botao.innerHTML = '<i class="fas fa-home"></i> Voltar para a página inicial';
+            botao.onclick = () => {
+                window._permitirSaidaProva = true;
+                window.location.replace('/aluno.html');
+            };
         }
         
         async function voltarAoPainel() {
