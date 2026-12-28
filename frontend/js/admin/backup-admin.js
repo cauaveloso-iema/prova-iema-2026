@@ -197,6 +197,10 @@
             .bk-resumo-campos div { font-size: 12px; color: #4b5563; }
             .bk-resumo-campos b { color: #111827; }
             .bk-vazio { text-align: center; padding: 30px; color: #9ca3af; }
+            .bk-lix-barra { position: sticky; top: -20px; z-index: 2; background: #fff; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px; border-bottom: 1px solid #e5e7eb; }
+            .bk-lix-barra label { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; margin-right: auto; }
+            .bk-lix-check { width: 18px; height: 18px; cursor: pointer; accent-color: #10b981; }
+            tr.bk-lix-marcada > td { background: #ecfdf5; }
         `;
         document.head.appendChild(st);
     },
@@ -956,6 +960,12 @@
                     <input class="bk-input" id="bkLixQuem" type="text" placeholder="Quem apagou (nome)" autocomplete="off">
                     <button class="bk-btn primario" id="bkLixBuscar" style="flex:0 0 auto">Filtrar</button>
                 </div>
+                <div class="bk-lix-barra" id="bkLixBarra" style="display:none">
+                    <label><input type="checkbox" class="bk-lix-check" id="bkLixTodos"> <span id="bkLixContador">Selecionar tudo</span></label>
+                    <button class="bk-btn primario" data-bk-lix="restaurar-selecionados">♻️ Restaurar</button>
+                    <button class="bk-btn sec" data-bk-lix="excluir-selecionados">🗑️ Excluir</button>
+                    <button class="bk-btn perigo" data-bk-lix="esvaziar" id="bkLixEsvaziar">Esvaziar lixeira</button>
+                </div>
                 <div id="bkLixLista"><div class="bk-vazio"><i class="fas fa-spinner fa-spin"></i> Carregando...</div></div>
                 <div id="bkLixMais" style="text-align:center;margin-top:10px"></div>`,
             botoes: [{ texto: 'Fechar', classe: 'sec', onClick: ({ fechar }) => fechar() }]
@@ -967,6 +977,9 @@
         let pagina = 1;
         let lotes = [];
         let total = 0;
+        let filtro = '';              // filtro aplicado na última busca
+        let ocupado = false;          // evita duas operações em massa ao mesmo tempo
+        const marcados = new Set();   // loteIds selecionados
 
         const linhaLote = (l) => {
             const quem = l.removidoPor || {};
@@ -976,7 +989,8 @@
                 .map(([k, v]) => `<div><b>${this._bkEsc(k)}:</b> ${this._bkEsc(v)}</div>`).join('');
             const unico = l.quantidade === 1;
             return `
-                <tr data-lote="${this._bkEsc(l.loteId)}">
+                <tr data-lote="${this._bkEsc(l.loteId)}" class="${marcados.has(l.loteId) ? 'bk-lix-marcada' : ''}">
+                    <td style="width:28px"><input type="checkbox" class="bk-lix-check" data-marcar="${this._bkEsc(l.loteId)}" aria-label="Selecionar" ${marcados.has(l.loteId) ? 'checked' : ''}></td>
                     <td style="min-width:200px">
                         <strong>${this._bkEsc(l.colecao)}</strong>
                         <span class="bk-badge ${unico ? 'neutro' : 'alerta'}">${this._bkEsc(l.quantidade)} registro${unico ? '' : 's'}</span>
@@ -996,14 +1010,26 @@
                         <button class="bk-btn sec" data-bk-lix="excluir-lote" data-lote="${this._bkEsc(l.loteId)}" title="Excluir definitivamente">🗑️</button>
                     </td>
                 </tr>
-                <tr class="bk-lix-itens" data-itens-de="${this._bkEsc(l.loteId)}" style="display:none"><td colspan="4" style="background:#f9fafb"></td></tr>`;
+                <tr class="bk-lix-itens" data-itens-de="${this._bkEsc(l.loteId)}" style="display:none"><td colspan="5" style="background:#f9fafb"></td></tr>`;
+        };
+
+        const atualizarBarra = () => {
+            const n = marcados.size;
+            q('#bkLixBarra').style.display = lotes.length ? '' : 'none';
+            q('#bkLixContador').textContent = n ? `${n} de ${total} selecionada(s)` : 'Selecionar tudo';
+            const todos = q('#bkLixTodos');
+            todos.checked = n > 0 && n >= total;
+            todos.indeterminate = n > 0 && n < total;
+            ['restaurar-selecionados', 'excluir-selecionados'].forEach((a) => { q(`[data-bk-lix="${a}"]`).disabled = !n; });
+            q('#bkLixEsvaziar').textContent = filtro ? 'Excluir todos do filtro' : 'Esvaziar lixeira';
         };
 
         const desenhar = () => {
+            atualizarBarra();
             if (!lotes.length) { lista.innerHTML = '<div class="bk-vazio">A lixeira está vazia para este filtro.</div>'; mais.innerHTML = ''; return; }
             lista.innerHTML = `
                 <table class="bk-tabela">
-                    <thead><tr><th>O que foi apagado</th><th>Quem apagou</th><th>Quando</th><th></th></tr></thead>
+                    <thead><tr><th></th><th>O que foi apagado</th><th>Quem apagou</th><th>Quando</th><th></th></tr></thead>
                     <tbody>${lotes.map(linhaLote).join('')}</tbody>
                 </table>`;
             mais.innerHTML = lotes.length < total
@@ -1012,13 +1038,15 @@
         };
 
         const carregar = async (reiniciar) => {
-            if (reiniciar) { pagina = 1; lotes = []; lista.innerHTML = '<div class="bk-vazio"><i class="fas fa-spinner fa-spin"></i> Carregando...</div>'; }
+            if (reiniciar) { pagina = 1; lotes = []; total = 0; marcados.clear(); atualizarBarra(); lista.innerHTML = '<div class="bk-vazio"><i class="fas fa-spinner fa-spin"></i> Carregando...</div>'; }
             try {
                 const colecao = q('#bkLixColecao').value.trim();
                 const quem = q('#bkLixQuem').value.trim();
-                const params = `limite=30&pagina=${pagina}` +
-                    (colecao ? `&colecao=${encodeURIComponent(colecao)}` : '') +
-                    (quem ? `&busca=${encodeURIComponent(quem)}` : '');
+                if (reiniciar) {
+                    filtro = (colecao ? `&colecao=${encodeURIComponent(colecao)}` : '') +
+                        (quem ? `&busca=${encodeURIComponent(quem)}` : '');
+                }
+                const params = `limite=30&pagina=${pagina}${filtro}`;
                 const dados = await this._bkFetch(`/lixeira?${params}`);
                 total = dados.total;
                 lotes = lotes.concat(dados.itens || []);
@@ -1118,6 +1146,128 @@
             }
         };
 
+        // ---------- ações em massa ----------
+
+        // Busca as páginas que ainda não estão na tela (respeitando o filtro aplicado).
+        const carregarTudo = async () => {
+            const porId = new Map(lotes.map((l) => [l.loteId, l]));
+            for (let p = 1; porId.size < total; p++) {
+                const dados = await this._bkFetch(`/lixeira?limite=30&pagina=${p}${filtro}`);
+                total = dados.total;
+                if (!dados.itens || !dados.itens.length) break;
+                dados.itens.forEach((l) => porId.set(l.loteId, l));
+            }
+            lotes = [...porId.values()];
+            total = lotes.length;
+        };
+
+        // Executa a ação em cada lote, um por vez, mostrando o progresso.
+        const emMassa = async (titulo, ids, acao) => {
+            let feitos = 0;
+            let falhas = 0;
+            let ultimoErro = '';
+            for (let i = 0; i < ids.length; i++) {
+                this._bkProgresso(titulo, { progresso: (i / ids.length) * 100, mensagem: `${i + 1} de ${ids.length}` });
+                try {
+                    await acao(ids[i]);
+                    feitos++;
+                } catch (error) {
+                    falhas++;
+                    ultimoErro = error.message;
+                    if (error.status === 401 || error.status === 403 || error.status === 429) {
+                        falhas += ids.length - i - 1;
+                        break;
+                    }
+                }
+            }
+            return { feitos, falhas, aviso: falhas ? ` ${falhas} não concluída(s): ${ultimoErro}` : '' };
+        };
+
+        const excluirLote = async (id) => {
+            try {
+                await this._bkFetch(`/lixeira/lote/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            } catch (error) {
+                if (error.status !== 404) throw error; // 404 = já não está na lixeira
+            }
+        };
+
+        const excluirVarios = async (ids, titulo, texto) => {
+            const ok = await this._bkConfirmar(titulo, `${texto}<br><br><strong>Esta ação não pode ser desfeita.</strong>`);
+            if (!ok) return;
+            const r = await emMassa('Excluindo definitivamente...', ids, excluirLote);
+            this._bkFecharProgresso();
+            this._bkToast(`${r.feitos} exclusão(ões) removida(s) da lixeira.${r.aviso}`, r.falhas ? 'error' : 'success');
+            await carregar(true);
+        };
+
+        const excluirSelecionados = () => {
+            const ids = [...marcados];
+            return excluirVarios(ids, '🗑️ Excluir selecionados',
+                `Remover para sempre <strong>${ids.length}</strong> exclusão(ões) selecionada(s)?`);
+        };
+
+        const esvaziar = async () => {
+            this._bkProgresso('Preparando...', null);
+            await carregarTudo();
+            this._bkFecharProgresso();
+            desenhar();
+            const registros = lotes.reduce((soma, l) => soma + (Number(l.quantidade) || 0), 0);
+            await excluirVarios(lotes.map((l) => l.loteId),
+                filtro ? '🗑️ Excluir todos do filtro' : '🗑️ Esvaziar lixeira',
+                `Remover para sempre ${filtro ? 'tudo o que aparece neste filtro' : '<strong>tudo</strong> o que está na lixeira'}: ` +
+                `<strong>${lotes.length}</strong> exclusão(ões), <strong>${registros}</strong> registro(s).`);
+        };
+
+        const restaurarSelecionados = async () => {
+            const ids = [...marcados];
+            const ok = await this._bkConfirmar('♻️ Restaurar selecionados',
+                `Restaurar <strong>${ids.length}</strong> exclusão(ões) selecionada(s)?<br><br>Registros que já existirem de novo <strong>não serão alterados</strong>.`);
+            if (!ok) return;
+            let restaurados = 0;
+            let jaExistiam = 0;
+            const r = await emMassa('Restaurando registros...', ids, async (id) => {
+                const d = await this._bkFetch(`/lixeira/lote/${encodeURIComponent(id)}/restaurar`, { method: 'POST' });
+                restaurados += Number(d.restaurados) || 0;
+                jaExistiam += Number(d.jaExistiam) || 0;
+            });
+            this._bkFecharProgresso();
+            this._bkToast(`${restaurados} registro(s) restaurado(s).` +
+                (jaExistiam ? ` ${jaExistiam} já existia(m).` : '') + r.aviso, r.falhas ? 'error' : 'success');
+            await carregar(true);
+        };
+
+        const selecionarTodos = async (marcar) => {
+            if (!marcar) { marcados.clear(); desenhar(); return; }
+            await carregarTudo();
+            lotes.forEach((l) => marcados.add(l.loteId));
+            desenhar();
+        };
+
+        // Trava a barra enquanto roda e mostra qualquer erro.
+        const rodar = async (tarefa) => {
+            if (ocupado) return;
+            ocupado = true;
+            try {
+                await tarefa();
+            } catch (error) {
+                this._bkFecharProgresso();
+                this._bkToast('❌ ' + error.message, 'error');
+                desenhar();
+            } finally {
+                ocupado = false;
+            }
+        };
+
+        modal.overlay.addEventListener('change', (ev) => {
+            const caixa = ev.target;
+            if (caixa.id === 'bkLixTodos') { rodar(() => selecionarTodos(caixa.checked)); return; }
+            const id = caixa.getAttribute('data-marcar');
+            if (!id) return;
+            if (caixa.checked) marcados.add(id); else marcados.delete(id);
+            caixa.closest('tr').classList.toggle('bk-lix-marcada', caixa.checked);
+            atualizarBarra();
+        });
+
         q('#bkLixBuscar').addEventListener('click', () => carregar(true));
         ['#bkLixColecao', '#bkLixQuem'].forEach((sel) => q(sel).addEventListener('keydown', (e) => { if (e.key === 'Enter') carregar(true); }));
 
@@ -1129,6 +1279,9 @@
             const id = btn.getAttribute('data-id');
             if (acao === 'mais') { pagina += 1; carregar(false); }
             else if (acao === 'ver') mostrarItens(lote);
+            else if (acao === 'esvaziar') rodar(esvaziar);
+            else if (acao === 'excluir-selecionados') rodar(excluirSelecionados);
+            else if (acao === 'restaurar-selecionados') rodar(restaurarSelecionados);
             else if (acao === 'restaurar-lote') restaurarLote(lote);
             else if (acao === 'restaurar-item') restaurarItem(id);
             else if (acao === 'excluir-lote') excluirDefinitivo(`/lixeira/lote/${encodeURIComponent(lote)}`, 'Esta exclusão inteira será removida da lixeira para sempre. Continuar?');
