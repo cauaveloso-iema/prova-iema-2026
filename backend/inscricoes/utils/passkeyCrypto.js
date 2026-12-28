@@ -165,6 +165,19 @@ function verificarAuthData(authenticatorData, rpId) {
     }
 }
 
+// Aceita o endereço do próprio site (https) e os listados em WEBAUTHN_ORIGIN, separados por vírgula
+function origemAceita(recebida, req) {
+    const limpar = (v) => String(v || '').trim().replace(/\/+$/, '').toLowerCase();
+    const aceitas = [
+        ...String(process.env.WEBAUTHN_ORIGIN || '').split(','),
+        `${req.protocol}://${req.headers.host}`,
+        `https://${req.headers.host}`
+    ].map(limpar).filter(Boolean);
+    const ok = aceitas.includes(limpar(recebida));
+    if (!ok) console.warn(`⚠️ [PASSKEY] Origem recusada: "${recebida}" | aceitas: ${[...new Set(aceitas)].join(', ')}`);
+    return ok;
+}
+
 function verificarAssertion({ publicKeyJwk, clientDataJSON, authenticatorData, signature }) {
     try {
         const clientDataHash = crypto
@@ -192,6 +205,7 @@ function verificarAssertion({ publicKeyJwk, clientDataJSON, authenticatorData, s
 }
 
 module.exports = {
+    origemAceita,
     verificarAuthData,
     b64urlDecode,
     b64urlEncode,

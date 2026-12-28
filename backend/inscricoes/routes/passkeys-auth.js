@@ -224,7 +224,7 @@ router.post('/autenticar/concluir', async (req, res) => {
             return res.status(400).json({ success: false, error: 'Tipo de cerimônia inválido.' });
         }
 
-        if (clientData.origin !== obterOrigin(req)) {
+        if (!passkeyCrypto.origemAceita(clientData.origin, req)) {
             return res.status(400).json({ success: false, error: 'Origin não confere.' });
         }
 

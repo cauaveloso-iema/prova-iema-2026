@@ -144,7 +144,7 @@ router.post('/registrar/concluir', async (req, res) => {
 
         if (clientData.type !== 'webauthn.create') return res.status(400).json({ success: false, error: 'Tipo de cerimônia inválido.' });
         if (clientData.challenge !== challengeEsperado) return res.status(400).json({ success: false, error: 'Challenge não confere.' });
-        if (clientData.origin !== obterOrigin(req)) return res.status(400).json({ success: false, error: 'Origin não confere.' });
+        if (!passkeyCrypto.origemAceita(clientData.origin, req)) return res.status(400).json({ success: false, error: 'Origin não confere.' });
 
         // --------------------------------------------------------------------
         // 🔥 UNICIDADE #1 — credentialId não pode existir em outra passkey

@@ -125,7 +125,7 @@ router.post('/responder', limitar, rota(async (req, res) => {
   if (!p || Date.now() > p.expira) return falha(res, 400, 'Tempo esgotado. Tente novamente.');
 
   const doc = await PasskeyCredencial.findOne({ credentialId: String(cred.id), responsavelCpfHash: p.cpfHash, ativo: true });
-  const ok = doc && cliente.type === 'webauthn.get' && cliente.origin === origem(req)
+  const ok = doc && cliente.type === 'webauthn.get' && passkeyCrypto.origemAceita(cliente.origin, req)
     && passkeyCrypto.verificarAuthData(r.authenticatorData, rpId(req))
     && passkeyCrypto.verificarAssertion({ publicKeyJwk: doc.publicKeyJwk, clientDataJSON: r.clientDataJSON, authenticatorData: r.authenticatorData, signature: r.signature });
   if (!ok) return falha(res, 401, 'Biometria não confirmada.');
