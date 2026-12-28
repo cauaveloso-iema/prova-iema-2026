@@ -213,5 +213,17 @@ function exibirAluno(data) {
         }
     }
     safeGet('alunoInfo').style.display = 'block';
-    safeGet('alunoInfo').scrollIntoView({ behavior: 'smooth' });
+    rolarAteFormulario();
+}
+
+// Desce até o formulário (entrada ou saída). Espera um instante porque
+// ele só é exibido depois dos dados do aluno.
+function rolarAteFormulario() {
+    setTimeout(() => {
+        const alvo = ['formSaida', 'formEntrada'].map(id => safeGet(id)).find(el => el && el.style.display !== 'none')
+            || safeGet('alunoInfo');
+        if (!alvo) return;
+        alvo.style.scrollMarginTop = '80px'; // folga para o cabeçalho não cobrir o início
+        alvo.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 150);
 }

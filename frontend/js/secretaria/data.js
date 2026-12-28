@@ -45,6 +45,9 @@ function limparFiltrosData() {
 // ============================================
 // BUSCA POR DATA
 // ============================================
+// numera as buscas: resposta de uma busca antiga não sobrescreve a mais nova
+let ultimaBuscaData = 0;
+
 async function buscarPorData() {
     const dataInicio = safeGet('filtroDataInicio')?.value || '';
     const dataFim = safeGet('filtroDataFim')?.value || dataInicio;
@@ -59,6 +62,7 @@ async function buscarPorData() {
     const container = safeGet('listaJustificativasData');
     if (!container) return;
     container.innerHTML = `<div class="text-center py-3"><div class="loading-spinner"></div><p>Buscando justificativas...</p></div>`;
+    const numeroBusca = ++ultimaBuscaData;
 
     try {
         const params = new URLSearchParams();
@@ -73,6 +77,7 @@ async function buscarPorData() {
             headers: { 'Authorization': `Bearer ${token}` }, cache: 'no-store'
         });
         const data = await response.json();
+        if (numeroBusca !== ultimaBuscaData) return;
 
         if (!data.success) { container.innerHTML = `<div class="alert alert-danger">Erro ao buscar</div>`; return; }
 
@@ -168,6 +173,7 @@ async function buscarPorData() {
         });
         container.innerHTML = html;
     } catch (error) {
+        if (numeroBusca !== ultimaBuscaData) return;
         container.innerHTML = `<div class="alert alert-danger">Erro ao buscar</div>`;
     }
 }
@@ -371,3 +377,43 @@ function exportarPDFData() {
     win.document.close();
     win.onload = () => setTimeout(() => win.print(), 500);
 }
+
+// ============================================
+// BLOQUEIO DO BOTÃO DE BUSCA (evita cliques e requisições repetidas)
+// ============================================
+(function () {
+    const original = buscarPorData;
+    const emAndamento = {};
+    let buscando = 0;
+    let conteudo = '';
+
+    function travarBotoes(travar) {
+        const botao = document.getElementById('btnBuscarPorData');
+        if (botao) {
+            if (travar) conteudo = botao.innerHTML;
+            botao.disabled = travar;
+            botao.innerHTML = travar ? '<i class="fas fa-spinner fa-spin"></i> Aguarde...' : conteudo;
+        }
+        // durante a busca, CSV e PDF ficam desativados
+        document.querySelectorAll('#acoesData button').forEach(b => { b.disabled = travar; });
+    }
+
+    // a chave inclui os filtros: repetir a mesma busca (clique ou Enter) não faz nova requisição
+    buscarPorData = function () {
+        const id = JSON.stringify(['DataInicio', 'DataFim', 'DataTurma', 'DataCurso', 'DataNome', 'DataMotivo']
+            .map(c => safeGet('filtro' + c)?.value || ''));
+        if (emAndamento[id]?.numero === ultimaBuscaData) return emAndamento[id].promessa;
+
+        if (buscando++ === 0) travarBotoes(true);
+        const resultado = original();
+        const pedido = { numero: ultimaBuscaData };
+        pedido.promessa = Promise.all([resultado, new Promise(resolve => setTimeout(resolve, 1500))])
+            .then(() => {})
+            .finally(() => {
+                if (emAndamento[id] === pedido) delete emAndamento[id];
+                if (--buscando === 0) travarBotoes(false);
+            });
+        emAndamento[id] = pedido;
+        return pedido.promessa;
+    };
+})();
