@@ -5664,14 +5664,24 @@ router.get('/faces/todos', authenticateTokenLocal, isSuperAdmin, async (req, res
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
     const skip = (page - 1) * limit;
 
+    // resumo=1: lista sem as fotos e já com os dados do aluno (bem mais leve)
+    const resumo = req.query.resumo === '1';
     const [faces, total] = await Promise.all([
-      FaceID.find().sort({ dataCadastro: -1 }).skip(skip).limit(limit).lean(),
+      FaceID.find().select(resumo ? '-imagemBase64' : '').sort({ dataCadastro: -1 }).skip(skip).limit(limit).lean(),
       FaceID.countDocuments()
     ]);
 
+    let lista = faces.map(faceParaAdmin);
+    if (resumo) {
+      const ids = faces.map(f => String(f.usuarioId)).filter(id => /^[a-f0-9]{24}$/i.test(id));
+      const usuarios = await User.find({ _id: { $in: ids } }).select('nome email matricula turma curso role').lean();
+      const mapa = new Map(usuarios.map(u => [String(u._id), u]));
+      lista = lista.map(f => ({ ...f, usuario: mapa.get(String(f.usuarioId)) || null }));
+    }
+
     res.json({
       success: true,
-      faces: faces.map(faceParaAdmin),
+      faces: lista,
       total,
       pagination: { page, limit, pages: Math.ceil(total / limit) }
     });

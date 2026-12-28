@@ -13,75 +13,87 @@
 
     const FACEadminModule = {  
 
+    // ============ BUSCAR A LISTA (usada na abertura e no carregamento antecipado) ============
+    async buscarFaces() {
+        const token = localStorage.getItem('auth_token');
+        const pagina = async (n) => {
+            const res = await fetch(`/api/admin/faces/todos?resumo=1&page=${n}&limit=200`, {
+                headers: { 'Authorization': `Bearer ${token}` }
+            });
+            if (!res.ok) throw new Error(`Erro HTTP: ${res.status}`);
+            const dados = await res.json();
+            if (!dados.success) throw new Error(dados.error || 'Erro ao carregar faces');
+            return dados;
+        };
+        const primeira = await pagina(1);
+        const total = Math.min((primeira.pagination && primeira.pagination.pages) || 1, 50);
+        // as demais páginas vêm todas ao mesmo tempo
+        const demais = await Promise.all(Array.from({ length: total - 1 }, (_, i) => pagina(i + 2)));
+
+        return [primeira, ...demais].flatMap(p => p.faces || []).map(face => {
+            const usuario = face.usuario || {};
+            return {
+                _id: face._id,
+                usuarioId: face.usuarioId,
+                alunoNome: usuario.nome || 'Aluno não encontrado',
+                alunoEmail: usuario.email || '',
+                alunoMatricula: usuario.matricula || '',
+                alunoTurma: usuario.turma || '',
+                alunoCurso: usuario.curso || '',
+                role: usuario.role || 'desconhecido',
+                imagemHash: face.imagemHash,
+                temDescriptor: face.temDescriptor === true,
+                totalTemplates: face.totalTemplates || 0,
+                versaoDescriptor: face.versaoDescriptor || 1,
+                qualidadeCadastro: face.qualidadeCadastro || null,
+                bloqueadoAte: face.bloqueadoAte || null,
+                dataCadastro: face.dataCadastro,
+                ultimaValidacao: face.ultimaValidacao,
+                totalValidacoes: face.totalValidacoes || 0,
+                ativo: face.ativo !== false
+            };
+        });
+    },
+
+    // Busca em segundo plano, assim que o painel abre
+    anteciparFaceID() {
+        if (this._facesCache || this._facesBusca) return;
+        this._facesBusca = this.buscarFaces()
+            .then(faces => (this._facesCache = faces))
+            .catch(() => null)
+            .finally(() => { this._facesBusca = null; });
+    },
+
     // ============ CARREGAR FACE ID ============
     async loadFaceID() {
         const contentArea = document.getElementById('contentArea');
-        
-        // Mostrar loading
-        contentArea.innerHTML = this.renderFaceIDLoading();
-        
+        const anterior = this._facesCache;
+
+        // Com a lista já em memória, mostra na hora e atualiza depois
+        if (anterior) this.mostrarFaces(anterior);
+        else contentArea.innerHTML = this.renderFaceIDLoading();
+
         try {
-            const token = localStorage.getItem('auth_token');
-            
-            // Buscar todas as faces cadastradas (todas as páginas)
-            const facesData = { success: true, faces: [] };
-            let pagina = 1, totalPaginas = 1;
-            do {
-                const facesRes = await fetch(`/api/admin/faces/todos?page=${pagina}&limit=100`, {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-                if (!facesRes.ok) {
-                    throw new Error(`Erro HTTP: ${facesRes.status}`);
-                }
-                const parte = await facesRes.json();
-                if (!parte.success) {
-                    throw new Error(parte.error || 'Erro ao carregar faces');
-                }
-                facesData.faces.push(...(parte.faces || []));
-                totalPaginas = (parte.pagination && parte.pagination.pages) || 1;
-                pagina++;
-            } while (pagina <= totalPaginas && pagina <= 50);
+            if (!anterior && this._facesBusca) await this._facesBusca;
+            if (!anterior && this._facesCache) return this.mostrarFaces(this._facesCache);
 
-            // Buscar dados dos usuários em paralelo
-            const usuariosRes = await fetch('/api/admin/usuarios?limit=1000', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-
-            const usuariosData = await usuariosRes.json();
-            
-            // Mapear usuários para busca rápida
-            const usuariosMap = {};
-            if (usuariosData.success && usuariosData.usuarios) {
-                usuariosData.usuarios.forEach(u => {
-                    usuariosMap[u._id] = u;
-                });
+            const faces = await this.buscarFaces();
+            this._facesCache = faces;
+            if (anterior) {
+                const tela = contentArea.querySelector('.faceid-container');
+                // não redesenha se nada mudou, se saiu do módulo ou se está usando um campo
+                if (!tela || tela.contains(document.activeElement) && document.activeElement.matches('input, select')) return;
+                if (JSON.stringify(faces) === JSON.stringify(anterior)) return;
             }
+            this.mostrarFaces(faces);
+        } catch (error) {
+            console.error('❌ Erro ao carregar faces:', error);
+            if (!anterior) contentArea.innerHTML = this.renderFaceIDErro(error.message);
+        }
+    },
 
-            // Combinar dados das faces com informações dos usuários
-            const faces = (facesData.faces || []).map(face => {
-                const usuario = usuariosMap[face.usuarioId] || {};
-                return {
-                    _id: face._id,
-                    usuarioId: face.usuarioId,
-                    alunoNome: usuario.nome || 'Aluno não encontrado',
-                    alunoEmail: usuario.email || '',
-                    alunoMatricula: usuario.matricula || '',
-                    alunoTurma: usuario.turma || '',
-                    alunoCurso: usuario.curso || '',
-                    role: usuario.role || 'desconhecido',
-                    imagemBase64: face.imagemBase64,
-                    imagemHash: face.imagemHash,
-                    temDescriptor: face.temDescriptor === true,
-                    totalTemplates: face.totalTemplates || 0,
-                    versaoDescriptor: face.versaoDescriptor || 1,
-                    qualidadeCadastro: face.qualidadeCadastro || null,
-                    bloqueadoAte: face.bloqueadoAte || null,
-                    dataCadastro: face.dataCadastro,
-                    ultimaValidacao: face.ultimaValidacao,
-                    totalValidacoes: face.totalValidacoes || 0,
-                    ativo: face.ativo !== false
-                };
-            });
+    mostrarFaces(faces) {
+            const contentArea = document.getElementById('contentArea');
 
             // Filtrar apenas alunos (opcional - manter para referência)
             const facesAlunos = faces.filter(f => f.role === 'aluno' || f.role === 'desconhecido');
@@ -125,11 +137,6 @@
             }, 100);
 
             console.log('✅ Faces carregadas:', faces.length);
-
-        } catch (error) {
-            console.error('❌ Erro ao carregar faces:', error);
-            contentArea.innerHTML = this.renderFaceIDErro(error.message);
-        }
     },
 
     // ============ CARREGAR LOCALIZAÇÕES REAIS (DO BANCO) ============
@@ -2298,6 +2305,7 @@
         function tentarAnexar() {
             if (typeof window.admin !== 'undefined' && window.admin !== null) {
                 Object.assign(window.admin, FACEadminModule);
+                setTimeout(() => window.admin.anteciparFaceID(), 1500);
                 console.log('✅ Módulo Face ID anexado ao admin. loadFaceID:', typeof window.admin.loadFaceID);
                 return true;
             }
