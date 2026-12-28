@@ -56,7 +56,7 @@
       d = await json(`${API}/responder`, { credential: await assinar(d.opcoes) });
       mostrar(4);
       el('resultado').textContent = d.autorizado
-        ? 'Você autorizou. A autorização passa a valer depois que a escola confirmar.'
+        ? 'Você autorizou o uso da câmera nas provas.'
         : 'Você não autorizou o uso da câmera. O aluno fará as provas sem ela.';
       document.querySelector('.cam-fim').hidden = false;
     } catch (e) {
@@ -90,6 +90,7 @@
     mostrar(n);
   });
   mostrar(0);
+  el('concluir').onclick = () => location.reload(); // volta para a tela inicial, como na biometria
   json(`${API}/aberto`).then(d => {
     if (d.aberto) return;
     const b = document.querySelector('.hero-intro [data-ir]');

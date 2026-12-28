@@ -1,4 +1,4 @@
-// /api/inscricoes/camera — listas de turmas/cursos, termo da câmera e confirmação da escola
+// /api/inscricoes/camera — listas de turmas/cursos, termo da câmera e respostas dos responsáveis
 'use strict';
 const express = require('express');
 const mongoose = require('mongoose');
@@ -16,7 +16,6 @@ const CameraAlerta = require('../models/CameraAlerta');
 const { authenticateToken, podeConsultar, podeEditar } = require('../middlewares/auth-inscricoes');
 
 const rpId = (req) => process.env.WEBAUTHN_RP_ID || req.headers.host?.split(':')[0] || 'localhost';
-const origem = (req) => process.env.WEBAUTHN_ORIGIN || `${req.protocol}://${req.headers.host}`;
 const escapar = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const pendentes = new Map(); // challenge -> pedido (uso único, 5 min)
 
@@ -93,10 +92,10 @@ router.post('/iniciar', limitar, rota(async (req, res) => {
   }
   if (!await User.exists({ _id: alunoId, role: 'aluno' })) return falha(res, 404, 'Aluno não encontrado.');
 
-  // Resposta já confirmada pela escola só muda pelo mesmo responsável
+  // Só quem respondeu primeiro pode mudar a resposta (a escola libera excluindo)
   const atual = await CameraConsentimento.findOne({ alunoId }).lean();
-  if (atual?.confirmadoEm && atual.responsavelCpfHash !== hashCPF(cpf)) {
-    return falha(res, 409, 'Este aluno já tem resposta confirmada por outro responsável. Procure a escola.');
+  if (atual && atual.responsavelCpfHash !== hashCPF(cpf)) {
+    return falha(res, 409, 'Este aluno já tem resposta de outro responsável. Procure a escola.');
   }
   const creds = await PasskeyCredencial.find({ responsavelCpfHash: hashCPF(cpf), ativo: true })
     .select('credentialId transports').lean();
@@ -136,7 +135,7 @@ router.post('/responder', limitar, rota(async (req, res) => {
     {
       $set: {
         autorizado: p.autorizado, responsavelNome: p.nome, responsavelCpfHash: p.cpfHash, credentialId: doc.credentialId,
-        versaoTermo: VERSAO, respondidoEm: agora, ip: req.ip, confirmadoEm: null, confirmadoPor: null
+        versaoTermo: VERSAO, respondidoEm: agora, ip: req.ip, revogadoEm: null, revogadoPor: null
       },
       $push: { historico: { autorizado: p.autorizado, em: agora, versaoTermo: VERSAO } }
     },
@@ -217,26 +216,41 @@ router.post('/identidade', authenticateToken, semTemp, rota(async (req, res) => 
 }));
 
 // ---------- Escola ----------
+const idValido = (req, res, next) => mongoose.Types.ObjectId.isValid(req.params.id) ? next() : falha(res, 400, 'ID inválido.');
+const resumo = (c) => ({
+  id: c._id, aluno: c.alunoId?.nome || '(conta removida)', turma: c.alunoId?.turma || '', curso: c.alunoId?.curso || '',
+  responsavel: c.responsavelNome, em: c.respondidoEm, revogadoEm: c.revogadoEm,
+  situacao: c.revogadoEm ? 'Revogado' : c.autorizado ? 'Autorizado' : 'Não autorizado'
+});
+
 router.get('/admin', authenticateToken, podeConsultar, rota(async (req, res) => {
-  const lista = await CameraConsentimento.find().sort({ respondidoEm: -1 }).populate('alunoId', 'nome turma').lean();
-  res.json({
-    success: true,
-    respostas: lista.map(c => ({
-      id: c._id, aluno: c.alunoId?.nome || '(conta removida)', turma: c.alunoId?.turma || '',
-      responsavel: c.responsavelNome, autorizado: c.autorizado, confirmadoEm: c.confirmadoEm
-    }))
-  });
+  const lista = await CameraConsentimento.find().sort({ respondidoEm: -1 }).populate('alunoId', 'nome turma curso').lean();
+  res.json({ success: true, respostas: lista.map(resumo) });
 }));
 
-router.put('/admin/:id/confirmar', authenticateToken, podeEditar, rota(async (req, res) => {
-  if (!mongoose.Types.ObjectId.isValid(req.params.id)) return falha(res, 400, 'ID inválido.');
-  await CameraConsentimento.updateOne({ _id: req.params.id }, { $set: { confirmadoEm: new Date(), confirmadoPor: req.userId } });
+router.get('/admin/:id', authenticateToken, podeConsultar, idValido, rota(async (req, res) => {
+  const c = await CameraConsentimento.findById(req.params.id).populate('alunoId', 'nome turma curso').lean();
+  if (!c) return falha(res, 404, 'Resposta não encontrada.');
+  res.json({ success: true, resposta: { ...resumo(c), versao: c.versaoTermo, ip: c.ip || '', historico: c.historico || [] } });
+}));
+
+async function alterar(req, res, dados) {
+  const r = await CameraConsentimento.updateOne({ _id: req.params.id }, { $set: dados });
+  if (!r.matchedCount) return falha(res, 404, 'Resposta não encontrada.');
   res.json({ success: true });
-}));
+}
 
-// Remove a resposta (engano ou pedido do responsável): o aluno volta a fazer sem câmera
-router.delete('/admin/:id', authenticateToken, podeEditar, rota(async (req, res) => {
-  if (!mongoose.Types.ObjectId.isValid(req.params.id)) return falha(res, 400, 'ID inválido.');
+// Editar: só o nome. A decisão é do responsável e não pode ser trocada pela escola
+router.put('/admin/:id', authenticateToken, podeEditar, idValido, rota(async (req, res) => {
+  const nome = String(req.body?.responsavel || '').trim().slice(0, 150);
+  if (!nome) return falha(res, 400, 'Informe o nome do responsável.');
+  await alterar(req, res, { responsavelNome: nome });
+}));
+router.put('/admin/:id/revogar', authenticateToken, podeEditar, idValido, rota((req, res) =>
+  alterar(req, res, { revogadoEm: new Date(), revogadoPor: req.userId })));
+router.put('/admin/:id/reativar', authenticateToken, podeEditar, idValido, rota((req, res) =>
+  alterar(req, res, { revogadoEm: null, revogadoPor: null })));
+router.delete('/admin/:id', authenticateToken, podeEditar, idValido, rota(async (req, res) => {
   await CameraConsentimento.deleteOne({ _id: req.params.id });
   res.json({ success: true });
 }));

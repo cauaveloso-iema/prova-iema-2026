@@ -272,10 +272,13 @@
             <p class="cam-dica">Esta chave só abre ou fecha o recebimento de respostas. <span id="cam-prova"></span></p>
             <div class="cam-link"><a id="cam-link" href="autorizar-camera.html" target="_blank"></a>
                 <button type="button" class="adm-btn adm-btn-primary adm-btn-sm" id="cam-copiar"><i class="fas fa-copy"></i> Copiar link</button></div>
-            <p class="cam-dica">Confirme só depois de conferir com o responsável, presencialmente ou por telefone conhecido.</p>
+            <div class="adm-filters">
+                <input type="text" id="cam-busca" placeholder="🔍 Aluno, responsável ou turma...">
+                <select id="cam-filtro"><option value="">Todas as respostas</option><option>Autorizado</option><option>Não autorizado</option><option>Revogado</option></select>
+            </div>
             <p id="cam-aviso" role="alert"></p>
             <div class="adm-table-wrap"><table class="adm-table cam-tabela">
-                <thead><tr><th>Aluno</th><th>Turma</th><th>Responsável</th><th>Resposta</th><th>Situação</th><th>Ações</th></tr></thead>
+                <thead><tr><th>Aluno</th><th>Turma</th><th>Responsável</th><th>Situação</th><th>Data</th><th>Ações</th></tr></thead>
                 <tbody id="cam-corpo"></tbody>
             </table></div>
         </div>
@@ -422,6 +425,16 @@
     </section>
 
 </main>
+
+<div class="adm-modal" id="modal-camera">
+    <div class="adm-modal-box">
+        <div class="adm-modal-head">
+            <h3 id="cam-modal-titulo"></h3>
+            <button class="adm-modal-close" data-fechar="modal-camera">&times;</button>
+        </div>
+        <div class="adm-modal-body" id="cam-modal-corpo"></div>
+    </div>
+</div>
 
 <div class="adm-modal" id="modal-detalhe">
     <div class="adm-modal-box adm-modal-lg">

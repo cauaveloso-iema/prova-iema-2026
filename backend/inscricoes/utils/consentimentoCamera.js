@@ -22,8 +22,7 @@ async function recebendoRespostas() {
 async function statusCamera(alunoId) {
   const c = await CameraConsentimento.findOne({ alunoId }).lean();
   if (!c || c.versaoTermo !== VERSAO) return 'sem_resposta';
-  if (!c.autorizado) return 'recusado';
-  if (!c.confirmadoEm) return 'sem_resposta';
+  if (!c.autorizado || c.revogadoEm) return 'recusado';
   const ativa = await PasskeyCredencial.exists({ credentialId: c.credentialId, ativo: true });
   return ativa ? 'autorizado' : 'sem_resposta';
 }

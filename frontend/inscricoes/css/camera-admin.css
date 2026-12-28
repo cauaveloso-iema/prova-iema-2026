@@ -10,3 +10,5 @@
 .cam-link{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:12px;background:var(--adm-primary-soft);word-break:break-all}
 .adm-table.cam-tabela{min-width:720px}
 .cam-tabela td .adm-btn{margin-right:6px}
+.cam-input{width:100%;padding:11px 12px;border:1.5px solid var(--adm-border);border-radius:10px;font:inherit;margin-bottom:12px}
+#cam-modal-corpo p{margin:0 0 8px;word-break:break-word}
