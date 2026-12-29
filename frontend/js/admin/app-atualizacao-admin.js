@@ -203,6 +203,13 @@
             }).join('') || '<tr><td colspan="5">Nenhum aparelho neste filtro.</td></tr>'}</tbody></table>`;
     },
 
+    // Usa a confirmação do painel, por cima desta janela, e só segue com um "sim" explícito
+    async confirmarAtualizacaoApp(titulo, mensagem) {
+        const modal = document.getElementById('confirmModal');
+        if (modal) modal.style.zIndex = '100000';
+        return await this.confirmar(titulo, mensagem) === true;
+    },
+
     async salvarAtualizacaoApp() {
         const campo = id => document.getElementById(id);
         const dados = {
@@ -213,7 +220,8 @@
             automatico: campo('avAutomatico').checked,
             avisar: campo('avAvisar').checked
         };
-        if (dados.avisar && !window.confirm(`Avisar agora todos os aparelhos Android sobre a versão ${dados.versao}?`)) return;
+        if (dados.avisar && !await this.confirmarAtualizacaoApp('Avisar usuários',
+            `Avisar agora todos os aparelhos Android sobre a versão <strong>${esc(dados.versao)}</strong>?`)) return;
         try {
             await api('', 'PUT', dados);
             this.showToast('Atualização do app salva', 'success');
@@ -239,7 +247,8 @@
 
     async lembrarPendentesApp() {
         const n = this.av.aparelhos.filter(a => a.situacao !== 'atualizado').length;
-        if (!window.confirm(`Enviar lembrete para ${n} aparelho(s) que ainda não atualizaram?`)) return;
+        if (!await this.confirmarAtualizacaoApp('Lembrar pendentes',
+            `Enviar lembrete para <strong>${n}</strong> aparelho(s) que ainda não atualizaram?`)) return;
         const botao = document.getElementById('avLembrar');
         botao.disabled = true;
         try {
