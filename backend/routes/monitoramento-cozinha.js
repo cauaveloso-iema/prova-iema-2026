@@ -199,6 +199,9 @@ router.get('/dashboard', authenticateToken, verificarAdmin, async (req, res) => 
 
     // ========== 1. DADOS DA COZINHA ==========
     // Todas as consultas vão ao banco ao mesmo tempo
+    const filtroRefeicao = { ...filtroData };
+    if (typeof req.query.turma === 'string') filtroRefeicao.alunoTurma = req.query.turma;
+    if (['manha', 'almoco', 'tarde'].includes(req.query.tipo)) filtroRefeicao.tipoRefeicao = req.query.tipo;
     const contar = filtro => User.countDocuments({ ativo: true, ...filtro });
     const [
       totalPessoas, alunos, professores, servidores,
@@ -214,8 +217,8 @@ router.get('/dashboard', authenticateToken, verificarAdmin, async (req, res) => 
       contar({ perfilAlimentar: 'nunca' }),
       // null também cobre quem não tem o campo
       contar({ perfilAlimentar: { $in: ['nao_informado', null] } }),
-      Refeicao.find(filtroData).select('tipoRefeicao alunoId alunoTurma').lean(),
-      Refeicao.find(filtroData).sort({ horario: -1, _id: -1 }).limit(50).lean(),
+      Refeicao.find(filtroRefeicao).select('tipoRefeicao alunoId alunoTurma data').lean(),
+      Refeicao.find(filtroRefeicao).sort({ horario: -1, _id: -1 }).limit(50).lean(),
       RodizioRefeicao.find({ ativo: true }).sort({ turma: 1 }).lean(),
       User.distinct('turma', { role: 'aluno', ativo: true, turma: { $nin: [null, ''] } })
     ]);
@@ -241,6 +244,13 @@ router.get('/dashboard', authenticateToken, verificarAdmin, async (req, res) => 
       unidade: 'kg'
     };
 
+    const porDia = {};
+    refeicoesFiltradas.forEach(r => {
+      if (!r.data) return;
+      const dia = r.data instanceof Date ? r.data.toISOString().slice(0, 10) : String(r.data).slice(0, 10);
+      porDia[dia] = porDia[dia] || { data: dia, manha: 0, almoco: 0, tarde: 0 };
+      porDia[dia][r.tipoRefeicao]++;
+    });
     const refeicoesPorTurma = {};
     refeicoesFiltradas.forEach(r => {
       const turma = r.alunoTurma || 'N/A';
@@ -366,6 +376,7 @@ router.get('/dashboard', authenticateToken, verificarAdmin, async (req, res) => 
         totalPorTipo,
         contagemRefeicoes,
         perfisAlimentares,
+        porDia: Object.values(porDia).sort((a, b) => a.data.localeCompare(b.data)).slice(-31),
         turmas: [...todasTurmas].sort(),
         previsaoComida,
         refeicoesPorTurma: turmasArray,

@@ -180,6 +180,8 @@ class MonitoramentoTempoReal {
       const token = localStorage.getItem('auth_token');
       const filtro = this.getFiltroPeriodo(this.filtroRegistroData);
 
+      if (this.filtroRegistroTurma !== 'todas') filtro.turma = this.filtroRegistroTurma;
+      if (this.filtroRegistroRefeicao !== 'todas') filtro.tipo = this.filtroRegistroRefeicao;
       const cacheKey = JSON.stringify(filtro);
       if (usarCache && this.cacheDados.has(cacheKey)) {
         this.dados = this.cacheDados.get(cacheKey);
@@ -215,6 +217,7 @@ class MonitoramentoTempoReal {
     this.ultimosRegistrosOriginais = [...(this.dados.cozinha?.ultimosRegistros || [])];
     this.refeicoesPorTurmaOriginais = [...(this.dados.cozinha?.refeicoesPorTurma || [])];
     this.renderizar(this.dados);
+    this.organizarTela(this.dados);
     this.atualizarTimestamp(this.dados.timestamp);
     setTimeout(() => {
       this.popularFiltrosTurmas();
@@ -1068,6 +1071,115 @@ class MonitoramentoTempoReal {
       </div>
     `;
     this.inicializarGraficos(data);
+  }
+
+  // ============================================================
+  // FILTROS NO TOPO, ABAS E GRÁFICOS
+  // ============================================================
+  organizarTela(data) {
+    const painel = document.querySelector('.monitoramento-dashboard');
+    const topo = painel?.querySelector('.mon-dash-header');
+    if (!topo) return;
+
+    const opcoes = (lista, atual) => lista.map(([v, r]) =>
+      `<option value="${this.escapeHtml(v)}" ${v === atual ? 'selected' : ''}>${this.escapeHtml(r)}</option>`).join('');
+    const turmas = [...new Set([...this.todasTurmasBanco, this.filtroRegistroTurma])].filter(v => v !== 'todas').sort();
+    const abas = [['geral', 'Visão geral'], ['registros', 'Registros'], ['rodizio', 'Rodízio'], ['feedbacks', 'Feedbacks']];
+
+    topo.insertAdjacentHTML('afterend', `
+      <div class="coz-barra">
+        <label>Período<select data-filtro="filtroRegistroData">${opcoes([['hoje', 'Hoje'], ['ontem', 'Ontem'], ['semana', 'Últimos 7 dias'], ['mes', 'Último mês'], ['ano', 'Último ano'], ['todos', 'Tudo']], this.filtroRegistroData)}</select></label>
+        <label>Turma<select data-filtro="filtroRegistroTurma">${opcoes([['todas', 'Todas'], ...turmas.map(v => [v, v])], this.filtroRegistroTurma)}</select></label>
+        <label>Refeição<select data-filtro="filtroRegistroRefeicao">${opcoes([['todas', 'Todas'], ['manha', 'Manhã'], ['almoco', 'Almoço'], ['tarde', 'Tarde']], this.filtroRegistroRefeicao)}</select></label>
+      </div>
+      <div class="coz-abas">${abas.map(([id, nome]) => `<button type="button" data-aba="${id}">${nome}</button>`).join('')}</div>
+      ${abas.map(([id]) => `<div class="coz-painel" data-painel="${id}"></div>`).join('')}
+      <style>
+        .coz-barra,.coz-abas{display:flex;flex-wrap:wrap;gap:12px;margin:14px 0}
+        .coz-barra{position:sticky;top:0;z-index:5;background:#fff;padding:12px 16px;border-radius:14px;border:1px solid #dbe3ef}
+        .coz-barra label{flex:1 1 160px;font-size:13px;color:#475569;display:flex;flex-direction:column;gap:4px}
+        .coz-barra select{padding:8px;border-radius:8px;border:1px solid #cbd5e1;font-size:14px}
+        .coz-abas{gap:4px;border-bottom:2px solid #e2e8f0}
+        .coz-abas button{background:none;border:0;padding:10px 16px;cursor:pointer;color:#64748b;font-weight:600;border-bottom:3px solid transparent}
+        .coz-abas button.ativa{color:#1e3c72;border-bottom-color:#1e3c72}
+        .coz-painel{display:none}.coz-painel.ativa{display:block}
+        .coz-graficos{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:16px;margin-bottom:16px}
+        .coz-grafico{background:#fff;border-radius:14px;padding:16px;border:1px solid #dbe3ef}
+        .coz-grafico h3{margin:0 0 10px;font-size:15px;color:#1e293b}
+        .coz-grafico div{position:relative;height:260px}
+      </style>`);
+
+    const alvo = id => painel.querySelector(`[data-painel="${id}"]`);
+    const destino = card => {
+      if (card.querySelector('#tabelaRodizio')) return 'rodizio';
+      if (card.querySelector('#tabelaFeedbacks')) return 'feedbacks';
+      if (card.querySelector('#tabelaRefeicoesTurmas, .mon-registros-list')) return 'registros';
+      return 'geral';
+    };
+    // tudo o que vem depois das abas é distribuído entre elas
+    Array.from(painel.children)
+      .filter(el => !el.matches('.mon-dash-header, .coz-barra, .coz-abas, .coz-painel, style'))
+      .forEach(el => alvo(destino(el)).appendChild(el));
+    // os filtros repetidos de cada bloco dão lugar aos do topo
+    ['registros'].forEach(id => alvo(id).querySelectorAll('.mon-filtros-box').forEach(box => { box.style.display = 'none'; }));
+
+    const mostrar = id => {
+      this.abaAtiva = id;
+      painel.querySelectorAll('[data-aba]').forEach(b => b.classList.toggle('ativa', b.dataset.aba === id));
+      painel.querySelectorAll('.coz-painel').forEach(p => p.classList.toggle('ativa', p.dataset.painel === id));
+    };
+    painel.querySelectorAll('[data-aba]').forEach(b => { b.onclick = () => mostrar(b.dataset.aba); });
+    mostrar(this.abaAtiva || 'geral');
+
+    painel.querySelectorAll('[data-filtro]').forEach(select => {
+      select.onchange = async () => {
+        this[select.dataset.filtro] = select.value;
+        this.filtroTurmasData = this.filtroRegistroData;
+        this.filtroTurmasTurma = this.filtroRegistroTurma;
+        this.filtroTurmasTurno = 'todas';
+        this.paginaRegistros = 1;
+        this.salvarFiltros();
+        await this.carregarDadosCompleto(false);
+      };
+    });
+
+    this.desenharGraficos(data, alvo('geral'));
+  }
+
+  desenharGraficos(data, destino) {
+    destino.querySelector('.mon-metrics-grid')?.insertAdjacentHTML('afterend', `
+      <div class="coz-graficos">
+        <div class="coz-grafico"><h3>Refeições por dia</h3><div><canvas id="cozPorDia"></canvas></div></div>
+        <div class="coz-grafico"><h3>Turmas que mais comeram</h3><div><canvas id="cozPorTurma"></canvas></div></div>
+      </div>`);
+    if (typeof Chart === 'undefined') return;
+
+    const dias = data.cozinha?.porDia || [];
+    const turmas = [...(data.cozinha?.refeicoesPorTurma || [])].sort((a, b) => b.total - a.total).slice(0, 10);
+    const criar = (nome, id, dados, rotulos, extra) => {
+      this.graficos[nome]?.destroy();
+      const canvas = document.getElementById(id);
+      if (!canvas) return;
+      if (!rotulos.length) {
+        canvas.parentElement.textContent = 'Nenhuma refeição com esses filtros. Escolha outro período acima.';
+        return;
+      }
+      this.graficos[nome] = new Chart(canvas, {
+        type: 'bar',
+        data: { labels: rotulos, datasets: dados },
+        options: { responsive: true, maintainAspectRatio: false, ...extra }
+      });
+    };
+    const inteiros = { beginAtZero: true, ticks: { precision: 0 } };
+    criar('porDia', 'cozPorDia',
+      [['manha', 'Manhã', '#f59e0b'], ['almoco', 'Almoço', '#1e3c72'], ['tarde', 'Tarde', '#10b981']]
+        .map(([k, label, cor]) => ({ label, data: dias.map(d => d[k]), backgroundColor: cor })),
+      dias.map(d => d.data.split('-').reverse().slice(0, 2).join('/')),
+      { scales: { x: { stacked: true }, y: { stacked: true, ...inteiros } } });
+    criar('porTurma', 'cozPorTurma',
+      [{ label: 'Refeições', data: turmas.map(v => v.total), backgroundColor: '#1e3c72' }],
+      turmas.map(v => v.turma),
+      { indexAxis: 'y', scales: { x: inteiros }, plugins: { legend: { display: false } } });
   }
 
   inicializarGraficos(data) {

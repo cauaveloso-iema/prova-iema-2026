@@ -1148,6 +1148,68 @@
                         width: 150px;
                     }
                 }
+
+                /* ===== ACABAMENTO E CELULAR ===== */
+                .monitoring-container { font-variant-numeric: tabular-nums; min-width: 0; }
+                .monitoring-container *, .monitoring-container *::before { box-sizing: border-box; }
+                .monitoring-container .header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+                .monitoring-container .status-card,
+                .monitoring-container .metrica-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; box-shadow: none; min-width: 0; }
+                .monitoring-container .status-content { min-width: 0; overflow-wrap: anywhere; }
+                .monitoring-container .monitoring-tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid #e2e8f0; }
+                .monitoring-container .tab-btn { flex: 0 0 auto; white-space: nowrap; min-height: 44px; }
+                .monitoring-container .console-container { border-radius: 12px; overflow: hidden; }
+                .monitoring-container .console-message { overflow-wrap: anywhere; min-width: 0; }
+                .monitoring-container .metricas-table { width: 100%; }
+                .monitoring-container .metricas-table td:last-child { text-align: right; font-weight: 600; }
+                .monitoring-container button:focus-visible,
+                .monitoring-container select:focus-visible,
+                .monitoring-container input:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+
+                @media (max-width: 768px) {
+                    .monitoring-container { padding: 8px; }
+                    .monitoring-container .monitoring-header,
+                    .monitoring-container .header-left { flex-direction: column; align-items: stretch; gap: 10px; }
+                    .monitoring-container .monitoring-header { padding: 12px; }
+                    .monitoring-container .header-left { padding: 0; }
+                    .monitoring-container .tab-content.active { padding: 0; box-shadow: none; }
+                    .monitoring-container .header-left > i { display: none; }
+                    .monitoring-container .header-left h2 { font-size: 18px; margin: 0; }
+                    .monitoring-container .header-actions { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; margin: 0; }
+                    .monitoring-container .header-actions > span { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+                    .monitoring-container .btn-monitoring { min-height: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 11px; padding: 6px; margin: 0; }
+
+                    .monitoring-container .system-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+                    .monitoring-container .status-card { flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px; }
+                    .monitoring-container .status-icon { width: 32px; height: 32px; font-size: 15px; }
+                    .monitoring-container .status-value { font-size: 14px; }
+
+                    .monitoring-container .monitoring-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 6px; overflow: visible; }
+                    .monitoring-container .tab-btn { white-space: normal; justify-content: center; text-align: center; font-size: 13px; line-height: 1.25; padding: 8px; }
+
+                    .monitoring-container .console-header,
+                    .monitoring-container .console-controls { flex-direction: column; align-items: stretch; gap: 8px; }
+                    .monitoring-container .connection-status { margin-left: 0 !important; }
+                    .monitoring-container .console-actions { display: flex; justify-content: space-between; gap: 8px; }
+                    .monitoring-container .log-level-select { flex: 1; min-height: 40px; font-size: 16px; }
+                    .monitoring-container .console-output { height: 55vh; min-height: 280px; padding: 10px; }
+                    .monitoring-container .console-line { display: flex; flex-wrap: wrap; column-gap: 8px; font-size: 12px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+                    .monitoring-container .console-line .console-message { flex: 1 0 100%; }
+                    .monitoring-container .console-footer { flex-direction: column; align-items: stretch; gap: 10px; }
+                    .monitoring-container .console-command { max-width: none !important; width: 100%; display: flex; gap: 8px; align-items: center; }
+                    .monitoring-container .console-command input { width: 100% !important; min-width: 0; min-height: 44px; font-size: 16px !important; }
+                    .monitoring-container .console-command button { min-height: 44px; white-space: nowrap; }
+
+                    .monitoring-container .anomalias-header,
+                    .monitoring-container .alertas-header { flex-direction: column; align-items: stretch; gap: 8px; }
+                    .monitoring-container .anomalias-filters select,
+                    .monitoring-container .btn-resolver { width: 100%; min-height: 44px; font-size: 16px; }
+                    .monitoring-container .anomalia-header { flex-wrap: wrap; gap: 6px; }
+                    .monitoring-container .anomalia-card button { min-height: 40px; }
+                    .monitoring-container .anomalia-card { overflow-wrap: anywhere; padding: 12px; }
+                    .monitoring-container .metricas-grid { grid-template-columns: 1fr; gap: 8px; }
+                    .monitoring-container .metrica-card canvas { max-width: 100%; }
+                }
             </style>
         `;
     },
