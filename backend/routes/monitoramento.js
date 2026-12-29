@@ -232,230 +232,79 @@ router.get('/metricas', async (req, res) => {
 });
 
 // ============ ANOMALIAS DETECTADAS ============
+const monitor = require('../services/monitor-service');
+monitor.iniciar();
+
 router.get('/anomalias', async (req, res) => {
     try {
-        const agora = new Date();
-        const ultimas24h = new Date(agora - 24 * 60 * 60 * 1000);
-        const ultimos7dias = new Date(agora - 7 * 24 * 60 * 60 * 1000);
-        
-        const anomalias = [];
-        
-        // 1. Provas canceladas por violação (últimos 7 dias)
-        const provasCanceladas = await ProvaRealizada.find({
-            $or: [
-                { cancelada: true, dataRealizacao: { $gte: ultimos7dias } },
-                { status: 'cancelada', dataRealizacao: { $gte: ultimos7dias } }
-            ]
-        })
-        .populate('alunoId', 'nome email matricula')
-        .populate('provaId', 'titulo')
-        .sort({ dataRealizacao: -1 })
-        .limit(50);
-
-        provasCanceladas.forEach(p => {
-            const isViolacao = p.flagViolacao || 
-                              (p.motivoCancelamento && (
-                                  p.motivoCancelamento.toLowerCase().includes('viola') ||
-                                  p.motivoCancelamento.toLowerCase().includes('multiplas')
-                              ));
-            
-            anomalias.push({
-                id: p._id,
-                tipo: isViolacao ? 'Prova Cancelada - Violação' : 'Prova Cancelada - Prazo',
-                descricao: `Aluno ${p.alunoId?.nome || 'Desconhecido'} - ${p.motivoCancelamento || 'Motivo não especificado'}`,
-                nivel: isViolacao ? 'critica' : 'media',
-                timestamp: p.dataRealizacao,
-                solucao: isViolacao ? 
-                    'Revisar regras de monitoramento e entrar em contato com o aluno' : 
-                    'Ajustar prazos ou permitir nova tentativa com supervisão',
-                solucaoImediata: isViolacao ?
-                    'Notificar aluno e professor imediatamente' :
-                    'Oferecer prazo extra para realização',
-                logAssociado: `Prova: ${p.provaId?.titulo || 'N/A'} - Nota: ${p.nota || 0}`,
-                aluno: {
-                    id: p.alunoId?._id,
-                    nome: p.alunoId?.nome,
-                    email: p.alunoId?.email
-                }
-            });
-        });
-
-        // 2. Erros de sistema (últimas 24h)
-        const logPath = path.join(__dirname, '../../logs/app.log');
-        if (fs.existsSync(logPath)) {
-            const logs = fs.readFileSync(logPath, 'utf8')
-                .split('\n')
-                .filter(line => line.includes('ERROR') && new Date(line.split(']')[0].replace('[','')) > ultimas24h)
-                .slice(-20);
-            
-            logs.forEach((log, index) => {
-                const match = log.match(/\[(.*?)\] ERROR: (.*)/);
-                if (match) {
-                    const [, timestamp, message] = match;
-                    anomalias.push({
-                        id: `error-${Date.now()}-${index}`,
-                        tipo: 'Erro no Sistema',
-                        descricao: message.substring(0, 200),
-                        nivel: message.includes('Mongo') || message.includes('database') ? 'critica' : 'alta',
-                        timestamp: new Date(timestamp),
-                        solucao: 'Verificar logs detalhados e reiniciar serviço se necessário',
-                        solucaoImediata: 'Reiniciar o serviço da aplicação',
-                        logAssociado: message
-                    });
-                }
-            });
-        }
-
-        // 3. Múltiplas tentativas de acesso (simulado - buscar do banco se tiver collection de logs)
-        try {
-            const AccessLog = mongoose.model('AccessLog');
-            const acessosSuspeitos = await AccessLog.find({
-                tipo: 'invalido',
-                timestamp: { $gte: ultimas24h },
-                tentativas: { $gt: 5 }
-            }).limit(20);
-            
-            acessosSuspeitos.forEach(acesso => {
-                anomalias.push({
-                    id: acesso._id,
-                    tipo: 'Múltiplas Tentativas de Acesso',
-                    descricao: `${acesso.tentativas} tentativas falhas do IP ${acesso.ip}`,
-                    nivel: 'media',
-                    timestamp: acesso.timestamp,
-                    solucao: 'Implementar rate limiting e bloquear IP temporariamente',
-                    solucaoImediata: 'Adicionar IP à lista de bloqueio',
-                    logAssociado: `Usuário: ${acesso.email || 'N/A'}`
-                });
-            });
-        } catch (e) {
-            // Collection não existe, ignorar
-        }
-
-        // Ordenar por timestamp (mais recentes primeiro)
-        anomalias.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-
-        res.json({
-            success: true,
-            data: anomalias,
-            total: anomalias.length
-        });
-
+        const alertas = await monitor.Alerta.find({ status: 'ativo' }).sort({ criadoEm: -1 }).limit(100).lean();
+        const data = alertas.map(a => ({ id: a._id, tipo: a.titulo, descricao: a.descricao, nivel: a.nivel, solucao: a.solucao, timestamp: a.criadoEm }));
+        res.json({ success: true, data, total: data.length });
     } catch (error) {
-        console.error('Erro ao buscar anomalias:', error);
         res.status(500).json({ success: false, error: error.message });
     }
 });
 
-// ============ ESTATÍSTICAS DE MONITORAMENTO ============
+router.post('/alertas/:id', async (req, res) => {
+    try {
+        const status = { resolver: 'resolvido', ignorar: 'ignorado' }[req.body.acao];
+        if (!status) return res.status(400).json({ success: false, error: 'Ação inválida' });
+        const alerta = await monitor.Alerta.findByIdAndUpdate(req.params.id,
+            { status, ...(status === 'resolvido' && { resolvidoEm: new Date() }) });
+        res.status(alerta ? 200 : 404).json({ success: !!alerta });
+    } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+router.post('/testar-alerta', async (req, res) => {
+    try {
+        res.json({ success: true, ...(await monitor.testar()) });
+    } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+router.get('/historico', async (req, res) => {
+    try {
+        // últimas 3 horas, uma amostra por minuto
+        const data = await monitor.Amostra.find({ data: { $gte: new Date(Date.now() - 3 * 3600000) } }).sort({ data: 1 }).lean();
+        res.json({ success: true, data });
+    } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
 router.get('/estatisticas', async (req, res) => {
     try {
-        const agora = new Date();
-        const ultimas24h = new Date(agora - 24 * 60 * 60 * 1000);
-        const ultimos7dias = new Date(agora - 7 * 24 * 60 * 60 * 1000);
-
-        // Estatísticas de cancelamentos
-        const cancelamentos24h = await ProvaRealizada.countDocuments({
-            $or: [
-                { cancelada: true, dataRealizacao: { $gte: ultimas24h } },
-                { status: 'cancelada', dataRealizacao: { $gte: ultimas24h } }
-            ]
-        });
-
-        const cancelamentos7d = await ProvaRealizada.countDocuments({
-            $or: [
-                { cancelada: true, dataRealizacao: { $gte: ultimos7dias } },
-                { status: 'cancelada', dataRealizacao: { $gte: ultimos7dias } }
-            ]
-        });
-
-        // Violações (flagViolacao = true)
-        const violacoes24h = await ProvaRealizada.countDocuments({
-            flagViolacao: true,
-            dataRealizacao: { $gte: ultimas24h }
-        });
-
-        // Erros no log (últimas 24h)
-        let erros24h = 0;
-        const logPath = path.join(__dirname, '../../logs/app.log');
-        if (fs.existsSync(logPath)) {
-            const logs = fs.readFileSync(logPath, 'utf8')
-                .split('\n')
-                .filter(line => line.includes('ERROR') && new Date(line.split(']')[0].replace('[','')) > ultimas24h);
-            erros24h = logs.length;
-        }
-
-        // Provas ativas
-        const provasAtivas = await Prova.countDocuments({
-            status: 'ativa',
-            publicada: true
-        });
-
-        // Usuários online (últimos 5 minutos)
-        const cincoMinutosAtras = new Date(agora - 5 * 60 * 1000);
-        const usuariosOnline = await User.countDocuments({
-            lastLogin: { $gte: cincoMinutosAtras }
-        });
-
-        res.json({
-            success: true,
-            data: {
-                cancelamentos: {
-                    ultimas24h: cancelamentos24h,
-                    ultimos7dias: cancelamentos7d
-                },
-                violacoes: {
-                    ultimas24h: violacoes24h
-                },
-                erros: {
-                    ultimas24h: erros24h
-                },
-                sistema: {
-                    provasAtivas,
-                    usuariosOnline,
-                    timestamp: agora
-                }
-            }
-        });
-
+        const agora = Date.now();
+        const dia = new Date(agora - 86400000);
+        const cancelada = desde => ({ $or: [{ cancelada: true }, { status: 'cancelada' }], dataRealizacao: { $gte: desde } });
+        const [c24, c7, violacoes, soma, provasAtivas, usuariosOnline] = await Promise.all([
+            ProvaRealizada.countDocuments(cancelada(dia)),
+            ProvaRealizada.countDocuments(cancelada(new Date(agora - 7 * 86400000))),
+            ProvaRealizada.countDocuments({ flagViolacao: true, dataRealizacao: { $gte: dia } }),
+            monitor.Amostra.aggregate([{ $match: { data: { $gte: dia } } }, { $group: {
+                _id: null, erros: { $sum: '$erros' }, requisicoes: { $sum: '$requisicoes' },
+                tempo: { $sum: { $multiply: ['$latencia', '$requisicoes'] } }
+            } }]),
+            Prova.countDocuments({ status: 'ativa', publicada: true }),
+            User.countDocuments({ lastActive: { $gte: new Date(agora - 5 * 60000) } })
+        ]);
+        const s = soma[0] || { erros: 0, requisicoes: 0, tempo: 0 };
+        res.json({ success: true, data: {
+            cancelamentos: { ultimas24h: c24, ultimos7dias: c7 },
+            violacoes: { ultimas24h: violacoes },
+            erros: { ultimas24h: s.erros },
+            requisicoes: { ultimas24h: s.requisicoes },
+            latencia: { media: s.requisicoes ? Math.round(s.tempo / s.requisicoes) : 0 },
+            sistema: { provasAtivas, usuariosOnline, banco: mongoose.connection.readyState === 1, timestamp: new Date() }
+        } });
     } catch (error) {
-        console.error('Erro ao buscar estatísticas:', error);
         res.status(500).json({ success: false, error: error.message });
     }
 });
 
-// ============ EXECUTAR SOLUÇÃO IMEDIATA ============
-router.post('/solucao/:anomaliaId', async (req, res) => {
-    try {
-        const { anomaliaId } = req.params;
-        const { tipo, acao } = req.body;
-        
-        console.log(`🔧 Aplicando solução imediata para anomalia ${anomaliaId} por admin ${req.userId}`);
-        
-        // Registrar no log
-        const logPath = path.join(__dirname, '../../logs/admin.log');
-        const logEntry = `[${new Date().toISOString()}] ADMIN ${req.userId} - Solução aplicada: ${tipo} - ${JSON.stringify(acao)}\n`;
-        fs.appendFileSync(logPath, logEntry);
-
-        // Simular aplicação da solução
-        await new Promise(resolve => setTimeout(resolve, 1000));
-
-        res.json({
-            success: true,
-            message: 'Solução aplicada com sucesso',
-            solucao: {
-                tipo,
-                aplicadoPor: req.userId,
-                timestamp: new Date()
-            }
-        });
-
-    } catch (error) {
-        console.error('Erro ao aplicar solução:', error);
-        res.status(500).json({ success: false, error: error.message });
-    }
-});
-
-// ============ FUNÇÕES AUXILIARES ============
 async function getCpuUsage() {
     return new Promise((resolve) => {
         const startMeasure = os.cpus().map(cpu => cpu.times);

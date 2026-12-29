@@ -319,6 +319,9 @@
                         <button class="btn-monitoring" onclick="admin.exportarLogs()">
                             <i class="fas fa-download"></i> Exportar Logs
                         </button>
+                        <button class="btn-monitoring" onclick="admin.testarAlerta()">
+                            <i class="fas fa-bell"></i> Testar alerta
+                        </button>
                         <button class="btn-monitoring refresh" onclick="admin.atualizarMonitoramento()">
                             <i class="fas fa-sync-alt"></i> Atualizar
                         </button>
@@ -344,7 +347,7 @@
                         </div>
                         <div class="status-content">
                             <span class="status-label">Banco de Dados</span>
-                            <span class="status-value online" id="bancoStatus">MongoDB</span>
+                            <span class="status-value online" id="bancoStatus">${estatisticas?.sistema?.banco ? 'Conectado' : 'Sem conexão'}</span>
                             <small>${erros24h} erros/24h</small>
                         </div>
                     </div>
@@ -390,7 +393,7 @@
                     </button>
                     <button class="tab-btn" onclick="admin.mudarTabMonitoramento('alertas')">
                         <i class="fas fa-bell"></i> Alertas Ativos
-                        <span class="badge" id="badgeAlertas">${erros24h}</span>
+                        <span class="badge" id="badgeAlertas">${anomalias.filter(a => a.nivel === 'critica' || a.nivel === 'alta').length}</span>
                     </button>
                 </div>
 
@@ -2068,6 +2071,77 @@
         }
     },
 };
+
+    // ============ DADOS REAIS: alertas gravados e histórico medido ============
+    Object.assign(MonitoramentoAdminModule, {
+        async apiMonitor(caminho, corpo) {
+            const resposta = await fetch(`${this.apiBase}/monitoramento/${caminho}`, {
+                method: corpo ? 'POST' : 'GET',
+                headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}`, 'Content-Type': 'application/json' },
+                body: corpo ? JSON.stringify(corpo) : undefined
+            });
+            const dados = await resposta.json();
+            if (!dados.success) throw new Error(dados.error || 'Falha na operação');
+            return dados;
+        },
+
+        gerarCardAnomaliaReal(a) {
+            const e = v => this.escapeHtml(String(v || ''));
+            return `
+                <div class="anomalia-card ${e(a.nivel)}" id="anomalia-${a.id}">
+                    <div class="anomalia-header"><strong>${e(a.tipo)}</strong>
+                        <small>${this.calcularTempoRelativo(new Date(a.timestamp))}</small></div>
+                    <p>${e(a.descricao)}</p>
+                    <p><small>${e(a.solucao)}</small></p>
+                    <button class="btn-monitoring" onclick="admin.tratarAlerta('${a.id}', 'resolver')">Marcar como resolvido</button>
+                    <button class="btn-monitoring" onclick="admin.ignorarAnomalia('${a.id}')">Ignorar</button>
+                </div>`;
+        },
+        gerarCardAlertaReal(a) { return this.gerarCardAnomaliaReal(a).replace('id="anomalia-', 'id="alerta-'); },
+        ignorarAnomalia(id) { return this.tratarAlerta(id, 'ignorar'); },
+        resolverAlerta(id) { return this.tratarAlerta(id, 'resolver'); },
+
+        async tratarAlerta(id, acao) {
+            try {
+                await this.apiMonitor(`alertas/${id}`, { acao });
+                await this.loadMonitoramento();
+            } catch (error) { this.mostrarToast('❌ ' + error.message, 'error'); }
+        },
+        async resolverTodosAlertas() {
+            try {
+                const { data } = await this.apiMonitor('anomalias');
+                for (const a of data) await this.apiMonitor(`alertas/${a.id}`, { acao: 'resolver' });
+                await this.loadMonitoramento();
+            } catch (error) { this.mostrarToast('❌ ' + error.message, 'error'); }
+        },
+        async testarAlerta() {
+            try {
+                const r = await this.apiMonitor('testar-alerta', {});
+                this.mostrarToast(`Aviso interno: ${r.interno}. Push: ${r.push}.${r.erroPush ? ' ' + r.erroPush : ''}`, r.erroPush ? 'error' : 'success');
+            } catch (error) { this.mostrarToast('❌ ' + error.message, 'error'); }
+        },
+
+        inicializarGraficosComDadosReais() { return this.atualizarGraficosMetricas(); },
+        async atualizarGraficosMetricas() {
+            if (typeof Chart === 'undefined') return;
+            try {
+                const { data } = await this.apiMonitor('historico');
+                const horas = data.map(d => new Date(d.data).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
+                [['graficoCPU', 'cpu', 'CPU (%)', '#2563eb'], ['graficoMemoria', 'memoria', 'Memória (%)', '#7c3aed'],
+                 ['graficoRequisicoes', 'requisicoes', 'Requisições por minuto', '#059669'], ['graficoErros', 'erros', 'Erros por minuto', '#dc2626']]
+                .forEach(([id, campo, label, cor]) => {
+                    const canvas = document.getElementById(id);
+                    if (!canvas) return;
+                    Chart.getChart(canvas)?.destroy();
+                    new Chart(canvas, {
+                        type: 'line',
+                        data: { labels: horas, datasets: [{ label, data: data.map(d => d[campo]), borderColor: cor, pointRadius: 0, tension: 0.2 }] },
+                        options: { responsive: true, animation: false, scales: { y: { beginAtZero: true }, x: { ticks: { maxTicksLimit: 6 } } } }
+                    });
+                });
+            } catch (error) { console.error('Erro ao carregar histórico:', error); }
+        }
+    });
 
     // ========== ANEXAR AO ADMIN ==========
     (function anexarAoAdmin() {
