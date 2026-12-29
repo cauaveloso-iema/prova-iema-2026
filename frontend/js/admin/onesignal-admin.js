@@ -414,6 +414,7 @@
                 <div><h1>Notificações push</h1><p class="os-sub">Dispositivos do OneSignal. <span id="osQuando"></span></p></div>
                 <div class="os-acoes">
                     <button class="os-btn" id="osSincronizar" onclick="admin.atualizarOneSignal()"><i class="fas fa-sync-alt"></i><span>Sincronizar</span></button>
+                    <button class="os-btn" onclick="admin.abrirModalAtualizacaoApp()"><i class="fas fa-mobile-alt"></i>Atualização do app</button>
                     <button class="os-btn" onclick="admin.executarSolicitacaoVinculoMassa()"><i class="fas fa-link"></i>Pedir vínculo</button>
                     <button class="os-btn primario" onclick="admin.abrirModalEnvioMassa()"><i class="fas fa-paper-plane"></i>Nova notificação</button>
                 </div>
@@ -647,6 +648,64 @@
             this.showToast('Tags salvas', 'success');
             this.closeModal();
             await this.atualizarOneSignal();
+        } catch (error) {
+            this.showToast(error.message, 'error');
+        }
+    },
+
+    // ---------- Atualização do app Android ----------
+    async abrirModalAtualizacaoApp() {
+        try {
+            const { app } = await api('/api/app/versao/admin');
+            const quando = d => d ? new Date(d).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca';
+            const aviso = app?.ultimoAviso;
+            this.abrirModalOneSignal('Atualização do app', `<div class="os-form">
+                <p class="os-sub">${app?.versao ? `Versão publicada: <strong>${esc(app.versao)}</strong>` : 'Nenhuma versão publicada ainda.'}
+                ${aviso ? `<br>Último aviso (${esc(aviso.versao)}, ${quando(aviso.em)}): ${aviso.push} push e ${aviso.internas} notificações internas. ${esc(aviso.erros?.join(' | '))}` : ''}
+                ${app?.automatico ? `<br>Última verificação do Drive: ${quando(app.ultimaVerificacao)}. ${esc(app.erro)}` : ''}</p>
+                <label class="os-linha"><input type="checkbox" id="appAutomatico" ${app?.automatico ? 'checked' : ''}>Detectar automaticamente pelo APK do link</label>
+                <label>Versão (deixe como está no modo automático)<input class="os-campo" id="appVersao" inputmode="decimal" placeholder="Ex.: 2.1" value="${esc(app?.versao)}"
+                    oninput="document.getElementById('appAvisar').checked = this.value.trim() !== this.defaultValue"></label>
+                <label>Link do APK no Drive<input class="os-campo" id="appLink" type="url" placeholder="https://drive.google.com/file/d/..." value="${esc(app?.link)}"></label>
+                <label>O que mudou<textarea class="os-campo" id="appNovidades" rows="3" maxlength="500">${esc(app?.novidades)}</textarea></label>
+                <label class="os-linha"><input type="checkbox" id="appObrigatoria" ${app?.obrigatoria ? 'checked' : ''}>Obrigatória (não mostra o botão "Depois")</label>
+                <label class="os-linha"><input type="checkbox" id="appAvisar">Avisar os usuários agora (push e notificação interna)</label>
+                ${app?.link ? '<button type="button" class="os-btn" onclick="admin.verificarApkAgora()"><i class="fas fa-search"></i>Verificar o Drive agora</button>' : ''}
+            </div>`, { saveText: 'Salvar', onSave: () => this.publicarAtualizacaoApp() });
+        } catch (error) {
+            this.showToast(error.message, 'error');
+        }
+    },
+
+    async publicarAtualizacaoApp() {
+        const campo = id => document.getElementById(id);
+        const dados = {
+            versao: campo('appVersao').value.trim(),
+            link: campo('appLink').value.trim(),
+            novidades: campo('appNovidades').value.trim(),
+            obrigatoria: campo('appObrigatoria').checked,
+            automatico: campo('appAutomatico').checked,
+            avisar: campo('appAvisar').checked
+        };
+        if (dados.avisar && !await this.confirmar('Avisar usuários',
+            `Avisar agora todos os aparelhos Android sobre a versão <strong>${esc(dados.versao)}</strong>?`)) return;
+        try {
+            const { aviso } = await api('/api/app/versao', 'PUT', dados);
+            this.closeModal();
+            if (!aviso) return this.showToast('Atualização do app salva', 'success');
+            this.showToast(`Aviso enviado: ${aviso.push} push e ${aviso.internas} internas. ${aviso.erros.join(' | ')}`,
+                aviso.erros.length ? 'error' : 'success');
+        } catch (error) {
+            this.showToast(error.message, 'error');
+        }
+    },
+
+    async verificarApkAgora() {
+        try {
+            this.showToast('Verificando o APK do link salvo…', 'info');
+            const { resultado } = await api('/api/app/versao/verificar', 'POST');
+            this.closeModal();
+            this.showToast(resultado.mensagem, resultado.falhou ? 'error' : 'success');
         } catch (error) {
             this.showToast(error.message, 'error');
         }

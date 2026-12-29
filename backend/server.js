@@ -1331,6 +1331,7 @@ app.use('/api/sessoes-assinatura', require('./routes/sessao-assinatura-routes'))
 app.use('/api/provas', require('./routes/provas'));
 app.use('/api/resultados', require('./routes/resultados'));
 app.use('/api/notificacoes', require('./routes/notificacoes'));
+app.use('/api/app/versao', require('./routes/app-versao'));
 
 const oneSignalRoutes = require('./routes/onesignal');
 app.use('/api/onesignal', oneSignalRoutes);

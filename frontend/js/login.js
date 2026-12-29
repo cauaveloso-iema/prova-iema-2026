@@ -389,7 +389,8 @@ document.getElementById('loginForm').addEventListener('submit', async function (
             const destino = obterDestinoFinal(dados.redirectTo || obterDestinoPorPerfil(dados.user.role), dados.user.role);
 
             resetarRedirectCount();
-            setTimeout(() => {
+            setTimeout(async () => {
+                await window.verificacaoApp;
                 window.location.href = destino;
             }, 1000);
 
@@ -440,9 +441,10 @@ function verificarLoginAutomatico() {
         fetch(`${API_BASE_URL}/auth/me`, {
             headers: { 'Authorization': `Bearer ${token}` }
         })
-            .then(response => {
+            .then(async response => {
                 if (response.status === 200) {
                     const destino = obterDestinoFinal(obterDestinoPorPerfil(userData.role), userData.role);
+                    await window.verificacaoApp;
                     resetarRedirectCount();
                     window.location.href = destino;
                 } else {
@@ -673,7 +675,8 @@ async function processarLoginSocial(provider, idToken, accessToken = null) {
             const destino = obterDestinoFinal(dados.redirectTo || obterDestinoPorPerfil(dados.user.role), dados.user.role);
 
             resetarRedirectCount();
-            setTimeout(() => {
+            setTimeout(async () => {
+                await window.verificacaoApp;
                 window.location.href = destino;
             }, 1000);
             return;
