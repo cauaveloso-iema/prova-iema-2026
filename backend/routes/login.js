@@ -93,6 +93,7 @@ const limiterResend = criarRateLimiter({
 // ============================================================================
 
 const User = require('../models/User');
+const ConexaoLog = require('../models/ConexaoLog');
 
 // Config — obtido do mongoose (registrado inline no server.js)
 let Config = null;
@@ -582,6 +583,7 @@ router.post('/auth/login', limiterLogin, async (req, res) => {
 
           const jwtExpiracao = await obterJwtExpiracao();
 
+          ConexaoLog.registrar(user._id, 'login'); // sem await: não atrasa o login
           const authToken = jwt.sign(
             {
               id: user._id,
@@ -767,6 +769,7 @@ router.post('/auth/login', limiterLogin, async (req, res) => {
     // ===== USUÁRIOS SEM 2FA =====
     logger.info(`✅ Login bem-sucedido para usuário ${user.email} (${user.role})`);
 
+    ConexaoLog.registrar(user._id, 'login'); // sem await: não atrasa o login
     const authToken = jwt.sign(
       {
         id: user._id,
@@ -836,6 +839,7 @@ router.post('/auth/logout', async (req, res) => {
             lastActive: agora,
             $inc: { tokenVersion: 1 }
           });
+          await ConexaoLog.registrar(decoded.id, 'logout', agora);
 
           logger.info(`🚪 Logout registrado e token invalidado para usuário ${decoded.id} às ${agora.toISOString()}`);
         }
@@ -1196,6 +1200,7 @@ router.post('/auth/2fa/validate-totp', authenticateTokenLocal, async (req, res) 
 
     const jwtExpiracao = await obterJwtExpiracao();
 
+    ConexaoLog.registrar(user._id, 'login'); // sem await: não atrasa o login
     const authToken = jwt.sign(
       {
         id: user._id,
@@ -2052,6 +2057,7 @@ router.post('/login-social/:provider', limiterLogin, async (req, res) => {
     // ============================================================
     const jwtExpiracao = await obterJwtExpiracao();
 
+    ConexaoLog.registrar(user._id, 'login'); // sem await: não atrasa o login
     const authToken = jwt.sign(
       {
         id: user._id,

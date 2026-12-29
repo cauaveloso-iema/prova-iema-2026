@@ -940,6 +940,22 @@ router.get('/historico-conexoes', authenticateTokenLocal, isSuperAdmin, async (r
       $max: [0, { $floor: { $divide: [{ $subtract: [fim, ini] }, 60000] } }]
     });
 
+    // Desde quando existe o registro de cada login/logout
+    const ConexaoLog = require('../models/ConexaoLog');
+    const primeiro = await ConexaoLog.findOne().sort({ data: 1 }).select('data').lean();
+    const inicioRegistro = primeiro?.data || agora;
+
+    // Dado antigo (último login/logout do usuário): só vale se não estiver no registro
+    const soNoUsuario = (tipoLog, campo) => ({
+      $and: [
+        { $lt: [campo, inicioRegistro] },
+        { $eq: [{ $size: { $filter: {
+          input: '$_logs', as: 'l',
+          cond: { $and: [{ $eq: ['$$l.tipo', tipoLog] }, { $gte: ['$$l.data', campo] }] }
+        } } }, 0] }
+      ]
+    });
+
     const pipeline = [
       { $match: userMatch },
       {
@@ -951,6 +967,7 @@ router.get('/historico-conexoes', authenticateTokenLocal, isSuperAdmin, async (r
           }
         }
       },
+      { $lookup: { from: ConexaoLog.collection.name, localField: '_id', foreignField: 'userId', as: '_logs' } },
       {
         $addFields: {
           _logoutExplicito: { $gt: [{ $ifNull: ['$ultimoLogout', new Date(0)] }, '$lastLogin'] },
@@ -979,24 +996,47 @@ router.get('/historico-conexoes', authenticateTokenLocal, isSuperAdmin, async (r
         $addFields: {
           eventos: {
             $concatArrays: [
-              // LOGIN (sempre)
-              [{
-                tipo: 'login',
-                dataHora: '$lastLogin',
-                duracao: {
-                  $let: {
-                    vars: { m: minutosEntre('$_fimSessao', '$lastLogin') },
-                    in: { $cond: [{ $gt: ['$$m', 0] }, '$$m', null] }
+              // LOGINS e LOGOUTS registrados
+              {
+                $map: {
+                  input: '$_logs', as: 'l',
+                  in: {
+                    tipo: '$$l.tipo',
+                    dataHora: '$$l.data',
+                    duracao: '$$l.duracao',
+                    status: { $cond: [{ $eq: ['$$l.tipo', 'login'] }, 'sucesso', 'encerrada'] },
+                    online: { $and: ['$_online', { $eq: ['$$l.tipo', 'login'] }, { $gte: ['$$l.data', '$lastLogin'] }] },
+                    logoutExplicito: { $eq: ['$$l.tipo', 'logout'] }
                   }
-                },
-                status: 'sucesso',
-                online: '$_online',
-                logoutExplicito: false
-              }],
+                }
+              },
+              // LOGIN anterior ao registro
+              {
+                $cond: [
+                  soNoUsuario('login', '$lastLogin'),
+                  [{
+                  tipo: 'login',
+                  dataHora: '$lastLogin',
+                  duracao: {
+                    $let: {
+                      vars: { m: minutosEntre('$_fimSessao', '$lastLogin') },
+                      in: { $cond: [{ $gt: ['$$m', 0] }, '$$m', null] }
+                    }
+                  },
+                  status: 'sucesso',
+                  online: '$_online',
+                  logoutExplicito: false
+                }],
+                  []
+                ]
+              },
               // LOGOUT (explícito, ou sessão que ficou inativa)
               {
                 $cond: [
-                  { $or: ['$_logoutExplicito', { $and: ['$_teveAtiv', '$_foraJanela'] }] },
+                  { $or: [
+                    { $and: ['$_logoutExplicito', soNoUsuario('logout', '$ultimoLogout')] },
+                    { $and: [{ $not: ['$_logoutExplicito'] }, '$_teveAtiv', '$_foraJanela'] }
+                  ] },
                   [{
                     tipo: 'logout',
                     dataHora: '$_fimSessao',
@@ -1147,6 +1187,23 @@ router.get('/historico-conexoes', authenticateTokenLocal, isSuperAdmin, async (r
 // ============================================================================
 // USUÁRIOS ONLINE (já estava OK)
 // ============================================================================
+router.post('/usuarios-online/fotos', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+  try {
+    const ids = (Array.isArray(req.body?.ids) ? req.body.ids : [])
+      .filter(id => mongoose.Types.ObjectId.isValid(id))
+      .slice(0, 2000);
+
+    const usuarios = await User.find({ _id: { $in: ids } }).select('fotoPerfil').lean();
+    const fotos = {};
+    usuarios.forEach(u => { if (u.fotoPerfil) fotos[u._id] = u.fotoPerfil; });
+
+    res.json({ success: true, fotos });
+  } catch (error) {
+    logger.error('❌ Erro ao buscar fotos dos usuários online:', error);
+    res.status(500).json({ success: false, error: 'Erro ao buscar fotos: ' + error.message });
+  }
+});
+
 router.get('/usuarios-online', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {
     const trintaMinutosAtras = new Date(Date.now() - 30 * 60 * 1000);
@@ -1163,7 +1220,9 @@ router.get('/usuarios-online', authenticateTokenLocal, isSuperAdmin, async (req,
         { _id: req.userId }
       ]
     })
-      .select('nome email role matricula turma curso eixo departamento ultimaAtualizacaoPerfil lastActive lastLogin fotoPerfil qrCodeUsuario onesignalPlayerId')
+      // fotos=0: a tela pede as fotos à parte, uma vez só
+      .select('nome email role matricula turma curso eixo departamento lastActive lastLogin onesignalPlayerId'
+        + (req.query.fotos === '0' ? '' : ' fotoPerfil'))
       .sort({ lastActive: -1, lastLogin: -1 })
       .lean();
 

@@ -43,30 +43,12 @@ class MonitoramentoTempoReal {
     this.paginaCarregada = true;
     this.carregarFiltrosSalvos();
     this.renderizarEsqueleto();
-    await this.buscarTodasTurmasDoBanco();
+    // feedbacks são pedidos junto com o painel, sem esperar um pelo outro
+    const feedbacks = this.carregarFeedbacksCompleto();
     await this.carregarDadosCompleto(false);
-    await this.carregarFeedbacksCompleto();
+    await feedbacks;
     this.iniciarEventosSSE();
     this.iniciarAtualizacaoAutomatica();
-  }
-
-  async buscarTodasTurmasDoBanco() {
-    try {
-      const token = localStorage.getItem('auth_token');
-      const response = await fetch('/api/admin/usuarios?role=aluno&limit=2000', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      if (response.ok) {
-        const data = await response.json();
-        if (data.success && data.usuarios) {
-          const turmasSet = new Set();
-          data.usuarios.forEach(aluno => {
-            if (aluno.turma && aluno.turma.trim() !== '') turmasSet.add(aluno.turma.trim());
-          });
-          this.todasTurmasBanco = Array.from(turmasSet).sort();
-        }
-      }
-    } catch (error) {}
   }
 
   renderizarEsqueleto() {
@@ -229,6 +211,7 @@ class MonitoramentoTempoReal {
 
   processarDadosAposCarregamento() {
     if (!this.dados) return;
+    if (this.dados.cozinha?.turmas) this.todasTurmasBanco = this.dados.cozinha.turmas;
     this.ultimosRegistrosOriginais = [...(this.dados.cozinha?.ultimosRegistros || [])];
     this.refeicoesPorTurmaOriginais = [...(this.dados.cozinha?.refeicoesPorTurma || [])];
     this.renderizar(this.dados);
@@ -239,6 +222,8 @@ class MonitoramentoTempoReal {
       this.configurarEventosFiltros();
       this.filtrarRegistrosAtuais(this.filtroRegistroTurma, this.filtroRegistroRefeicao);
       this.filtrarRefeicoesTurmasAtuais(this.filtroTurmasTurma, this.filtroTurmasTurno);
+      // a tela é redesenhada a cada atualização: repõe os feedbacks já carregados
+      if (this.dadosFeedbacks) this.atualizarFeedbacksNoDOM(this.dadosFeedbacks);
     }, 100);
   }
 
@@ -577,6 +562,7 @@ class MonitoramentoTempoReal {
         this.todosFeedbacks = data.ultimosFeedbacks || [];
         this.feedbacksFiltrados = [...this.todosFeedbacks];
         this.paginaFeedbacks = 1;
+        this.dadosFeedbacks = data;
         this.atualizarFeedbacksNoDOM(data);
       } else {
         this.atualizarFeedbacksNoDOM({ estatisticas: {} });

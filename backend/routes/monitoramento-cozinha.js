@@ -198,21 +198,28 @@ router.get('/dashboard', authenticateToken, verificarAdmin, async (req, res) => 
     const hoje = getDataHojeBR();
 
     // ========== 1. DADOS DA COZINHA ==========
-
-    const totalPessoas = await User.countDocuments({ ativo: true });
-
-    const totalPorTipo = {
-      alunos: await User.countDocuments({ role: 'aluno', ativo: true }),
-      professores: await User.countDocuments({ role: 'professor', ativo: true }),
-      servidores: await User.countDocuments({
-        role: {
-          $in: ['admin', 'super_admin', 'setor_pedagogico', 'coordenacao_patio', 'cozinha', 'gestao_geral']
-        },
-        ativo: true
-      })
-    };
-
-    const refeicoesFiltradas = await Refeicao.find(filtroData);
+    // Todas as consultas vão ao banco ao mesmo tempo
+    const contar = filtro => User.countDocuments({ ativo: true, ...filtro });
+    const [
+      totalPessoas, alunos, professores, servidores,
+      sempre, as_vezes, nunca, nao_informado,
+      refeicoesFiltradas, ultimosRegistros, rodizios, todasTurmas
+    ] = await Promise.all([
+      contar({}),
+      contar({ role: 'aluno' }),
+      contar({ role: 'professor' }),
+      contar({ role: { $in: ['admin', 'super_admin', 'setor_pedagogico', 'coordenacao_patio', 'cozinha', 'gestao_geral'] } }),
+      contar({ perfilAlimentar: 'sempre' }),
+      contar({ perfilAlimentar: 'as_vezes' }),
+      contar({ perfilAlimentar: 'nunca' }),
+      // null também cobre quem não tem o campo
+      contar({ perfilAlimentar: { $in: ['nao_informado', null] } }),
+      Refeicao.find(filtroData).select('tipoRefeicao alunoId alunoTurma').lean(),
+      Refeicao.find(filtroData).sort({ horario: -1, _id: -1 }).limit(50).lean(),
+      RodizioRefeicao.find({ ativo: true }).sort({ turma: 1 }).lean(),
+      User.distinct('turma', { role: 'aluno', ativo: true, turma: { $nin: [null, ''] } })
+    ]);
+    const totalPorTipo = { alunos, professores, servidores };
 
     const contagemRefeicoes = {
       manha: refeicoesFiltradas.filter(r => r.tipoRefeicao === 'manha').length,
@@ -222,19 +229,7 @@ router.get('/dashboard', authenticateToken, verificarAdmin, async (req, res) => 
       pessoasUnicas: new Set(refeicoesFiltradas.map(r => r.alunoId?.toString()).filter(Boolean)).size
     };
 
-    const perfisAlimentares = {
-      sempre: await User.countDocuments({ ativo: true, perfilAlimentar: 'sempre' }),
-      as_vezes: await User.countDocuments({ ativo: true, perfilAlimentar: 'as_vezes' }),
-      nunca: await User.countDocuments({ ativo: true, perfilAlimentar: 'nunca' }),
-      nao_informado: await User.countDocuments({
-        ativo: true,
-        $or: [
-          { perfilAlimentar: 'nao_informado' },
-          { perfilAlimentar: { $exists: false } },
-          { perfilAlimentar: null }
-        ]
-      })
-    };
+    const perfisAlimentares = { sempre, as_vezes, nunca, nao_informado };
     perfisAlimentares.que_comem = perfisAlimentares.sempre + perfisAlimentares.as_vezes;
 
     const pesoPorRefeicao = 0.3;
@@ -266,19 +261,7 @@ router.get('/dashboard', authenticateToken, verificarAdmin, async (req, res) => 
       alunosQueComeram: dados.alunos.size
     }));
 
-    const ultimosRegistros = await Refeicao.find(filtroData)
-      .sort({ horario: -1, _id: -1 })
-      .limit(50);
-
     // ========== 2. GESTÃO GERAL (RODÍZIO) ==========
-
-    const rodizios = await RodizioRefeicao.find({ ativo: true }).sort({ turma: 1 });
-    const todasTurmas = await User.distinct('turma', {
-      role: 'aluno',
-      ativo: true,
-      turma: { $nin: [null, ''] }
-    });
-
     const turmasComRodizio = rodizios.map(r => r.turma);
     const turmasSemRodizio = todasTurmas.filter(t => !turmasComRodizio.includes(t));
 
@@ -383,6 +366,7 @@ router.get('/dashboard', authenticateToken, verificarAdmin, async (req, res) => 
         totalPorTipo,
         contagemRefeicoes,
         perfisAlimentares,
+        turmas: [...todasTurmas].sort(),
         previsaoComida,
         refeicoesPorTurma: turmasArray,
         ultimosRegistros: ultimosRegistros.map(r => ({
@@ -633,7 +617,10 @@ router.get('/eventos', authenticateToken, verificarAdmin, async (req, res) => {
       const hoje = getDataHojeBR();
       const novoTotal = await Refeicao.countDocuments({ data: hoje });
 
-      if (novoTotal !== ultimoTotal) {
+      // a primeira leitura só registra o total: a tela acabou de carregar
+      if (ultimoTotal === -1) {
+        ultimoTotal = novoTotal;
+      } else if (novoTotal !== ultimoTotal) {
         ultimoTotal = novoTotal;
 
         const almocoTotal = await Refeicao.countDocuments({

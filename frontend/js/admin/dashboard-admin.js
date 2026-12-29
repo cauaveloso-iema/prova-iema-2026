@@ -1095,64 +1095,15 @@
 
     // ============ ABRIR MODAL DE USUÁRIOS ONLINE (COM FILTROS) ============
     async abrirModalUsuariosOnline() {
-        console.log('🟢 Abrindo modal de usuários online...');
-        
-        try {
-            this.showToast('🔄 Carregando usuários online...', 'info');
-            
-            const token = localStorage.getItem('auth_token');
-            const response = await fetch('/api/admin/usuarios-online', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-            
-            const data = await response.json();
-            
-            if (!data.success) {
-                throw new Error(data.error || 'Erro ao carregar usuários');
-            }
-            
-            // Guardar no estado
-            this._onlineUsuarios = data.usuarios || [];
-            this._onlineTotal = data.total || 0;
-            this._onlinePerfis = data.porPerfil || {};
-            
-            const userData = JSON.parse(localStorage.getItem('user_data') || '{}');
-            this._onlineMeuId = userData.id || userData._id;
-            
-            // Sem usuários
-            if (this._onlineUsuarios.length === 0) {
-                const modalBody = document.getElementById('modalBody');
-                modalBody.innerHTML = `
-                    <div class="online-empty">
-                        <div class="online-empty-icon">
-                            <i class="fas fa-user-slash"></i>
-                        </div>
-                        <h3>Nenhum usuário online</h3>
-                        <p>Nenhum usuário esteve ativo nos últimos 30 minutos.</p>
-                    </div>
-                `;
-                
-                document.getElementById('modalTitle').innerHTML = '<i class="fas fa-signal"></i> Usuários Online';
-                this.configurarModal({ hideSave: true });
-                
-                const modalContent = document.querySelector('#modal .modal-content');
-                if (modalContent) modalContent.classList.add('modal-content-wide');
-                
-                this.openModal();
-                return;
-            }
-            
-            // Extrair turmas e cursos únicos
-            const turmasUnicas = [...new Set(
-                this._onlineUsuarios.map(u => u.turma).filter(t => t && t.trim() !== '')
-            )].sort();
-            
-            const cursosUnicos = [...new Set(
-                this._onlineUsuarios.map(u => u.curso).filter(c => c && c.trim() !== '')
-            )].sort();
-            
-            const modalBody = document.getElementById('modalBody');
-            modalBody.innerHTML = `
+        if (this.intervaloUsuariosOnline) clearInterval(this.intervaloUsuariosOnline);
+
+        const userData = JSON.parse(localStorage.getItem('user_data') || '{}');
+        this._onlineMeuId = userData.id || userData._id;
+        this._onlineUsuarios = null;
+        this._onlineFotos = new Map();
+
+        // Abre na hora; os dados chegam em seguida
+        document.getElementById('modalBody').innerHTML = `
                 <div class="online-modal">
                     
                     <!-- HEADER COM STATS -->
@@ -1162,25 +1113,14 @@
                                 <i class="fas fa-signal"></i>
                             </div>
                             <div class="online-header-text">
-                                <div class="online-header-value" id="onlineTotalHeader">${this._onlineTotal}</div>
+                                <div class="online-header-value" id="onlineTotalHeader">…</div>
                                 <div class="online-header-label">Usuários Online</div>
                             </div>
                         </div>
                         
-                        <div class="online-header-chips">
-                            ${Object.entries(this._onlinePerfis).map(([role, count]) => {
-                                const info = this.getRoleInfo(role);
-                                return `
-                                    <div class="online-chip" style="background: ${info.corBg}; color: ${info.corTexto};">
-                                        <span>${info.icone}</span>
-                                        <span>${info.label}</span>
-                                        <strong>${count}</strong>
-                                    </div>
-                                `;
-                            }).join('')}
-                        </div>
+                        <div class="online-header-chips" id="onlineChips"></div>
                     </div>
-                    
+
                     <!-- FILTROS -->
                     <div class="online-filters">
                         <div class="online-filters-row">
@@ -1212,14 +1152,12 @@
                                 <option value="recepcao">🛎️ Recepcao</option>
                             </select>
                             
-                            <select id="onlineFiltroTurma" class="online-select" onchange="admin.filtrarUsuariosOnline()" ${turmasUnicas.length === 0 ? 'disabled' : ''}>
+                            <select id="onlineFiltroTurma" class="online-select" onchange="admin.filtrarUsuariosOnline()" disabled>
                                 <option value="todas">🏫 Todas as turmas</option>
-                                ${turmasUnicas.map(t => `<option value="${t}">${t}</option>`).join('')}
                             </select>
                             
-                            <select id="onlineFiltroCurso" class="online-select" onchange="admin.filtrarUsuariosOnline()" ${cursosUnicos.length === 0 ? 'disabled' : ''}>
+                            <select id="onlineFiltroCurso" class="online-select" onchange="admin.filtrarUsuariosOnline()" disabled>
                                 <option value="todos">📚 Todos os cursos</option>
-                                ${cursosUnicos.map(c => `<option value="${c}">${c}</option>`).join('')}
                             </select>
                             
                             <select id="onlineFiltroPush" class="online-select" onchange="admin.filtrarUsuariosOnline()">
@@ -1235,56 +1173,42 @@
                         
                         <div class="online-filters-info">
                             <span id="onlineContador" class="online-counter">
-                                <i class="fas fa-circle" style="color: #10b981; font-size: 8px;"></i>
-                                <strong>${this._onlineTotal}</strong> usuário(s) online
+                                Carregando...
                             </span>
                         </div>
                     </div>
                     
                     <!-- LISTA -->
-                    <div class="online-list" id="onlineListaContainer"></div>
+                    <div class="online-list" id="onlineListaContainer">
+                        <div style="text-align:center;padding:40px;color:#6b7280;">
+                            <i class="fas fa-spinner fa-spin" style="font-size:28px;"></i>
+                            <p>Carregando usuários online...</p>
+                        </div>
+                    </div>
                     
                     <!-- FOOTER -->
                     <div class="online-footer">
                         <i class="fas fa-info-circle"></i>
-                        <span>Usuários ativos nos últimos <strong>30 minutos</strong> • Atualizado às ${new Date().toLocaleTimeString('pt-BR')}</span>
+                        <span>Usuários ativos nos últimos <strong>30 minutos</strong> • <span id="onlineAtualizado">Atualizando...</span></span>
                     </div>
                 </div>
             `;
-            
-            document.getElementById('modalTitle').innerHTML = '<i class="fas fa-signal" style="color: #10b981;"></i> Usuários Online';
-            this.configurarModal({ hideSave: true });
-            
-            // 🔥 Expandir o modal
-            const modalContent = document.querySelector('#modal .modal-content');
-            if (modalContent) {
-                modalContent.classList.add('modal-content-wide');
-            }
-            
-            this.openModal();
-            
-            // Renderizar lista inicial
-            this.renderizarListaOnlineFiltrada();
-            
-            // Auto-refresh a cada 30 segundos
-            if (this.intervaloUsuariosOnline) {
-                clearInterval(this.intervaloUsuariosOnline);
-            }
-            this.intervaloUsuariosOnline = setInterval(() => {
-                const modal = document.getElementById('modal');
-                if (modal && modal.style.display === 'flex') {
-                    this.atualizarListaUsuariosOnline();
-                } else {
-                    clearInterval(this.intervaloUsuariosOnline);
-                }
-            }, 30000);
-            
-        } catch (error) {
-            console.error('❌ Erro ao carregar usuários online:', error);
-            this.showToast('❌ ' + error.message, 'error');
-        }
-    },
+        document.getElementById('modalTitle').innerHTML = '<i class="fas fa-signal" style="color: #10b981;"></i> Usuários Online';
+        this.configurarModal({ hideSave: true });
+        document.querySelector('#modal .modal-content')?.classList.add('modal-content-wide');
+        this.openModal();
 
+        const lista = document.getElementById('onlineListaContainer');
+        const intervalo = setInterval(() => {
+            const modal = document.getElementById('modal');
+            // para se o modal foi fechado ou passou a mostrar outra coisa
+            if (!lista.isConnected || modal?.style.display !== 'flex') return clearInterval(intervalo);
+            if (!document.hidden) this.atualizarListaUsuariosOnline();
+        }, 30000);
+        this.intervaloUsuariosOnline = intervalo;
+
+        await this.atualizarListaUsuariosOnline();
+    },
 
     // ============ FILTRAR USUÁRIOS ONLINE ============
     filtrarUsuariosOnline() {
@@ -1311,9 +1235,10 @@
     // ============ RENDERIZAR LISTA FILTRADA ============
     renderizarListaOnlineFiltrada() {
         const container = document.getElementById('onlineListaContainer');
-        if (!container) return;
+        if (!container || !this._onlineUsuarios) return;
         
-        const usuarios = this._onlineUsuarios || [];
+        const usuarios = this._onlineUsuarios;
+        const esc = v => this._hcEsc(v);
         const meuId = this._onlineMeuId;
         
         const busca = (document.getElementById('onlineSearch')?.value || '').toLowerCase().trim();
@@ -1365,6 +1290,17 @@
             }
         }
         
+        if (usuarios.length === 0) {
+            container.innerHTML = `
+                <div class="online-empty-filter">
+                    <i class="fas fa-user-slash"></i>
+                    <h4>Nenhum usuário online</h4>
+                    <p>Nenhum usuário esteve ativo nos últimos 30 minutos.</p>
+                </div>
+            `;
+            return;
+        }
+
         // Sem resultados
         if (filtrados.length === 0) {
             container.innerHTML = `
@@ -1416,18 +1352,19 @@
             
             // Detalhes (turma, matrícula, curso)
             let detalhesArray = [];
-            if (u.turma) detalhesArray.push(`<span><i class="fas fa-users"></i> ${u.turma}</span>`);
-            if (u.matricula) detalhesArray.push(`<span><i class="fas fa-id-card"></i> ${u.matricula}</span>`);
-            if (u.curso) detalhesArray.push(`<span><i class="fas fa-graduation-cap"></i> ${u.curso}</span>`);
-            if (u.departamento) detalhesArray.push(`<span><i class="fas fa-building"></i> ${u.departamento}</span>`);
+            if (u.turma) detalhesArray.push(`<span><i class="fas fa-users"></i> ${esc(u.turma)}</span>`);
+            if (u.matricula) detalhesArray.push(`<span><i class="fas fa-id-card"></i> ${esc(u.matricula)}</span>`);
+            if (u.curso) detalhesArray.push(`<span><i class="fas fa-graduation-cap"></i> ${esc(u.curso)}</span>`);
+            if (u.departamento) detalhesArray.push(`<span><i class="fas fa-building"></i> ${esc(u.departamento)}</span>`);
             
             const detalhesHtml = detalhesArray.length > 0
                 ? `<div class="online-detalhes">${detalhesArray.join('')}</div>`
                 : '';
             
-            const avatarHtml = u.fotoPerfil
-                ? `<img src="${u.fotoPerfil}" alt="${u.nome}">`
-                : `<span>${iniciais}</span>`;
+            const foto = u.fotoPerfil || this._onlineFotos?.get(String(uId));
+            const avatarHtml = foto
+                ? `<img src="${esc(foto)}" alt="${esc(u.nome)}">`
+                : `<span>${esc(iniciais)}</span>`;
             
             html += `
                 <div class="online-card ${ehVoceMesmo ? 'online-card-you' : ''}">
@@ -1439,17 +1376,17 @@
                     <div class="online-content">
                         <div class="online-content-header">
                             <div class="online-name">
-                                ${u.nome}
+                                ${esc(u.nome)}
                                 ${voceBadge}
                             </div>
                             <span class="online-role" style="background: ${roleInfo.corBg}; color: ${roleInfo.corTexto};">
-                                ${roleInfo.icone} ${roleInfo.label}
+                                ${roleInfo.icone} ${esc(roleInfo.label)}
                             </span>
                         </div>
                         
                         <div class="online-email">
                             <i class="fas fa-envelope"></i>
-                            ${u.email}
+                            ${esc(u.email)}
                         </div>
                         
                         ${detalhesHtml}
@@ -1471,30 +1408,97 @@
 
     // ============ ATUALIZAR LISTA DE USUÁRIOS ONLINE ============
     async atualizarListaUsuariosOnline() {
+        const lista = document.getElementById('onlineListaContainer');
+        if (!lista) return;
+
         try {
-            const token = localStorage.getItem('auth_token');
-            const response = await fetch('/api/admin/usuarios-online', {
-                headers: { 'Authorization': `Bearer ${token}` }
+            const response = await fetch('/api/admin/usuarios-online?fotos=0', {
+                headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` }
             });
-            
             const data = await response.json();
-            
-            if (data.success) {
-                // Atualizar apenas o contador no dashboard (sem abrir modal)
-                const contadorEl = document.getElementById('usuarios-online');
-                if (contadorEl) {
-                    contadorEl.textContent = data.total || 0;
-                }
-                
-                // Se o modal estiver aberto, atualizar seu conteúdo
-                const modal = document.getElementById('modal');
-                if (modal && modal.style.display === 'flex') {
-                    // Reabrir o modal com dados novos (simples)
-                    this.abrirModalUsuariosOnline();
-                }
-            }
+            if (!data.success) throw new Error(data.error || 'Erro ao carregar usuários');
+            if (!lista.isConnected) return; // o modal foi fechado enquanto carregava
+
+            this._onlineUsuarios = data.usuarios || [];
+            const total = data.total || 0;
+
+            const contadorDashboard = document.getElementById('usuarios-online');
+            if (contadorDashboard) contadorDashboard.textContent = total;
+
+            document.getElementById('onlineTotalHeader').textContent = total;
+            document.getElementById('onlineChips').innerHTML = Object.entries(data.porPerfil || {}).map(([role, count]) => {
+                const info = this.getRoleInfo(role);
+                return `
+                    <div class="online-chip" style="background: ${info.corBg}; color: ${info.corTexto};">
+                        <span>${info.icone}</span>
+                        <span>${this._hcEsc(info.label)}</span>
+                        <strong>${count}</strong>
+                    </div>`;
+            }).join('');
+
+            this._preencherFiltroOnline('onlineFiltroTurma', 'todas', '🏫 Todas as turmas', 'turma');
+            this._preencherFiltroOnline('onlineFiltroCurso', 'todos', '📚 Todos os cursos', 'curso');
+            document.getElementById('onlineAtualizado').textContent = `Atualizado às ${new Date().toLocaleTimeString('pt-BR')}`;
+
+            const rolagem = lista.scrollTop;
+            this.renderizarListaOnlineFiltrada();
+            lista.scrollTop = rolagem;
+
+            await this._buscarFotosOnline(lista);
         } catch (error) {
-            console.error('Erro ao atualizar lista:', error);
+            console.error('Erro ao atualizar usuários online:', error);
+            if (!lista.isConnected) return;
+            const aviso = document.getElementById('onlineAtualizado');
+            if (aviso) aviso.textContent = 'Falha ao atualizar';
+            // se já há uma lista na tela, ela é mantida
+            if (!this._onlineUsuarios) {
+                lista.innerHTML = `
+                    <div class="online-empty-filter">
+                        <i class="fas fa-exclamation-triangle"></i>
+                        <h4>Não foi possível carregar</h4>
+                        <p>${this._hcEsc(error.message)}</p>
+                        <button class="online-clear-btn" onclick="admin.atualizarListaUsuariosOnline()" title="Tentar novamente">
+                            <i class="fas fa-sync-alt"></i>
+                        </button>
+                    </div>`;
+            }
+        }
+    },
+
+    // Recria as opções de um filtro sem perder o que está selecionado
+    _preencherFiltroOnline(id, valorTodos, rotuloTodos, campo) {
+        const select = document.getElementById(id);
+        if (!select) return;
+        const atual = select.value;
+        const opcoes = new Set(this._onlineUsuarios.map(u => u[campo]).filter(v => v && v.trim() !== ''));
+        if (atual !== valorTodos) opcoes.add(atual);
+        select.innerHTML = `<option value="${valorTodos}">${rotuloTodos}</option>` +
+            [...opcoes].sort().map(v => `<option value="${this._hcEsc(v)}">${this._hcEsc(v)}</option>`).join('');
+        select.value = atual;
+        select.disabled = opcoes.size === 0;
+    },
+
+    // Cada foto é pedida uma única vez enquanto o modal está aberto
+    async _buscarFotosOnline(lista) {
+        const ids = this._onlineUsuarios.map(u => String(u.id || u._id)).filter(id => !this._onlineFotos.has(id));
+        if (!ids.length) return;
+        try {
+            const response = await fetch('/api/admin/usuarios-online/fotos', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ ids })
+            });
+            const data = await response.json();
+            if (!data.success || !lista.isConnected) return;
+            ids.forEach(id => this._onlineFotos.set(id, data.fotos[id] || null));
+            const rolagem = lista.scrollTop;
+            this.renderizarListaOnlineFiltrada();
+            lista.scrollTop = rolagem;
+        } catch (error) {
+            console.warn('⚠️ Não foi possível carregar as fotos:', error.message);
         }
     },
 
