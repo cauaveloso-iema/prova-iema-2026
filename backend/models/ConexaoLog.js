@@ -10,7 +10,10 @@ const schema = new mongoose.Schema({
 }, { versionKey: false });
 
 schema.index({ userId: 1, data: -1 });
-schema.index({ data: 1 });
+// O próprio MongoDB apaga os registros depois deste prazo
+const DIAS_RETENCAO = 90;
+// índice decrescente: não conflita com o índice { data: 1 } da versão anterior
+schema.index({ data: -1 }, { expireAfterSeconds: DIAS_RETENCAO * 24 * 60 * 60 });
 
 // Nunca lança erro: uma falha aqui não pode impedir o login nem o logout
 schema.statics.registrar = async function (userId, tipo, data = new Date()) {
@@ -30,3 +33,4 @@ schema.statics.registrar = async function (userId, tipo, data = new Date()) {
 };
 
 module.exports = mongoose.models.ConexaoLog || mongoose.model('ConexaoLog', schema);
+module.exports.DIAS_RETENCAO = DIAS_RETENCAO;

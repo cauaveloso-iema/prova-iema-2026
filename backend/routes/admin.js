@@ -924,6 +924,10 @@ router.get('/historico-conexoes', authenticateTokenLocal, isSuperAdmin, async (r
       else if (periodo === 'ano') subirGte(new Date(hojeInicio.getTime() - 365 * DIA));
     }
 
+    // o histórico mostra no máximo o período que o registro é guardado
+    const { DIAS_RETENCAO } = require('../models/ConexaoLog');
+    subirGte(new Date(Date.now() - DIAS_RETENCAO * DIA));
+
     const filtroEvento = {};
     if (tipo && tipo !== 'todos') filtroEvento.tipo = tipo;
     if (dispositivo && dispositivo !== 'todos') filtroEvento.dispositivo = dispositivo;
@@ -1087,6 +1091,8 @@ router.get('/historico-conexoes', authenticateTokenLocal, isSuperAdmin, async (r
           logoutExplicito: '$eventos.logoutExplicito'
         }
       },
+      // os totais também ignoram o que passou do prazo de retenção
+      { $match: { dataHora: { $gte: new Date(agora.getTime() - DIAS_RETENCAO * DIA) } } },
       {
         $facet: {
           lista: [
