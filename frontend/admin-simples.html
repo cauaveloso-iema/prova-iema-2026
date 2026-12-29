@@ -89,27 +89,27 @@
             </div>
 
             <nav>
-                <div class="nav-item" data-section="dashboard" onclick="adminSimples.mudarAba('dashboard')">
+                <div class="nav-item" data-section="dashboard" data-fixo="inicio" onclick="adminSimples.mudarAba('dashboard')">
                     <i class="fas fa-tachometer-alt"></i> Dashboard
-                </div>
-                <div class="nav-item" data-section="usuarios" onclick="adminSimples.mudarAba('usuarios')">
-                    <i class="fas fa-users"></i> Usuários
-                    <span class="notificacao-badge" id="menuNotificacaoBadge" style="display: none;">0</span>
-                </div>
-                <div class="nav-item" data-section="turmas" onclick="adminSimples.mudarAba('turmas')">
-                    <i class="fas fa-school"></i> Turmas
-                </div>
-                <div class="nav-item" data-section="provas" onclick="adminSimples.mudarAba('provas')">
-                    <i class="fas fa-file-alt"></i> Provas
-                </div>
-                <div class="nav-item" data-section="eixos" onclick="adminSimples.mudarAba('eixos')">
-                    <i class="fas fa-sitemap"></i> Eixos
                 </div>
                 <div class="nav-item" data-section="cursos" onclick="adminSimples.mudarAba('cursos')">
                     <i class="fas fa-graduation-cap"></i> Cursos
                 </div>
+                <div class="nav-item" data-section="eixos" onclick="adminSimples.mudarAba('eixos')">
+                    <i class="fas fa-sitemap"></i> Eixos
+                </div>
+                <div class="nav-item" data-section="provas" onclick="adminSimples.mudarAba('provas')">
+                    <i class="fas fa-file-alt"></i> Provas
+                </div>
                 <div class="nav-item" data-section="resultados" onclick="adminSimples.mudarAba('resultados')">
                     <i class="fas fa-chart-bar"></i> Resultados
+                </div>
+                <div class="nav-item" data-section="turmas" onclick="adminSimples.mudarAba('turmas')">
+                    <i class="fas fa-school"></i> Turmas
+                </div>
+                <div class="nav-item" data-section="usuarios" onclick="adminSimples.mudarAba('usuarios')">
+                    <i class="fas fa-users"></i> Usuários
+                    <span class="notificacao-badge" id="menuNotificacaoBadge" style="display: none;">0</span>
                 </div>
 
                 <div class="nav-separator"></div>
@@ -124,6 +124,24 @@
                     <span>Baixar App</span>
                 </a>
             </nav>
+            <!-- Ordem alfabética automática. data-fixo="inicio" ou "fim" prende o item na ponta do grupo -->
+            <script>
+            (function (menu) {
+                const peso = el => ({ inicio: -1, fim: 1 })[el.dataset.fixo] || 0;
+                let grupo = [];
+                const ordenar = (proximo) => {
+                    grupo.sort((a, b) => peso(a) - peso(b) ||
+                            a.textContent.trim().localeCompare(b.textContent.trim(), 'pt-BR'))
+                        .forEach(item => menu.insertBefore(item, proximo));
+                    grupo = [];
+                };
+                Array.from(menu.children).forEach(el => {
+                    if (el.matches('.nav-item:not(.nav-action)')) grupo.push(el);
+                    else ordenar(el);
+                });
+                ordenar(null);
+            })(document.currentScript.previousElementSibling);
+            </script>
 
             <button class="btn-editar-perfil" onclick="window.location.href='editar-perfil.html'">
                 <i class="fas fa-user-edit"></i> Editar Perfil
