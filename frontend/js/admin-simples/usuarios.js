@@ -98,19 +98,24 @@ window.__adminSimplesMixins['usuarios'] = {
             });
 
             const precisaTurmas = !this._turmasCache;
+            // Se o dashboard acabou de ser carregado, usa os números dele em vez de pedir de novo
+            const painel = this._dashboardCache;
+            const statsDoPainel = painel && Date.now() - painel.ts < 60000 ? painel.stats : null;
             const precisaStats = !this._statsCache;
 
             const promises = [
                 fetch(`/api/admin/usuarios?${qsUsuarios}`, { headers: { 'Authorization': `Bearer ${token}` } })
             ];
             if (precisaTurmas) promises.push(fetch('/api/admin/usuarios/filtro-turmas', { headers: { 'Authorization': `Bearer ${token}` } }));
-            if (precisaStats)  promises.push(fetch('/api/admin/dashboard', { headers: { 'Authorization': `Bearer ${token}` } }));
+            if (precisaStats && !statsDoPainel) promises.push(fetch('/api/admin/dashboard', { headers: { 'Authorization': `Bearer ${token}` } }));
 
             const results = await Promise.all(promises);
             let idx = 0;
             const response = results[idx++];
             const turmasRes = precisaTurmas ? results[idx++] : null;
-            const statsRes  = precisaStats  ? results[idx++] : null;
+            const statsRes  = !precisaStats ? null
+                : statsDoPainel ? { json: async () => ({ success: true, data: statsDoPainel }) }
+                : results[idx++];
 
             if (!response.ok) throw new Error(`Erro HTTP: ${response.status}`);
             const data = await response.json();

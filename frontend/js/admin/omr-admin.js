@@ -24,7 +24,7 @@
         try {
             const token = localStorage.getItem('auth_token');
             
-            const response = await fetch('/api/admin/omr/imagens', {
+            const response = await fetch('/api/admin/omr/imagens?leve=1', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             
@@ -769,7 +769,7 @@
             
             gridHtml += `
                 <div class="imagem-card" data-id="${img.id}" onclick="admin.abrirModalOMR('${img.id}')">
-                    <img class="imagem-preview" src="${img.thumbnail || img.url}" alt="${img.nome}" 
+                    <img class="imagem-preview" ${img.url ? `src="${img.url}"` : `data-omr="${img.id}"`} alt="${img.nome}" 
                         onerror="this.src='data:image/svg+xml,%3Csvg xmlns=\\'http://www.w3.org/2000/svg\\' width=\\'100\\' height=\\'100\\' viewBox=\\'0 0 100 100\\'%3E%3Crect width=\\'100\\' height=\\'100\\' fill=\\'%23f3f4f6\\'/%3E%3Ctext x=\\'50\\' y=\\'50\\' text-anchor=\\'middle\\' dy=\\'.3em\\' fill=\\'%239ca3af\\'%3ESem imagem%3C/text%3E%3C/svg%3E'">
                     <div class="imagem-info">
                         <div class="imagem-nome" title="${img.nome}">${img.nome}</div>
@@ -817,7 +817,7 @@
             
             listHtml += `
                 <div class="list-item" onclick="admin.abrirModalOMR('${img.id}')">
-                    <img class="list-item-thumb" src="${img.thumbnail || img.url}" alt="${img.nome}"
+                    <img class="list-item-thumb" ${img.url ? `src="${img.url}"` : `data-omr="${img.id}"`} alt="${img.nome}"
                         onerror="this.src='data:image/svg+xml,%3Csvg xmlns=\\'http://www.w3.org/2000/svg\\' width=\\'60\\' height=\\'60\\' viewBox=\\'0 0 60 60\\'%3E%3Crect width=\\'60\\' height=\\'60\\' fill=\\'%23f3f4f6\\'/%3E%3C/svg%3E'">
                     <div class="list-item-info">
                         <div class="list-item-nome">${img.nome}</div>
@@ -841,10 +841,45 @@
         });
         
         if (listContainer) listContainer.innerHTML = listHtml;
+        this.carregarPreviasOMR();
         
         // Atualizar paginação e estatísticas
         this.atualizarPaginacaoOMR();
         this.atualizarEstatisticasOMR();
+    },
+
+    // ============ IMAGENS SOB DEMANDA ============
+    obterImagemOMR(imagem) {
+        if (imagem.url) return Promise.resolve(imagem.url);
+        if (!imagem._busca) {
+            imagem._busca = fetch(`/api/admin/omr/imagens/${encodeURIComponent(imagem.id)}`, {
+                headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` }
+            })
+                .then(r => r.json())
+                .then(data => {
+                    if (!data.success) throw new Error(data.error || 'Erro ao carregar imagem');
+                    imagem.url = data.url;
+                    return data.url;
+                })
+                .finally(() => { imagem._busca = null; });
+        }
+        return imagem._busca;
+    },
+
+    // Só busca a imagem quando a miniatura aparece na tela
+    carregarPreviasOMR() {
+        if (this.observadorOMR) this.observadorOMR.disconnect();
+        this.observadorOMR = new IntersectionObserver((entradas, observador) => {
+            entradas.filter(e => e.isIntersecting).forEach(({ target }) => {
+                observador.unobserve(target);
+                const imagem = this.omrImagens.find(i => i.id === target.dataset.omr);
+                if (!imagem) return;
+                this.obterImagemOMR(imagem)
+                    .then(url => { target.src = url; })
+                    .catch(() => target.dispatchEvent(new Event('error')));
+            });
+        });
+        document.querySelectorAll('img[data-omr]').forEach(img => this.observadorOMR.observe(img));
     },
 
     // ============ CONFIGURAR EVENTOS ============
@@ -1063,7 +1098,8 @@
             else badgeText = '📊 Com Resultado';
             
             modalTitulo.innerHTML = `${badgeText}: ${imagem.nome}`;
-            modalImg.src = imagem.url;
+            modalImg.removeAttribute('src');
+            modalImg.src = await this.obterImagemOMR(imagem);
             
             modalInfo.innerHTML = `
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
@@ -1112,7 +1148,7 @@
         
         try {
             const link = document.createElement('a');
-            link.href = imagem.url;
+            link.href = await this.obterImagemOMR(imagem);
             link.download = imagem.nome;
             document.body.appendChild(link);
             link.click();

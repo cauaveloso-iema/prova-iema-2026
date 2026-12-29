@@ -190,6 +190,14 @@ function formatarLabelAutomatico(nome) {
         .join(' ');
 }
 
+// Contagem pelos metadados da coleção (não percorre os documentos)
+function contarRapido(db, nome) {
+    const colecao = db.collection(nome);
+    return colecao.estimatedDocumentCount()
+        .catch(() => colecao.countDocuments())
+        .catch(() => 0);
+}
+
 // ============================================================================
 // HEALTH CHECK
 // ============================================================================
@@ -216,20 +224,19 @@ router.get('/modulos', async (req, res) => {
     try {
         const db = mongoose.connection.db;
 
-        // 1) coleções reais no MongoDB
-        const collectionsReais = await db.listCollections().toArray();
+        // 1 a 3) coleções reais, módulos e metas, em paralelo
+        const [collectionsReais, modulosDB, metasColecoes] = await Promise.all([
+            db.listCollections().toArray(),
+            ModuloMeta.find({ ativo: true }).sort({ ordem: 1, label: 1 }).lean(),
+            ColecaoMeta.find().lean()
+        ]);
         const nomesReais = collectionsReais
             .filter(c => !c.name.startsWith('system.'))
             .map(c => c.name);
-
-        // 2) módulos do banco
-        const modulosDB = await ModuloMeta.find({ ativo: true })
-            .sort({ ordem: 1, label: 1 })
-            .lean();
-
-        // 3) metas de coleções do banco
-        const metasColecoes = await ColecaoMeta.find().lean();
         const metasMap = new Map(metasColecoes.map(m => [m.colecao, m]));
+        const contagens = new Map(await Promise.all(
+            nomesReais.map(async nome => [nome, await contarRapido(db, nome)])
+        ));
 
         // 4) montar estrutura base
         const modulosPorKey = new Map();
@@ -254,8 +261,7 @@ router.get('/modulos', async (req, res) => {
             if (['modulometas', 'colecaometas'].includes(nomeCol.toLowerCase())) continue;
 
             const meta = metasMap.get(nomeCol);
-            let count = 0;
-            try { count = await db.collection(nomeCol).countDocuments(); } catch (e) {}
+            const count = contagens.get(nomeCol);
 
             const moduloDestino = meta?.moduloKey && modulosPorKey.has(meta.moduloKey)
                 ? meta.moduloKey
@@ -528,18 +534,17 @@ router.get('/colecoes', async (req, res) => {
         const db = mongoose.connection.db;
         const collections = await db.listCollections().toArray();
 
-        const estatisticas = [];
-        for (const col of collections) {
-            try {
-                const count = await db.collection(col.name).countDocuments();
-                const stats = await db.command({ collStats: col.name }).catch(() => null);
-                estatisticas.push({
-                    nome: col.name,
-                    totalRegistros: count,
-                    tamanho: stats ? (stats.size / 1024 / 1024).toFixed(2) + ' MB' : '0 MB'
-                });
-            } catch (e) {}
-        }
+        const estatisticas = await Promise.all(collections.map(async col => {
+            const [count, stats] = await Promise.all([
+                contarRapido(db, col.name),
+                db.command({ collStats: col.name }).catch(() => null)
+            ]);
+            return {
+                nome: col.name,
+                totalRegistros: count,
+                tamanho: stats ? (stats.size / 1024 / 1024).toFixed(2) + ' MB' : '0 MB'
+            };
+        }));
 
         estatisticas.sort((a, b) => a.nome.localeCompare(b.nome));
 
@@ -783,21 +788,18 @@ router.get('/estatisticas', async (req, res) => {
         const db = mongoose.connection.db;
         const collections = await db.listCollections().toArray();
 
-        let totalRegistros = 0;
-        const porColecao = [];
-
-        for (const col of collections) {
-            try {
-                const count = await db.collection(col.name).countDocuments();
-                const stats = await db.command({ collStats: col.name }).catch(() => null);
-                totalRegistros += count;
-                porColecao.push({
-                    nome: col.name,
-                    total: count,
-                    tamanho: stats ? (stats.size / 1024 / 1024).toFixed(2) : '0'
-                });
-            } catch (e) {}
-        }
+        const porColecao = await Promise.all(collections.map(async col => {
+            const [count, stats] = await Promise.all([
+                contarRapido(db, col.name),
+                db.command({ collStats: col.name }).catch(() => null)
+            ]);
+            return {
+                nome: col.name,
+                total: count,
+                tamanho: stats ? (stats.size / 1024 / 1024).toFixed(2) : '0'
+            };
+        }));
+        const totalRegistros = porColecao.reduce((soma, c) => soma + c.total, 0);
 
         let tamanhoBanco = '0 MB';
         try {

@@ -43,7 +43,7 @@ window.__adminSimplesMixins['notificacoes-massa'] = {
         let todosUsuarios = [];
         try {
             const token = localStorage.getItem('auth_token');
-            const response = await fetch('/api/admin/usuarios?limit=2000', {
+            const response = await fetch('/api/admin/usuarios?limit=2000&leve=1', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
 

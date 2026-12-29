@@ -2873,7 +2873,8 @@ window.__adminSimplesMixins['resultados'] = {
     },
 
     async rfPrepararDados(lista) {
-        const faltaProfessor = lista.some(r => !r.professorNome);
+        // só busca a lista de provas se a API não mandou professor em nenhum resultado
+        const faltaProfessor = !lista.some(r => r.professorNome);
         if (faltaProfessor) await this.rfCarregarProvas();
         this.rfAplicarEnriquecimento(lista);
     },

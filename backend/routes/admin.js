@@ -703,26 +703,26 @@ router.get('/dashboard', authenticateTokenLocal, isSuperAdmin, async (req, res) 
     });
 
     const trintaMinutosAtras = new Date(Date.now() - 30 * 60 * 1000);
-    stats.usuariosOnline = await User.countDocuments({
-      ativo: true,
-      $or: [
-        { lastActive: { $gte: trintaMinutosAtras } },
-        { lastLogin: { $gte: trintaMinutosAtras } },
-        { _id: req.userId }
-      ]
-    });
-
-    stats.usuariosComApp = await User.countDocuments({
-      ativo: true,
-      onesignalPlayerId: { $exists: true, $nin: [null, ''] }
-    });
-
     const quinzeMinAtras = new Date(Date.now() - 15 * 60 * 1000);
-    stats.usuariosOnlineApp = await User.countDocuments({
-      ativo: true,
-      onesignalPlayerId: { $exists: true, $nin: [null, ''] },
-      ultimaValidacaoPush: { $gte: quinzeMinAtras }
-    });
+    [stats.usuariosOnline, stats.usuariosComApp, stats.usuariosOnlineApp] = await Promise.all([
+      User.countDocuments({
+        ativo: true,
+        $or: [
+          { lastActive: { $gte: trintaMinutosAtras } },
+          { lastLogin: { $gte: trintaMinutosAtras } },
+          { _id: req.userId }
+        ]
+      }),
+      User.countDocuments({
+        ativo: true,
+        onesignalPlayerId: { $exists: true, $nin: [null, ''] }
+      }),
+      User.countDocuments({
+        ativo: true,
+        onesignalPlayerId: { $exists: true, $nin: [null, ''] },
+        ultimaValidacaoPush: { $gte: quinzeMinAtras }
+      })
+    ]);
 
     const [
       totalTurmas, turmasAtivas, totalProvas, totalQuestoes,
@@ -1486,10 +1486,13 @@ router.get('/usuarios', authenticateTokenLocal, isSuperAdmin, async (req, res) =
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
+    // leve=1: só o necessário para listas (sem foto e QR Code)
+    const campos = req.query.leve === '1' ? 'nome email matricula role turma ativo precisaAcessibilidade' : null;
+
     const [usuarios, total] = await Promise.all([
       User.find(query)
         // 🔥 ADICIONADO: fotoPerfil e fotoPerfilTipo
-        .select('nome email cpf telefone matricula role eixo curso turma ano departamento titulacao ativo forcePasswordChange precisaAcessibilidade condicaoAcessibilidade dataSolicitacaoAcessibilidade twoFactorEnabled telefoneVerificado createdAt updatedAt qrCodeUsuario qrCodeUsuarioGeradoEm qrCodeUsuarioTipo fotoPerfil fotoPerfilTipo')
+        .select(campos || 'nome email cpf telefone matricula role eixo curso turma ano departamento titulacao ativo forcePasswordChange precisaAcessibilidade condicaoAcessibilidade dataSolicitacaoAcessibilidade twoFactorEnabled telefoneVerificado createdAt updatedAt qrCodeUsuario qrCodeUsuarioGeradoEm qrCodeUsuarioTipo fotoPerfil fotoPerfilTipo')
         .sort({ nome: 1 })
         .skip(skip)
         .limit(parseInt(limit))
@@ -2508,6 +2511,17 @@ router.get('/turmas', authenticateTokenLocal, isSuperAdmin, async (req, res) => 
       .sort({ createdAt: -1 })
       .lean();
 
+    // Contagem pelo campo "turma" do aluno, para turmas com o array vazio
+    const porTurma = await User.aggregate([
+      { $match: { role: 'aluno', turma: { $nin: [null, ''] } } },
+      { $group: {
+        _id: '$turma',
+        total: { $sum: 1 },
+        acessibilidade: { $sum: { $cond: [{ $eq: ['$precisaAcessibilidade', true] }, 1, 0] } }
+      } }
+    ]);
+    const contagem = new Map(porTurma.map(t => [String(t._id).trim(), t]));
+
     const turmasComEstatisticas = turmas.map(turma => ({
       id: turma._id,
       nome: turma.nome,
@@ -2524,11 +2538,10 @@ router.get('/turmas', authenticateTokenLocal, isSuperAdmin, async (req, res) => 
         email: turma.professorId.email
       } : null,
       // 🔥 CONTAGEM DIRETA DO ARRAY
-      totalAlunos: Array.isArray(turma.alunos) ? turma.alunos.length : 0,
+      totalAlunos: turma.alunos?.length || contagem.get(String(turma.nome || '').trim())?.total || 0,
       totalProvas: Array.isArray(turma.provas) ? turma.provas.length : 0,
-      alunosComAcessibilidade: Array.isArray(turma.alunos) 
-        ? turma.alunos.filter(a => a && a.precisaAcessibilidade).length 
-        : 0,
+      alunosComAcessibilidade: turma.alunos?.filter(a => a && a.precisaAcessibilidade).length
+        || contagem.get(String(turma.nome || '').trim())?.acessibilidade || 0,
       alunos: turma.alunos?.map(a => ({
         id: a._id,
         nome: a.nome,
@@ -4077,17 +4090,18 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
   try {
     logger.info('📊 Admin buscando todos os resultados (incluindo notas manuais)');
 
-    const resultados = await Resultado.find()
-      .populate('userId', 'nome email matricula turma')
-      .populate('provaId', 'titulo')
-      .sort({ createdAt: -1 })
-      .lean();
-
-    const provasRealizadas = await ProvaRealizada.find()
-      .populate('alunoId', 'nome email matricula turma')
-      .populate('provaId', 'titulo')
-      .sort({ dataRealizacao: -1 })
-      .lean();
+    const [resultados, provasRealizadas] = await Promise.all([
+      Resultado.find()
+        .populate('userId', 'nome email matricula turma')
+        .populate('provaId', 'titulo')
+        .sort({ createdAt: -1 })
+        .lean(),
+      ProvaRealizada.find()
+        .populate('alunoId', 'nome email matricula turma')
+        .populate('provaId', 'titulo')
+        .sort({ dataRealizacao: -1 })
+        .lean()
+    ]);
 
     // 🆕 Questões das provas envolvidas (para montar as discursivas no detalhe)
     const provasQuestoesMap = new Map();
@@ -4099,7 +4113,9 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
       });
       if (Prova && idsProvas.size) {
         const provasQ = await Prova.find({ _id: { $in: [...idsProvas] } })
-          .select('questoes')
+          .select('questoes userId turmaId')
+          .populate('userId', 'nome')
+          .populate('turmaId', 'nome disciplina')
           .lean();
         provasQ.forEach(p => provasQuestoesMap.set(String(p._id), p));
       }
@@ -4115,6 +4131,9 @@ router.get('/todos-resultados', authenticateTokenLocal, isSuperAdmin, async (req
     const completarEntrada = (entrada, prova) => {
       const estrutura = resumoDaProva(prova);
       entrada.estruturaProva = estrutura;
+      entrada.professorId = prova?.userId?._id || '';
+      entrada.professorNome = prova?.userId?.nome || '';
+      entrada.disciplina = prova?.turmaId?.disciplina || '';
       entrada.resumoCorrecao = resumirCorrecao(entrada.resultadoDetalhado || [], estrutura);
       if (estrutura.totalQuestoes > 0 && !entrada.total) entrada.total = estrutura.totalQuestoes;
       return entrada;
@@ -6295,7 +6314,6 @@ router.post('/onesignal/solicitar-vinculo-massa', authenticateTokenLocal, isSupe
         success: true,
         message: 'Todos os dispositivos já estão vinculados',
         enviados: 0,
-        notificacoesInternas: 0,
         erros: 0,
         total: 0
       });
@@ -6343,59 +6361,10 @@ router.post('/onesignal/solicitar-vinculo-massa', authenticateTokenLocal, isSupe
       }
     }
 
-    let notificacoesInternasCriadas = 0;
-
-    try {
-      const usuariosParaNotificar = req.body?.avisar === false ? [] : await User.find({
-        ativo: true,
-        _id: { $ne: req.userId },
-        onesignalPlayerId: { $in: [null, ''] } // só quem não tem vínculo
-      }).select('_id nome role onesignalPlayerId');
-
-      for (const u of usuariosParaNotificar) {
-        try {
-          let linkEspecifico = u.onesignalPlayerId
-            ? `/vincular-dispositivo.html?playerId=${u.onesignalPlayerId}`
-            : `/vincular-dispositivo.html`;
-
-          const notificacao = new Notificacao({
-            usuarioId: u._id,
-            tipo: 'sistema',
-            titulo: '🔐 Vincular Dispositivo',
-            mensagem: u.onesignalPlayerId
-              ? 'Sua solicitação de vínculo está pronta. Clique aqui para confirmar.'
-              : 'Uma solicitação de vínculo foi enviada. Clique aqui para detectar seu dispositivo automaticamente.',
-            icone: '🔐',
-            cor: '#10b981',
-            link: linkEspecifico,
-            prioridade: 4,
-            dados: {
-              tipo: 'solicitacao_vinculo',
-              origem: 'admin_envio_massa',
-              enviadoPor: req.userId,
-              totalDispositivos: dispositivosOrfaos.length,
-              temPlayerId: !!u.onesignalPlayerId,
-              data: new Date().toISOString()
-            }
-          });
-
-          await notificacao.save();
-          notificacoesInternasCriadas++;
-
-        } catch (err) {
-          logger.warn(`   ⚠️ Erro ao notificar ${u.nome}:`, err.message);
-        }
-      }
-
-    } catch (notifErr) {
-      logger.error('❌ Erro ao criar notificações internas:', notifErr);
-    }
-
     res.json({
       success: true,
-      message: `Push enviado para ${enviados} dispositivo(s). Notificação interna criada para ${notificacoesInternasCriadas} usuários.`,
+      message: `Push enviado para ${enviados} dispositivo(s).`,
       enviados,
-      notificacoesInternas: notificacoesInternasCriadas,
       erros,
       total: dispositivosOrfaos.length
     });
@@ -6433,10 +6402,10 @@ router.get('/omr/imagens', authenticateTokenLocal, isSuperAdmin, async (req, res
       const tipo = determinarTipoImagem(file);
       const info = extrairInfoDoNome(file);
 
-      const imageBuffer = fs.readFileSync(filePath);
-      const base64Image = imageBuffer.toString('base64');
-      const mimeType = `image/${path.extname(file).substring(1)}`;
-      const dataUrl = `data:${mimeType};base64,${base64Image}`;
+      // leve=1: a lista vai sem as imagens; cada uma é pedida quando for exibida
+      const dataUrl = req.query.leve === '1'
+        ? ''
+        : `data:image/${path.extname(file).substring(1)};base64,${(await fs.promises.readFile(filePath)).toString('base64')}`;
 
       return {
         id: file,
@@ -6467,6 +6436,31 @@ router.get('/omr/imagens', authenticateTokenLocal, isSuperAdmin, async (req, res
   } catch (error) {
     logger.error('❌ Erro ao listar imagens OMR:', error);
     res.status(500).json({ success: false, error: 'Erro ao listar imagens: ' + error.message });
+  }
+});
+
+router.get('/omr/imagens/:nomeArquivo', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+  try {
+    const { nomeArquivo } = req.params;
+
+    if (nomeArquivo.includes('..') || nomeArquivo.includes('/') || nomeArquivo.includes('\\')) {
+      return res.status(400).json({ success: false, error: 'Nome de arquivo inválido' });
+    }
+
+    const extensao = path.extname(nomeArquivo).toLowerCase();
+    if (!['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'].includes(extensao)) {
+      return res.status(400).json({ success: false, error: 'Tipo de arquivo inválido' });
+    }
+
+    const conteudo = await fs.promises.readFile(path.join(OMR_DEBUG_FOLDER, nomeArquivo));
+    res.json({ success: true, url: `data:image/${extensao.substring(1)};base64,${conteudo.toString('base64')}` });
+
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      return res.status(404).json({ success: false, error: 'Arquivo não encontrado' });
+    }
+    logger.error('❌ Erro ao ler imagem OMR:', error);
+    res.status(500).json({ success: false, error: 'Erro ao ler imagem: ' + error.message });
   }
 });
 

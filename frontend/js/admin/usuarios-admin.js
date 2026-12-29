@@ -852,7 +852,7 @@
         try {
             const token = localStorage.getItem('auth_token');
             
-            const response = await fetch('/api/admin/usuarios?role=aluno&limit=2000', {
+            const response = await fetch('/api/admin/usuarios?role=aluno&limit=2000&leve=1', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             
@@ -897,7 +897,7 @@
         try {
             const token = localStorage.getItem('auth_token');
             
-            const response = await fetch('/api/admin/usuarios?role=aluno&limit=2000', {
+            const response = await fetch('/api/admin/usuarios?role=aluno&limit=2000&leve=1', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             
@@ -4149,7 +4149,7 @@
             const token = localStorage.getItem('auth_token');
             
             // Buscar todos os alunos
-            const response = await fetch('/api/admin/usuarios?role=aluno&limit=2000', {
+            const response = await fetch('/api/admin/usuarios?role=aluno&limit=2000&leve=1', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             
@@ -4227,7 +4227,7 @@
             const token = localStorage.getItem('auth_token');
             
             // Buscar TODOS os alunos e depois filtrar por turma
-            const response = await fetch('/api/admin/usuarios?role=aluno&limit=2000', {
+            const response = await fetch('/api/admin/usuarios?role=aluno&limit=2000&leve=1', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             
@@ -4884,7 +4884,7 @@
         // Verificar se a turma de destino já tem alunos (para não misturar turmas)
         let alunosNoDestino = 0;
         try {
-            const resposta = await fetch('/api/admin/usuarios?role=aluno&limit=2000', {
+            const resposta = await fetch('/api/admin/usuarios?role=aluno&limit=2000&leve=1', {
                 headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` }
             });
             const dados = await resposta.json();
@@ -6614,6 +6614,15 @@
         this._fotoParaUpload = null;
         this._removerFoto = false;
 
+        // Cursos e eixos são pedidos junto com o usuário, sem esperar um pelo outro
+        const buscarLista = (url) => fetch(url, {
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` }
+        }).then(r => r.json()).catch(error => {
+            console.error(`❌ Erro ao buscar ${url}:`, error);
+            return {};
+        });
+        const listas = Promise.all([buscarLista('/api/admin/cursos'), buscarLista('/api/admin/eixos')]);
+
         let usuario = null;
 
         if (usuarioId) {
@@ -6634,31 +6643,9 @@
             }
         }
 
-        // Buscar cursos do banco
-        let cursosDoBanco = [];
-        try {
-            const token = localStorage.getItem('auth_token');
-            const response = await fetch('/api/admin/cursos', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-            const data = await response.json();
-            if (data.success && data.cursos) cursosDoBanco = data.cursos;
-        } catch (error) {
-            console.error('❌ Erro ao buscar cursos:', error);
-        }
-
-        // Buscar eixos do banco
-        let eixosDoBanco = [];
-        try {
-            const token = localStorage.getItem('auth_token');
-            const response = await fetch('/api/admin/eixos', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-            const data = await response.json();
-            if (data.success && data.eixos) eixosDoBanco = data.eixos;
-        } catch (error) {
-            console.error('❌ Erro ao buscar eixos:', error);
-        }
+        const [dadosCursos, dadosEixos] = await listas;
+        const cursosDoBanco = (dadosCursos.success && dadosCursos.cursos) || [];
+        let eixosDoBanco = (dadosEixos.success && dadosEixos.eixos) || [];
 
         if (eixosDoBanco.length === 0) {
             eixosDoBanco = [

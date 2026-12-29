@@ -26,7 +26,7 @@ window.__adminSimplesMixins['turmas'] = {
 
             const [turmasRes, professoresRes, eixosRes] = await Promise.all([
                 fetch('/api/admin/turmas?limit=1000', { headers: { 'Authorization': `Bearer ${token}` } }),
-                fetch('/api/admin/usuarios?role=professor&limit=1000', { headers: { 'Authorization': `Bearer ${token}` } }),
+                fetch('/api/admin/usuarios?role=professor&limit=1000&leve=1', { headers: { 'Authorization': `Bearer ${token}` } }),
                 fetch('/api/admin/eixos', { headers: { 'Authorization': `Bearer ${token}` } })
             ]);
 
@@ -949,7 +949,7 @@ window.__adminSimplesMixins['turmas'] = {
             const token = localStorage.getItem('auth_token');
             const [eixosRes, professoresRes] = await Promise.all([
                 fetch('/api/admin/eixos', { headers: { 'Authorization': `Bearer ${token}` } }),
-                fetch('/api/admin/usuarios?role=professor&limit=1000&status=ativo', { headers: { 'Authorization': `Bearer ${token}` } })
+                fetch('/api/admin/usuarios?role=professor&limit=1000&leve=1&status=ativo', { headers: { 'Authorization': `Bearer ${token}` } })
             ]);
 
             const eixosData = await eixosRes.json();

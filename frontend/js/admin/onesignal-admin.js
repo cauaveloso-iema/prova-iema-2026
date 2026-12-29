@@ -775,11 +775,11 @@
         const ids = this.onesignalDispositivos.filter(d => d.status !== 'vinculado').map(d => d.playerId);
         if (!ids.length) return this.showToast('Todos os dispositivos já estão vinculados', 'success');
         if (this.enviandoOneSignal || !await this.confirmar('Pedir vínculo',
-            `Enviar a ${ids.length} dispositivo(s) sem vínculo uma notificação com o link? Os usuários ativos sem vínculo também receberão um aviso dentro do sistema.`)) return;
+            `Enviar a ${ids.length} dispositivo(s) sem vínculo uma notificação com o link?`)) return;
         this.closeModal();
         await this.enviarComProgressoOneSignal('Pedindo vínculo', ids, 3,
-            (playerIds, primeiro) => api('/api/admin/onesignal/solicitar-vinculo-massa', 'POST',
-                { playerIds, avisar: primeiro }));
+            playerIds => api('/api/admin/onesignal/solicitar-vinculo-massa', 'POST',
+                { playerIds }));
         await this.atualizarOneSignal();
     },
 

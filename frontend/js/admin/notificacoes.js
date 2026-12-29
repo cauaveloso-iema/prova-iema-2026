@@ -12,15 +12,6 @@
         try {
             const token = localStorage.getItem('auth_token');
 
-            const countResponse = await fetch('/api/notificacoes/nao-lidas/contador', {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-
-            if (countResponse.ok) {
-                const countData = await countResponse.json();
-                this.atualizarBadgesNotificacoes(countData.count || 0);
-            }
-
             const response = await fetch('/api/notificacoes?limite=20', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
@@ -29,6 +20,7 @@
 
             if (data.success) {
                 this.notificacoes = data.notificacoes || [];
+                this.atualizarBadgesNotificacoes(data.naoLidas || 0);
                 this.renderizarNotificacoes();
             }
         } catch (error) {

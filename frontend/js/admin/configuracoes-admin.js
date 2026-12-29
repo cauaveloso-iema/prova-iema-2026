@@ -24,6 +24,11 @@
         try {
             // Buscar configurações do backend
             const token = localStorage.getItem('auth_token');
+            // o valor do Face ID é pedido junto, sem esperar as demais configurações
+            const faceBusca = fetch('/api/admin/configuracoes/seguranca%2EexigirFaceIdProvas', {
+                headers: { 'Authorization': `Bearer ${token}` }
+            }).then(r => r.json()).catch(() => null);
+
             const response = await fetch('/api/admin/configuracoes', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
@@ -35,12 +40,9 @@
 
             // ===== 🔥 CORREÇÃO 1: CARREGAR O VALOR DO FACE ID DIRETAMENTE DO BANCO =====
             try {
-                const faceResponse = await fetch('/api/admin/configuracoes/seguranca%2EexigirFaceIdProvas', {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                });
-                const faceData = await faceResponse.json();
+                const faceData = await faceBusca;
                 
-                if (faceData.success && faceData.configuracao) {
+                if (faceData?.success && faceData.configuracao) {
                     if (!config.seguranca) {
                         config.seguranca = {};
                     }
@@ -2020,7 +2022,7 @@
     async carregarUsuariosParaNotificacao() {
         try {
             const token = localStorage.getItem('auth_token');
-            const response = await fetch('/api/admin/usuarios?limit=500', {
+            const response = await fetch('/api/admin/usuarios?limit=500&leve=1', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             

@@ -15,6 +15,19 @@ window.__adminSimplesMixins['dashboard'] = {
         // ============ CACHE ============
         const AGORA = Date.now();
         const TTL = 60 * 1000; // 60 segundos
+        // Depois de recarregar a página, recupera o último painel salvo nesta aba
+        if (!this._cacheRestaurado) {
+            this._cacheRestaurado = true;
+            try {
+                const salvo = JSON.parse(sessionStorage.getItem('dashboard_cache'));
+                if (salvo && salvo.sessao === localStorage.getItem('auth_token').slice(-16)) {
+                    this._dashboardCache = salvo.cache;
+                    this.eixos = salvo.cache.eixos;
+                    this.cursos = salvo.cache.cursos;
+                }
+            } catch (e) { /* sem cache salvo */ }
+        }
+
         // Mostra na hora o que já está em cache (mesmo vencido) e só depois atualiza
         if (!forcar && this._dashboardCache) {
             this._renderDashboard(this._dashboardCache.stats, this._dashboardCache.eixos, this._dashboardCache.cursos);
@@ -43,6 +56,13 @@ window.__adminSimplesMixins['dashboard'] = {
 
             // ============ SALVAR CACHE ============
             this._dashboardCache = { ts: AGORA, stats, eixos: this.eixos, cursos: this.cursos };
+
+            if (data.success) {
+                try {
+                    sessionStorage.setItem('dashboard_cache',
+                        JSON.stringify({ sessao: token.slice(-16), cache: this._dashboardCache }));
+                } catch (e) { /* sem espaço: segue só com o cache em memória */ }
+            }
 
             // ============ RENDERIZAR ============
             if (this.abaAtual !== 'dashboard') return; // a pessoa já mudou de aba

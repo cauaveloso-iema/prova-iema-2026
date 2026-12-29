@@ -122,8 +122,8 @@ class AdminSimples {
         setInterval(() => this.atualizarDataHora(), 1000);
 
         // Carrega só o dashboard na inicialização (não puxa usuários)
+        this.carregarFotoPerfilAdmin(); // em paralelo: não espera o dashboard
         await this.carregarDashboard();
-        await this.carregarFotoPerfilAdmin();
 
         // Notificações em background (não bloqueia)
         this.carregarNotificacoes();

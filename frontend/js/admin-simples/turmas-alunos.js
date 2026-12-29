@@ -12,7 +12,7 @@ window.__adminSimplesMixins['turmas-alunos'] = {
         try {
             this.showToast('👥 Carregando alunos...', 'info');
             const token = localStorage.getItem('auth_token');
-            const response = await fetch('/api/admin/usuarios?role=aluno&limit=2000', {
+            const response = await fetch('/api/admin/usuarios?role=aluno&limit=2000&leve=1', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             const data = await response.json();

@@ -31,18 +31,15 @@
 
             const token = localStorage.getItem('auth_token');
             
-            // 🔥 BUSCAR TURMAS, PROFESSORES, EIXOS E ALUNOS EM PARALELO
-            const [turmasRes, professoresRes, eixosRes, alunosRes] = await Promise.all([
+            // 🔥 BUSCAR TURMAS, PROFESSORES E EIXOS EM PARALELO
+            const [turmasRes, professoresRes, eixosRes] = await Promise.all([
                 fetch(`${this.apiBase}/turmas?search=${encodeURIComponent(search || '')}&eixo=${eixo}&limit=1000`, {
                     headers: { 'Authorization': `Bearer ${token}` }
                 }),
-                fetch(`${this.apiBase}/usuarios?role=professor&limit=1000`, {
+                fetch(`${this.apiBase}/usuarios?role=professor&limit=1000&leve=1`, {
                     headers: { 'Authorization': `Bearer ${token}` }
                 }),
                 fetch('/api/admin/eixos', {
-                    headers: { 'Authorization': `Bearer ${token}` }
-                }),
-                fetch(`${this.apiBase}/usuarios?role=aluno&limit=5000`, {
                     headers: { 'Authorization': `Bearer ${token}` }
                 })
             ]);
@@ -50,36 +47,10 @@
             const turmasData = await turmasRes.json();
             const professoresData = await professoresRes.json();
             const eixosData = await eixosRes.json();
-            const alunosData = await alunosRes.json();
 
             if (!turmasData.success) throw new Error(turmasData.error || 'Erro ao carregar turmas');
 
             let todasTurmas = turmasData.turmas || [];
-            
-            // 🔥 CALCULAR TOTAL DE ALUNOS POR TURMA (fallback — o backend já retorna, mas garante)
-            const todosAlunos = alunosData.success ? (alunosData.usuarios || []) : [];
-            const contagemPorTurma = {};
-            const acessibilidadePorTurma = {};
-            
-            todosAlunos.forEach(aluno => {
-                if (aluno.turma && String(aluno.turma).trim() !== '') {
-                    const nomeTurma = String(aluno.turma).trim();
-                    contagemPorTurma[nomeTurma] = (contagemPorTurma[nomeTurma] || 0) + 1;
-                    if (aluno.precisaAcessibilidade === true) {
-                        acessibilidadePorTurma[nomeTurma] = (acessibilidadePorTurma[nomeTurma] || 0) + 1;
-                    }
-                }
-            });
-            
-            // Enriquecer turmas com contagens calculadas
-            todasTurmas = todasTurmas.map(turma => {
-                const nomeTurma = String(turma.nome || '').trim();
-                return {
-                    ...turma,
-                    totalAlunos: turma.totalAlunos || contagemPorTurma[nomeTurma] || 0,
-                    alunosComAcessibilidade: turma.alunosComAcessibilidade || acessibilidadePorTurma[nomeTurma] || 0
-                };
-            });
             
             this.turmas = todasTurmas;
             
