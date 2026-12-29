@@ -29,6 +29,24 @@
         return false;
     }
 
+    // Informa ao servidor a versão em uso, para o painel acompanhar as atualizações
+    async function registrar(versao, clicou) {
+        try {
+            // O app grava o ID do aparelho logo após carregar a página
+            for (let i = 0; i < 8 && !localStorage.getItem('onesignal_player_id'); i++) {
+                await new Promise(r => setTimeout(r, 150));
+            }
+            const token = localStorage.getItem('auth_token');
+            await fetch('/api/app/versao/registro', {
+                method: 'POST', keepalive: true, signal: AbortSignal.timeout?.(4000),
+                headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+                body: JSON.stringify({ versao, clicou, playerId: localStorage.getItem('onesignal_player_id') })
+            });
+        } catch (error) {
+            console.warn('Não foi possível registrar a versão:', error.message);
+        }
+    }
+
     function mostrarAviso(app, instalada, continuar) {
         const fundo = document.createElement('div');
         fundo.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(10,14,36,.92);display:flex;align-items:center;justify-content:center;padding:20px;font-family:Inter,sans-serif';
@@ -45,7 +63,8 @@
         fundo.querySelector('[data-novidades]').textContent = app.novidades || '';
 
         // "#wa.me/" faz o app (inclusive o 2.0) abrir o link no navegador do celular
-        fundo.querySelector('[data-atualizar]').onclick = () => {
+        fundo.querySelector('[data-atualizar]').onclick = async () => {
+            await registrar(instalada, true);
             window.location.href = app.link.split('#')[0] + '#wa.me/';
         };
 
@@ -62,6 +81,7 @@
             const { app } = await resp.json();
             if (!app?.versao || !/^https:\/\//.test(app.link || '')) return;
             const instalada = await versaoInstalada();
+            await registrar(instalada, false);
             if (!menorQue(instalada, app.versao)) return;
             await new Promise(continuar => mostrarAviso(app, instalada, continuar));
         } catch (error) {

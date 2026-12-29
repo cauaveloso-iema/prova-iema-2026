@@ -18,8 +18,80 @@ const AppVersao = mongoose.models.AppVersao || mongoose.model('AppVersao', new m
     automatico: Boolean,
     ultimaVerificacao: Date,
     erro: String,
-    ultimoAviso: mongoose.Schema.Types.Mixed
+    ultimoAviso: mongoose.Schema.Types.Mixed,
+    historico: [mongoose.Schema.Types.Mixed]
 }, { timestamps: true }));
+
+// O que cada aparelho informou: versão em uso e toque em "Atualizar"
+const AppInstalacao = mongoose.models.AppInstalacao || mongoose.model('AppInstalacao', new mongoose.Schema({
+    _id: String,
+    playerId: String,
+    usuarioId: mongoose.Schema.Types.ObjectId,
+    versao: String,
+    vistoEm: Date,
+    cliqueVersao: String,
+    cliqueEm: Date
+}));
+
+async function registrar({ playerId, usuarioId, versao, clicou }) {
+    const chave = playerId || (usuarioId && `u:${usuarioId}`);
+    if (!chave) return;
+    const publicada = clicou ? (await obter())?.versao : null;
+    await AppInstalacao.updateOne({ _id: chave }, {
+        $set: {
+            versao, vistoEm: new Date(),
+            ...(playerId && { playerId }),
+            ...(usuarioId && { usuarioId }),
+            ...(publicada && { cliqueVersao: publicada, cliqueEm: new Date() })
+        }
+    }, { upsert: true });
+}
+
+let oneSignal = null;
+async function listarAndroid() {
+    oneSignal ||= new OneSignalAdminService();
+    const lista = await oneSignal.listarTodos();
+    if (!lista.success) throw new Error(JSON.stringify(lista.error));
+    return lista.players.filter(p => p.device_type === 1 && !p.invalid_identifier);
+}
+
+// Situação de cada aparelho Android em relação à versão publicada
+async function listarAparelhos() {
+    const [app, players] = await Promise.all([obter(), listarAndroid()]);
+    const ids = players.map(p => p.id);
+    const User = mongoose.model('User');
+    const vinculados = await User.find({ onesignalPlayerId: { $in: ids } }).select('nome email role onesignalPlayerId').lean();
+    const registros = await AppInstalacao.find({
+        $or: [{ playerId: { $in: ids } }, { usuarioId: { $in: vinculados.map(u => u._id) } }]
+    }).sort({ vistoEm: -1 }).lean();
+
+    return players.map(p => {
+        const u = vinculados.find(x => x.onesignalPlayerId === p.id);
+        const r = registros.find(x => x.playerId === p.id)
+            || (u && registros.find(x => !x.playerId && String(x.usuarioId) === String(u._id)));
+        let situacao = 'sem_registro';
+        if (r?.versao && app?.versao) {
+            if (!maiorQue(app.versao, r.versao)) situacao = 'atualizado';
+            else situacao = r.cliqueVersao === app.versao ? 'clicou' : 'desatualizado';
+        }
+        return {
+            playerId: p.id, situacao,
+            nome: u?.nome || null, email: u?.email || null, perfil: u?.role || null,
+            modelo: p.device_model || '', android: p.device_os || '',
+            ultimaAtividade: p.last_active ? new Date(p.last_active * 1000) : null,
+            versao: r?.versao || null, vistoEm: r?.vistoEm || null,
+            cliqueEm: r && r.cliqueVersao === app?.versao ? r.cliqueEm : null
+        };
+    });
+}
+
+async function lembrarPendentes() {
+    const app = await obter();
+    if (!app?.versao) throw new Error('Nenhuma versão publicada');
+    const pendentes = (await listarAparelhos()).filter(a => a.situacao !== 'atualizado').map(a => a.playerId);
+    if (!pendentes.length) throw new Error('Todos os aparelhos já estão atualizados');
+    return avisarUsuarios(app.versao, 'lembrete', pendentes);
+}
 
 const obter = () => AppVersao.findById('android').lean();
 
@@ -32,14 +104,12 @@ function maiorQue(a, b) {
 }
 
 // Notificação interna e push para quem tem o app Android
-async function avisarUsuarios(versao) {
-    const resultado = { versao, em: new Date(), aparelhos: 0, internas: 0, push: 0, erros: [] };
+async function avisarUsuarios(versao, origem, somente) {
+    const resultado = { versao, origem, em: new Date(), aparelhos: 0, internas: 0, push: 0, erros: [] };
     const titulo = '📲 Atualização disponível';
     const mensagem = `A versão ${versao} do app EducaPleno já está disponível. Abra o app para atualizar.`;
     try {
-        const lista = await new OneSignalAdminService().listarTodos();
-        if (!lista.success) throw new Error(JSON.stringify(lista.error));
-        const ids = lista.players.filter(p => p.device_type === 1 && !p.invalid_identifier).map(p => p.id);
+        const ids = somente || (await listarAndroid()).map(p => p.id);
         resultado.aparelhos = ids.length;
 
         try {
@@ -76,7 +146,10 @@ async function avisarUsuarios(versao) {
     }
     logger.info(`📲 Aviso da versão ${versao}: ${resultado.internas} internas, ${resultado.push} push`);
     if (resultado.erros.length) logger.warn(`⚠️ Aviso de atualização: ${resultado.erros.join(' | ')}`);
-    await AppVersao.updateOne({ _id: 'android' }, { $set: { ultimoAviso: resultado } });
+    await AppVersao.updateOne({ _id: 'android' }, {
+        $set: { ultimoAviso: resultado },
+        $push: { historico: { $each: [resultado], $slice: -20 } }
+    });
     return resultado;
 }
 
@@ -104,7 +177,7 @@ async function executarVerificacao(forcar) {
         );
         if (!troca.modifiedCount) return { mensagem: 'Versão já publicada' };
         logger.info(`📲 Nova versão detectada no Drive: ${apk.versao}`);
-        const aviso = await avisarUsuarios(apk.versao);
+        const aviso = await avisarUsuarios(apk.versao, 'automatico');
         return { mensagem: `Versão ${apk.versao} publicada e usuários avisados`, aviso };
     } catch (e) {
         logger.warn(`⚠️ Verificação do APK: ${e.message}`);
@@ -127,8 +200,8 @@ async function publicar({ versao, link, novidades, obrigatoria, automatico, avis
             ultimaVerificacao: null, erro: ''
         }
     }, { upsert: true });
-    const aviso = avisar && versao ? await avisarUsuarios(versao) : null;
+    const aviso = avisar && versao ? await avisarUsuarios(versao, 'manual') : null;
     return { anterior: anterior?.versao, aviso };
 }
 
-module.exports = { obter, publicar, verificar };
+module.exports = { obter, publicar, verificar, registrar, listarAparelhos, lembrarPendentes };

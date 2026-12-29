@@ -39,6 +39,23 @@ router.get('/', tratar(async () => {
 
 router.get('/admin', somenteAdmin, tratar(async () => ({ app: await servico.obter() })));
 
+// Público: o app informa a versão em uso (o token, se houver, identifica o usuário)
+router.post('/registro', tratar(async req => {
+    const versao = String(req.body.versao || '');
+    const playerId = /^[0-9a-f-]{36}$/i.test(req.body.playerId) ? req.body.playerId : null;
+    if (!/^\d+(\.\d+){0,3}$/.test(versao)) throw invalido('Versão inválida');
+    let usuarioId = null;
+    try {
+        usuarioId = jwt.verify(req.headers.authorization?.split(' ')[1], process.env.JWT_SECRET).id;
+    } catch { /* sem login */ }
+    await servico.registrar({ playerId, usuarioId, versao, clicou: req.body.clicou === true });
+    return {};
+}));
+
+router.get('/admin/aparelhos', somenteAdmin, tratar(async () => ({ aparelhos: await servico.listarAparelhos() })));
+
+router.post('/lembrar', somenteAdmin, tratar(async () => ({ aviso: await servico.lembrarPendentes() })));
+
 router.post('/verificar', somenteAdmin, tratar(async () => ({ resultado: await servico.verificar(true) })));
 
 router.put('/', somenteAdmin, tratar(async req => {
