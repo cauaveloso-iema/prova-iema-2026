@@ -1322,41 +1322,134 @@
         // CÓDIGO DE CONFIRMAÇÃO (PROFESSOR)
         // ============================================================
         function abrirVerificacaoEmail(email, aviso) {
-            const caixa = document.createElement('div');
-            caixa.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
-            caixa.innerHTML = `
-                <div style="background:#fff;color:#111;border-radius:16px;padding:24px;max-width:360px;width:100%;text-align:center">
-                    <h3>Confirme seu e-mail</h3>
-                    <p class="msg" style="margin:12px 0"></p>
-                    <input inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"
-                           style="font-size:28px;letter-spacing:8px;text-align:center;width:100%;padding:8px">
-                    <button type="button" class="confirmar" style="width:100%;margin-top:12px;padding:12px;background:#1e3a8a;color:#fff;border:0;border-radius:8px">Confirmar</button>
-                    <button type="button" class="reenviar" style="margin-top:12px;background:none;border:0;color:#1e3a8a;text-decoration:underline">Reenviar código</button>
+            const tela = document.createElement('div');
+            tela.className = 'ver-fundo';
+            tela.innerHTML = `
+                <div class="ver-caixa" role="dialog" aria-modal="true" aria-labelledby="verTitulo">
+                    <div class="ver-icone"><i class="fas fa-envelope-open-text"></i></div>
+                    <h2 id="verTitulo">Confira seu e-mail</h2>
+                    <p class="ver-texto">Digite o código de 6 números enviado para<br><strong class="ver-email"></strong></p>
+                    <label class="ver-codigo">
+                        <input inputmode="numeric" maxlength="6" autocomplete="one-time-code" aria-label="Código de 6 números">
+                        <span></span><span></span><span></span><span></span><span></span><span></span>
+                    </label>
+                    <p class="ver-msg" role="status"></p>
+                    <button type="button" class="ver-botao confirmar" disabled>Confirmar e-mail</button>
+                    <p class="ver-dica">Não chegou? Olhe a caixa de spam.</p>
+                    <button type="button" class="ver-link reenviar">Reenviar código</button>
                 </div>`;
-            document.body.appendChild(caixa);
-            const msg = caixa.querySelector('.msg');
-            msg.textContent = aviso + ' (' + email + ')';
+            document.body.appendChild(tela);
 
-            const enviar = async (rota, corpo) => {
+            const el = seletor => tela.querySelector(seletor);
+            const input = el('input'), casas = [...tela.querySelectorAll('.ver-codigo span')];
+            const msg = el('.ver-msg'), confirmar = el('.confirmar'), reenviar = el('.reenviar');
+            let enviando = false;
+            el('.ver-email').textContent = email;
+
+            const avisar = (texto, tipo = '') => {
+                msg.textContent = texto || '';
+                msg.className = 'ver-msg ' + tipo;
+                el('.ver-codigo').classList.toggle('erro', tipo === 'erro');
+            };
+
+            const desenhar = () => {
+                input.value = input.value.replace(/\D/g, '').slice(0, 6);
+                casas.forEach((casa, i) => {
+                    casa.textContent = input.value[i] || '';
+                    casa.classList.toggle('atual', i === Math.min(input.value.length, 5));
+                });
+                confirmar.disabled = enviando || input.value.length !== 6;
+            };
+
+            const chamar = async (rota, corpo) => {
                 try {
                     const r = await fetch(`${API_BASE_URL}/auth/${rota}`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(corpo)
                     });
-                    const d = await r.json();
-                    msg.textContent = d.message || d.error;
-                    return d.success;
+                    return await r.json();
                 } catch (e) {
-                    msg.textContent = 'Erro de conexão. Tente novamente.';
-                    return false;
+                    return { success: false, error: 'Sem conexão. Tente novamente.' };
                 }
             };
-            caixa.querySelector('.confirmar').onclick = async () => {
-                const ok = await enviar('verificar-email', { email, codigo: caixa.querySelector('input').value });
-                if (ok) setTimeout(() => window.location.href = 'login.html', 4000);
+
+            // Espera de 60s entre um envio e outro
+            const contar = (segundos = 60) => {
+                reenviar.disabled = true;
+                const passo = () => {
+                    if (segundos <= 0) {
+                        reenviar.disabled = false;
+                        reenviar.textContent = 'Reenviar código';
+                        return;
+                    }
+                    reenviar.textContent = `Reenviar código em ${segundos--}s`;
+                    setTimeout(passo, 1000);
+                };
+                passo();
             };
-            caixa.querySelector('.reenviar').onclick = () => enviar('reenviar-codigo', { email });
+
+            const validar = async () => {
+                if (enviando || input.value.length !== 6) return;
+                enviando = true;
+                input.readOnly = true;
+                confirmar.disabled = true;
+                confirmar.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Confirmando...';
+                avisar('');
+                const d = await chamar('verificar-email', { email, codigo: input.value });
+                if (d.success) return mostrarCadastroConcluido(tela, d.message);
+                enviando = false;
+                input.readOnly = false;
+                confirmar.textContent = 'Confirmar e-mail';
+                avisar(d.error || d.message || 'Código inválido', 'erro');
+                input.value = '';
+                desenhar();
+                input.focus();
+            };
+
+            input.oninput = () => {
+                avisar('');
+                desenhar();
+                if (input.value.length === 6) validar();
+            };
+            confirmar.onclick = validar;
+            reenviar.onclick = async () => {
+                reenviar.disabled = true;
+                reenviar.textContent = 'Enviando...';
+                const d = await chamar('reenviar-codigo', { email });
+                if (d.success) {
+                    avisar(d.message || 'Novo código enviado', 'ok');
+                    contar();
+                } else {
+                    avisar(d.error || d.message || 'Não foi possível reenviar', 'erro');
+                    reenviar.disabled = false;
+                    reenviar.textContent = 'Reenviar código';
+                }
+                input.focus();
+            };
+
+            desenhar();
+            contar();
+            input.focus();
+        }
+
+        function mostrarCadastroConcluido(tela, mensagem) {
+            const professor = selectedRole === 'professor';
+            const caixa = tela.querySelector('.ver-caixa');
+            caixa.innerHTML = `
+                <div class="ver-icone sucesso"><i class="fas fa-check"></i></div>
+                <h2 id="verTitulo">${professor ? 'Cadastro enviado para análise' : 'E-mail confirmado'}</h2>
+                <p class="ver-texto"></p>
+                <ol class="ver-passos">
+                    <li class="feito"><i class="fas fa-check"></i> Dados enviados</li>
+                    <li class="feito"><i class="fas fa-check"></i> E-mail confirmado</li>
+                    ${professor ? '<li class="espera"><i class="fas fa-clock"></i> Aprovação da administração</li>' : ''}
+                </ol>
+                <a class="ver-botao" href="login.html">Ir para o login</a>`;
+            caixa.querySelector('.ver-texto').textContent = professor
+                ? 'Você poderá entrar depois que a administração aprovar seu cadastro.'
+                : (mensagem || 'Sua conta está pronta. Faça login para continuar.');
+            caixa.querySelector('.ver-botao').focus();
         }
 
         // ============================================================

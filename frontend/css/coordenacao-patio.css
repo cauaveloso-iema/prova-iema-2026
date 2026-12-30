@@ -921,3 +921,6 @@ body {
 .arm-grafico { position: relative; height: 260px; }
 .arm-pendentes { max-height: 260px; overflow-y: auto; }
 .arm-pendentes > div { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid #e2e8f0; }
+.arm button:disabled { opacity: .65; cursor: wait; }
+.arm-chave { margin-top: 12px; }
+.arm-chave > div { margin-bottom: 8px; color: #b45309; font-weight: 600; }

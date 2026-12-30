@@ -6,6 +6,7 @@
 //   - POST   /api/armarios/sessao
 //   - POST   /api/armarios
 //   - PUT    /api/armarios/:id
+//   - POST   /api/armarios/:id/chave   (chave perdida: entrega de nova)
 //   - DELETE /api/armarios/:id
 // ============================================================================
 
@@ -188,6 +189,24 @@ router.put('/:id', protegido, async (req, res) => {
 
     atual.set(novo);
     await atual.save();
+    res.json({ success: true });
+  } catch (error) {
+    responderErro(res, error);
+  }
+});
+
+// Chave perdida: registra a entrega de uma nova.
+// A condição na busca ignora um segundo envio feito em menos de 1 minuto.
+router.post('/:id/chave', protegido, async (req, res) => {
+  try {
+    const registro = await Armario.findOneAndUpdate(
+      { _id: req.params.id, 'trocasChave.data': { $not: { $gt: new Date(Date.now() - 60 * 1000) } } },
+      { $push: { trocasChave: { data: new Date(), registradoPor: req.userNome } } },
+      { new: true }
+    );
+    if (!registro) {
+      return res.status(409).json({ success: false, error: 'Chave nova já registrada há instantes, ou o registro não existe mais' });
+    }
     res.json({ success: true });
   } catch (error) {
     responderErro(res, error);

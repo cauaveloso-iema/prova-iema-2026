@@ -701,3 +701,31 @@ small {
         width: 14px;
     }
 }
+
+/* ============================================================
+   VERIFICAÇÃO DE E-MAIL E CADASTRO CONCLUÍDO
+   ============================================================ */
+.ver-fundo { position: fixed; inset: 0; z-index: 99999; display: flex; padding: 16px; overflow-y: auto; background: rgba(15, 23, 42, .6); }
+.ver-caixa { margin: auto; width: 100%; max-width: 420px; padding: 32px 24px 24px; border-radius: var(--radius-lg); background: var(--white); text-align: center; animation: fadeInStep .3s ease; }
+.ver-caixa h2 { font-size: 21px; color: var(--gray-900); margin-bottom: 8px; }
+.ver-texto { font-size: 14px; line-height: 1.6; color: var(--gray-500); overflow-wrap: anywhere; }
+.ver-texto strong { color: var(--gray-800); }
+.ver-icone { display: grid; place-items: center; width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 50%; background: var(--primary-light); color: var(--primary); font-size: 26px; }
+.ver-icone.sucesso { background: #dcfce7; color: var(--success); }
+.ver-codigo { position: relative; display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 20px; }
+.ver-codigo input { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: 16px; }
+.ver-codigo span { display: grid; place-items: center; height: 54px; border: 2px solid var(--gray-200); border-radius: 10px; background: var(--gray-50); font-size: 24px; font-weight: 700; color: var(--gray-900); }
+.ver-codigo:focus-within span.atual { border-color: var(--primary); background: var(--white); box-shadow: 0 0 0 4px rgba(37, 99, 235, .12); }
+.ver-codigo.erro span { border-color: #fca5a5; background: #fef2f2; }
+.ver-msg { min-height: 20px; margin: 10px 0; font-size: 13px; color: var(--gray-500); }
+.ver-msg.erro { color: #dc2626; }
+.ver-msg.ok { color: #15803d; }
+.ver-botao { display: block; width: 100%; padding: 13px; border: 0; border-radius: var(--radius); background: var(--primary); color: var(--white); font: 600 15px 'Inter', sans-serif; text-decoration: none; cursor: pointer; }
+.ver-botao:disabled { opacity: .5; cursor: not-allowed; }
+.ver-dica { margin-top: 16px; font-size: 13px; color: var(--gray-500); }
+.ver-link { margin-top: 4px; padding: 6px; border: 0; background: none; color: var(--primary); font: 600 13px 'Inter', sans-serif; cursor: pointer; }
+.ver-link:disabled { color: var(--gray-400); cursor: default; }
+.ver-passos { list-style: none; margin: 20px 0; text-align: left; font-size: 14px; color: var(--gray-700); }
+.ver-passos li { display: flex; align-items: center; gap: 12px; padding: 10px 14px; margin-top: 8px; border-radius: 10px; background: var(--gray-50); }
+.ver-passos .feito i { color: var(--success); }
+.ver-passos .espera { background: #fef3c7; color: #92400e; font-weight: 600; }

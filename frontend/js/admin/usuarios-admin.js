@@ -8015,11 +8015,75 @@ window.atualizarContadorPendentes = async function () {
             selo.title = `${total} cadastro(s) aguardando aprovação`;
             selo.style.display = total ? 'inline-block' : 'none';
         });
+        mostrarAvisoPendentes(total);
     } catch (e) {
         console.warn('Contador de pendentes indisponível:', e.message);
     }
 };
-document.addEventListener('DOMContentLoaded', () => {
-    window.atualizarContadorPendentes();
-    setInterval(window.atualizarContadorPendentes, 60000);
-});
+// Aviso na tela: "Há X cadastros para verificar"
+function mostrarAvisoPendentes(total) {
+    document.title = (total ? `(${total}) ` : '') + document.title.replace(/^\(\d+\) /, '');
+
+    let aviso = document.getElementById('avisoPendentes');
+    // "Depois" esconde o aviso até chegar um cadastro novo
+    let adiado = Number(sessionStorage.getItem('pendentes_adiados') || 0);
+    if (total < adiado) {
+        adiado = total;
+        sessionStorage.setItem('pendentes_adiados', total);
+    }
+    if (total <= adiado) {
+        aviso?.remove();
+        return;
+    }
+
+    if (!aviso) {
+        aviso = document.createElement('div');
+        aviso.id = 'avisoPendentes';
+        aviso.setAttribute('role', 'alert');
+        aviso.style.cssText = 'position:fixed;right:16px;bottom:calc(84px + env(safe-area-inset-bottom, 0px));z-index:9000;width:min(340px, calc(100vw - 32px));background:#fff;color:#1e293b;border:1px solid #fde68a;border-left:5px solid #f59e0b;border-radius:12px;padding:14px 16px;box-shadow:0 12px 32px rgba(15,23,42,.22)';
+        aviso.innerHTML = `
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <i class="fas fa-user-clock" style="font-size:22px;color:#d97706;margin-top:2px"></i>
+                <div><strong class="texto"></strong><div style="font-size:13px;color:#64748b;margin-top:2px">Aguardando sua aprovação.</div></div>
+            </div>
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                <button type="button" class="depois" style="border:0;background:#f1f5f9;color:#334155;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer">Depois</button>
+                <button type="button" class="verificar" style="border:0;background:#1e3a8a;color:#fff;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer">Verificar agora</button>
+            </div>`;
+        document.body.appendChild(aviso);
+    }
+
+    aviso.querySelector('.texto').textContent = total === 1
+        ? 'Há 1 cadastro de professor para verificar'
+        : `Há ${total} cadastros de professor para verificar`;
+    aviso.querySelector('.depois').onclick = () => {
+        sessionStorage.setItem('pendentes_adiados', total);
+        aviso.remove();
+    };
+    aviso.querySelector('.verificar').onclick = () => {
+        aviso.remove();
+        abrirCadastrosPendentes();
+    };
+}
+
+// Abre a tela de Usuários já filtrada em "Aguardando aprovação"
+function abrirCadastrosPendentes() {
+    const admin = window.admin;
+    if (!admin) return;
+    admin.filtros = admin.filtros || {};
+    admin.filtros.usuarios = { role: 'todos', search: '', status: 'pendente', turma: 'todas', page: 1, limit: 10 };
+    const link = document.querySelector('.nav-link[data-section="usuarios"], .bottom-nav-item[data-section="usuarios"]');
+    if (link && admin.currentSection !== 'usuarios') link.click();
+    else admin.loadUsuarios();
+}
+
+// Funciona também se este arquivo for carregado depois da página pronta
+(function iniciarContadorPendentes() {
+    const iniciar = () => {
+        window.atualizarContadorPendentes();
+        setInterval(window.atualizarContadorPendentes, 60000);
+        document.addEventListener('visibilitychange', () => window.atualizarContadorPendentes());
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar);
+    else iniciar();
+})();

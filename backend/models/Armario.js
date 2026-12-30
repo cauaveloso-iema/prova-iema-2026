@@ -9,7 +9,9 @@ const ArmarioSchema = new mongoose.Schema({
   turma: String,
   observacoes: { type: String, default: '' },
   assinatura: { type: String, default: '' },
-  registradoPor: String
+  registradoPor: String,
+  // Uma entrada para cada chave nova entregue por perda
+  trocasChave: [{ data: { type: Date, default: Date.now }, registradoPor: String }]
 }, { timestamps: true });
 
 module.exports = mongoose.models.Armario || mongoose.model('Armario', ArmarioSchema);

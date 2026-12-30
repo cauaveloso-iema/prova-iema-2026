@@ -6,7 +6,10 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const esperar = ms => new Promise(ok => setTimeout(ok, ms));
 const dataBR = d => d ? new Date(d).toLocaleDateString('pt-BR') : '-';
 let alunos = [], regs = [], aluno = null, editando = null;
-let tela = 'patio', modo = 'auto', scanner = null, lendo = false;
+let tela = 'patio', modo = 'auto', scanner = null, lendo = false, salvando = false;
+const SPINNER = '<i class="fas fa-spinner fa-spin"></i>';
+const trocas = r => r?.trocasChave || [];
+const datasTrocas = r => trocas(r).map(t => dataBR(t.data)).join(', ');
 
 async function api(rota = '', method = 'GET', body) {
   const r = await fetch('/api/armarios' + rota, { method, body: body && JSON.stringify(body),
@@ -101,6 +104,7 @@ function limparAssinaturaArm() {
 function limparAluno() {
   aluno = null;
   $('dados').hidden = true;
+  $('campoChave').hidden = true;
   $('numero').value = $('obs').value = '';
   limparAssinaturaArm();
 }
@@ -136,6 +140,7 @@ async function selecionar(id, registro) {
     $('obs').value = existente.observacoes || '';
     if (!registro) notificar(`Este aluno já está com o armário ${existente.numero}`);
   }
+  mostrarChave(existente);
   $('dados').hidden = false;
   $('dados').scrollIntoView({ behavior: 'smooth' });
 }
@@ -173,21 +178,49 @@ async function colherAssinatura() {
 }
 
 async function salvar() {
+  if (salvando) return; // ignora cliques repetidos
   const numero = $('numero').value.trim();
   if (!aluno || !numero) return notificar('Informe o número do armário');
-  $('salvar').disabled = true;
+  const botoes = ['salvar', 'cancelar', 'assinarBtn', 'chave'].map($);
+  salvando = true;
+  botoes.forEach(b => b.disabled = true);
+  $('salvar').innerHTML = SPINNER + (editando ? ' Salvando...' : ' Registrando...');
   try {
-    await api(editando ? '/' + editando : '', editando ? 'PUT' : 'POST',
-      { alunoId: aluno._id, numero, observacoes: $('obs').value, assinatura: sessao.assinaturaCapturada || '' });
-    const id = aluno._id, curso = aluno.curso;
+    const mensagem = editando ? 'Alterações salvas' : 'Armário registrado com sucesso';
+    // tempo mínimo para o giro ser visto mesmo com internet rápida
+    await Promise.all([api(editando ? '/' + editando : '', editando ? 'PUT' : 'POST',
+      { alunoId: aluno._id, numero, observacoes: $('obs').value, assinatura: sessao.assinaturaCapturada || '' }), esperar(800)]);
     await carregar();
-    const salvo = regs.find(r => r.alunoId === id);
     limpar(); setModoArm(modo);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    notificar('Armário registrado com sucesso');
-    if (salvo && await confirm('Registro salvo. Deseja imprimir agora?')) await imprimirArmario(salvo, curso);
+    notificar(mensagem);
   } catch (e) { notificar(e.message); }
-  finally { $('salvar').disabled = false; }
+  finally {
+    salvando = false;
+    botoes.forEach(b => b.disabled = false);
+    $('salvar').textContent = editando ? 'Salvar alterações' : 'Registrar armário';
+  }
+}
+
+// ---------- Chave perdida ----------
+function mostrarChave(r) {
+  $('campoChave').hidden = !r;
+  $('chaves').textContent = trocas(r).length ? `Chaves novas entregues: ${trocas(r).length} (${datasTrocas(r)})` : '';
+}
+
+async function trocarChave(r, botao) {
+  if (botao.disabled) return;
+  const conteudo = botao.innerHTML;
+  botao.disabled = true;
+  try {
+    if (!await confirm(`${r.alunoNome} perdeu a chave do armário ${r.numero}? Confirme para registrar a entrega de uma chave nova.`)) return;
+    botao.innerHTML = SPINNER;
+    await api(`/${r._id}/chave`, 'POST');
+    await carregar();
+    if (editando === r._id) mostrarChave(regs.find(x => x._id === r._id));
+    notificar(`Chave nova registrada para o armário ${r.numero}`);
+  } catch (e) { notificar(e.message); }
+  finally { botao.innerHTML = conteudo; botao.disabled = false; }
 }
 
 // ---------- Dashboard e registros ----------
@@ -235,8 +268,8 @@ function desenharPainel() {
 
 function desenhar() {
   const f = $('filtro').value.toLowerCase();
-  $('tabela').innerHTML = `<table><tr><th>Data</th><th>Armário</th><th>Estudante</th><th>Turma</th><th>Assinado</th><th>Ações</th></tr>${regs.filter(r => `${r.numero} ${r.alunoNome} ${r.turma}`.toLowerCase().includes(f))
-    .map(r => `<tr><td>${dataBR(r.createdAt)}</td><td>${esc(r.numero)}</td><td>${esc(r.alunoNome)}</td><td>${esc(r.turma)}</td><td>${r.assinatura ? '✅' : '⏳'}</td><td>${[['ver', 'fa-print', 'Imprimir'], ['editar', 'fa-edit', 'Editar'], ['excluir', 'fa-trash', 'Excluir']].map(([k, i, n]) => `<button type="button" data-a="${k}" data-id="${r._id}" title="${n}"><i class="fas ${i}"></i></button>`).join(' ')}</td></tr>`).join('')}</table>`;
+  $('tabela').innerHTML = `<table><tr><th>Data</th><th>Armário</th><th>Estudante</th><th>Turma</th><th>Assinado</th><th>Chaves novas</th><th>Ações</th></tr>${regs.filter(r => `${r.numero} ${r.alunoNome} ${r.turma}`.toLowerCase().includes(f))
+    .map(r => `<tr><td>${dataBR(r.createdAt)}</td><td>${esc(r.numero)}</td><td>${esc(r.alunoNome)}</td><td>${esc(r.turma)}</td><td>${r.assinatura ? '✅' : '⏳'}</td><td title="${datasTrocas(r)}">${trocas(r).length || '-'}</td><td>${[['ver', 'fa-print', 'Imprimir'], ['chave', 'fa-key', 'Perdeu a chave: entregar nova'], ['editar', 'fa-edit', 'Editar'], ['excluir', 'fa-trash', 'Excluir']].map(([k, i, n]) => `<button type="button" data-a="${k}" data-id="${r._id}" title="${n}"><i class="fas ${i}"></i></button>`).join(' ')}</td></tr>`).join('')}</table>`;
 }
 async function carregar() {
   try { regs = (await api()).registros; $('contagem').textContent = regs.length; desenhar(); desenharPainel(); }
@@ -253,7 +286,7 @@ async function imprimirArmario(r, curso) {
   } catch (e) { /* imprime sem o que faltar */ }
   abrirImpressao(gerarHTMLImpressao('armario', {
     data: r.createdAt, alunoId: r.alunoId, alunoNome: r.alunoNome, alunoMatricula: r.matricula, alunoTurma: r.turma, alunoCurso: curso,
-    registradoPorNome: r.registradoPor, motivoLabel: `Armário nº ${r.numero}`, observacoes: r.observacoes, assinaturaBase64: r.assinatura
+    registradoPorNome: r.registradoPor, motivoLabel: `Armário nº ${r.numero}`, observacoes: [r.observacoes, trocas(r).length && `Chave nova entregue por perda em: ${datasTrocas(r)}`].filter(Boolean).join(' | '), assinaturaBase64: r.assinatura
   }, qr).replace('Assinatura do Responsável', 'Assinatura do Estudante')
     .replace('Sistema de Atendimentos — Gestão Geral', 'Coordenação de Pátio')
     .replace('Coordenação / Gestão Geral', 'Coordenação de Pátio')
@@ -284,7 +317,7 @@ function imprimirRelatorio() {
   const dados = {
     titulo: 'Relatório de Armários - Coordenação de Pátio', subtitulo,
     statsHTML: `<div class="stats">${stats.map(([n, v]) => `<div class="stat"><div class="stat-value">${v}</div><div class="stat-label">${n}</div></div>`).join('')}</div>`,
-    tabelaHTML: `<div class="section-title">📋 Registros</div><table><thead><tr><th>Data do Registro</th><th>Armário</th><th>Aluno</th><th>Turma</th><th>Assinado</th></tr></thead><tbody>${lista.map(r => `<tr><td>${dataBR(r.createdAt)}</td><td>${esc(r.numero)}</td><td><strong>${esc(r.alunoNome)}</strong></td><td>${esc(r.turma)}</td><td>${r.assinatura ? 'Sim' : 'Não'}</td></tr>`).join('')}</tbody></table>`,
+    tabelaHTML: `<div class="section-title">📋 Registros</div><table><thead><tr><th>Data do Registro</th><th>Armário</th><th>Aluno</th><th>Turma</th><th>Assinado</th><th>Chaves novas</th></tr></thead><tbody>${lista.map(r => `<tr><td>${dataBR(r.createdAt)}</td><td>${esc(r.numero)}</td><td><strong>${esc(r.alunoNome)}</strong></td><td>${esc(r.turma)}</td><td>${r.assinatura ? 'Sim' : 'Não'}</td><td>${datasTrocas(r) || '-'}</td></tr>`).join('')}</tbody></table>`,
     assinaturaDigital: null, logo: '/uploads/logo-iema.png', carimbo: '/icons/assinatura_gestao.ico',
     dataGeracao: new Date().toLocaleString('pt-BR'), nomeSetor: 'Coordenação de Pátio'
   };
@@ -313,7 +346,7 @@ function exportarCSV() {
   const f = filtrarRelatorio();
   if (!f) return;
   const colunas = [['Data do Registro', r => dataBR(r.createdAt)], ['Armário', r => r.numero], ['Aluno', r => r.alunoNome],
-    ['Matrícula', r => r.matricula], ['Turma', r => r.turma], ['Observações', r => r.observacoes],
+    ['Matrícula', r => r.matricula], ['Turma', r => r.turma], ['Observações', r => r.observacoes], ['Chaves novas (datas)', datasTrocas],
     ['Registrado por', r => r.registradoPor], ['Assinatura', r => r.assinatura ? 'Sim' : 'Não']]
     .map(([label, format]) => ({ label, format: r => format(r) || '' }));
 
@@ -372,6 +405,7 @@ async function principal() {
   $('numero').oninput = () => { if (sessao.sessaoId) limparAssinaturaArm(); };
   $('assinarBtn').onclick = colherAssinatura;
   $('salvar').onclick = salvar;
+  $('chave').onclick = () => { const r = regs.find(x => x._id === editando); if (r) trocarChave(r, $('chave')); };
   $('cancelar').onclick = () => { limpar(); setModoArm(modo); };
   $('filtro').oninput = desenhar;
   $('relTipo').onchange = () => { $('campoTurma').hidden = $('relTipo').value !== 'turma'; $('campoAluno').hidden = $('relTipo').value !== 'aluno'; };
@@ -383,6 +417,7 @@ async function principal() {
     if (!r) return;
     const a = b.dataset.a;
     if (a === 'ver') travar(b, () => imprimirArmario(r), 3000);
+    if (a === 'chave') trocarChave(r, b);
     if (a === 'editar') { ver('novo'); limpar(); setModoArm('manual'); selecionar(r.alunoId, r); }
     if (a === 'excluir' && await confirm(`Excluir o armário ${r.numero}?`)) {
       try { await api('/' + r._id, 'DELETE'); await carregar(); } catch (err) { notificar(err.message); }
