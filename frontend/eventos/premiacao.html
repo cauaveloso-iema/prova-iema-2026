@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <script src="/eventos/js/ver-como-sessao.js?v=1"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Certificados e premiação</title>
+<link rel="stylesheet" href="/eventos/css/premiacao.css?v=2">
+</head>
+<body>
+<div class="so-participante barra">
+    <a href="/eventos/minhas-inscricoes.html">← Minhas inscrições</a>
+    <button id="btn-meu-pdf">Salvar certificado em PDF</button>
+</div>
+<header class="painel">
+    <div class="linha">
+        <h1>Certificados e premiação</h1>
+    </div>
+    <div class="envio">
+        <button id="btn-liberar">Enviar certificados aos participantes</button>
+        <button id="btn-email" class="secundario">Avisar por e-mail</button>
+        <button id="btn-recolher" class="secundario" hidden>Recolher</button>
+        <span id="situacao"></span>
+    </div>
+    <div class="campos">
+        <label>Título do evento<input id="cfg-titulo"></label>
+        <label>Organização / escola<input id="cfg-org"></label>
+        <label>Local e data<input id="cfg-data"></label>
+        <label>Assinatura 1 (nome e cargo)<input id="cfg-ass1" placeholder="Maria Silva — Diretora"></label>
+        <label>Assinatura 2 (nome e cargo)<input id="cfg-ass2" placeholder="João Souza — Coordenador"></label>
+        <label>Logo (opcional)<input id="cfg-logo" type="file" accept="image/png,image/jpeg"></label>
+    </div>
+    <div class="linha">
+        <label>Modalidade <select id="f-categoria"></select></label>
+        <label>Mostrar <select id="f-tipo">
+            <option value="todos">Todos</option>
+            <option value="podio">Só 1º, 2º e 3º</option>
+            <option value="demais">Só participação</option>
+        </select></label>
+        <label class="marca"><input type="checkbox" id="f-nota"> Mostrar pontuação</label>
+    </div>
+    <div class="linha">
+        <button id="btn-certificados">Certificados em PDF</button>
+        <button id="btn-classificacao">Classificação em PDF</button>
+        <button id="btn-podios">Baixar artes dos pódios</button>
+    </div>
+    <p class="dica">Para gerar o PDF, escolha "Salvar como PDF" na janela de impressão, em paisagem, com "Gráficos de segundo plano" ligado.</p>
+</header>
+<p id="aviso" role="status"></p>
+<main id="certificados"></main>
+<section id="classificacao"></section>
+<script src="/eventos/js/premiacao.js?v=2"></script>
+</body>
+</html>

@@ -271,6 +271,8 @@ function mostrarTelaProtocolo(protocolo, status) {
     const elStatus = document.getElementById('protocolo-status');
     if (elCodigo) elCodigo.textContent = protocolo || '—';
     if (elStatus) elStatus.textContent = status || 'Pendente';
+    const elNota = document.getElementById('protocolo-nota');
+    if (elNota) elNota.textContent = (status || 'Pendente') === 'Pendente' ? ' — aguarde a conferência.' : '';
 
     const btnFazerNova = document.querySelector('#bloco-protocolo button[onclick*="reload"]');
     if (btnFazerNova) {
@@ -777,8 +779,10 @@ function renderizarTelaLogado() {
         document.getElementById('perfil-instituicao').textContent = perfilParticipante.instituicao || 'Instituição não informada';
         document.getElementById('perfil-funcao').textContent = perfilParticipante.funcao || '—';
     }
+    const cartao = document.getElementById('campos-inscricao').parentElement;
+    cartao.classList.toggle('insc-fechada', !eventoAtual.inscricaoAberta);
     if (!eventoAtual.inscricaoAberta) {
-        document.getElementById('campos-inscricao').innerHTML = `<div class="ev-alert ev-alert-error ev-mt-12">🚫 Inscrições encerradas ou vagas esgotadas.</div>`;
+        document.getElementById('campos-inscricao').innerHTML = avisoFechada();
         document.getElementById('btn-inscrever').disabled = true;
         return;
     }
@@ -788,6 +792,26 @@ function renderizarTelaLogado() {
     renderizarWizard();
     renderizarBlocoCotasInscricao();
     bindLgpd();
+}
+
+// Explica por que não dá para se inscrever
+function avisoFechada() {
+    const data = d => new Date(d).toLocaleDateString('pt-BR');
+    const agora = new Date();
+    const { dataInicioInscricao: ini, dataFimInscricao: fim, vagas, totalParticipantes } = eventoAtual;
+    let titulo = 'Inscrições fechadas';
+    let texto = 'Este evento não está recebendo inscrições no momento.';
+    if (ini && agora < new Date(ini)) {
+        titulo = 'As inscrições ainda não começaram';
+        texto = `Volte a partir de ${data(ini)}.`;
+    } else if (fim && agora > new Date(fim)) {
+        titulo = 'Inscrições encerradas';
+        texto = `O prazo terminou em ${data(fim)}.`;
+    } else if (vagas && totalParticipantes >= vagas) {
+        titulo = 'Vagas esgotadas';
+        texto = 'Todas as vagas deste evento já foram preenchidas.';
+    }
+    return `<div class="insc-aviso-fechada"><i class="fas fa-calendar-xmark"></i><h3>${titulo}</h3><p>${escapeHtml(texto)}</p></div>`;
 }
 
 // ============================================================
@@ -860,15 +884,6 @@ function renderizarWizard() {
                 const noPassoAtual = passoAtual === 1 ? ehAnexoProfessor(a) : ehAnexoPasso2(a);
                 if (noPassoAtual && (!anexosParticipanteState[i] || !anexosParticipanteState[i].arquivo)) {
                     return alert(`Anexo obrigatório não enviado: ${a.labelSolicitacaoAnexo || labelDoAnexo(a)}`);
-                }
-            }
-        }
-
-        if (eventoAtual.anexosExtras) {
-            for (let i = 0; i < eventoAtual.anexosExtras.length; i++) {
-                const ext = eventoAtual.anexosExtras[i];
-                if (ext.obrigatorio && (!anexosParticipanteState['extra_' + i] || !anexosParticipanteState['extra_' + i].arquivo)) {
-                    return alert(`Anexo obrigatório não enviado: ${ext.label}`);
                 }
             }
         }
@@ -1001,9 +1016,9 @@ function renderizarBlocoCotasInscricao() {
             if (st) { st.textContent = '⏳ Enviando laudo...'; st.className = 'ev-status-laudo wait'; }
 
             const fd = new FormData();
-            fd.append('anexo', file);
 
             try {
+                fd.append('anexo', await prepararAnexo(file));
                 const data = await api(INSC_API.uploadAnexo(eventoAtual.slug), { method: 'POST', body: fd }, true);
                 anexosParticipanteState['__laudo_cota'] = {
                     arquivo: data.arquivo,
@@ -1062,9 +1077,9 @@ function renderizarAnexosExtras(container) {
             st.innerHTML = '<span style="color:#0284c7;">⏳ Enviando...</span>';
 
             const fd = new FormData();
-            fd.append('anexo', file);
 
             try {
+                fd.append('anexo', await prepararAnexo(file));
                 const data = await api(INSC_API.uploadAnexo(eventoAtual.slug), { method: 'POST', body: fd }, true);
                 anexosParticipanteState['extra_' + idx] = {
                     arquivo: data.arquivo,
@@ -1085,6 +1100,7 @@ function renderizarCardAnexoProfessor(anexo, originalIdx) {
     const icone = TIPOS_ANEXO_ICON[anexo.tipo] || 'fa-paperclip';
     const card = document.createElement('div');
     card.style.cssText = 'background:white;padding:24px;border-radius:12px;border:1px solid var(--ev-border);box-shadow:0 2px 8px rgba(0,0,0,0.03);margin-bottom:20px;';
+    card.dataset.escopo = 'professor';
     card.innerHTML = `
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:24px;padding-bottom:16px;border-bottom:2px solid #f1f5f9;">
             <div style="background:#eff6ff;width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--ev-primary);"><i class="fas ${icone}"></i></div>
@@ -1096,7 +1112,8 @@ function renderizarCardAnexoProfessor(anexo, originalIdx) {
     try { perfilSalvo = JSON.parse(localStorage.getItem(CHAVE_USER) || '{}'); } catch(e) {}
 
     const grid = document.createElement('div');
-    grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px 16px;margin-bottom:24px;';
+    grid.style.marginBottom = '24px';
+    const itensGrade = [];
 
     const criarCampo = (campo, valorAuto, isFirst) => {
         const div = document.createElement('div');
@@ -1117,9 +1134,9 @@ function renderizarCardAnexoProfessor(anexo, originalIdx) {
 
     const getAutoValor = (labelLower) => {
         if (labelLower.includes('nascimento')) return null;
-        if (labelLower.includes('nome') && perfilSalvo.nomeCompleto) return perfilSalvo.nomeCompleto;
-        if (labelLower.includes('cpf') && perfilSalvo.cpf) return perfilSalvo.cpf;
-        if (labelLower.includes('rg') && perfilSalvo.rg) return perfilSalvo.rg;
+        if (/^nome( completo)?( d[oa] (professor|orientador|participante)(\(a\))?)?$/.test(labelLower) && perfilSalvo.nomeCompleto) return perfilSalvo.nomeCompleto;
+        if (/\bcpf\b/.test(labelLower) && perfilSalvo.cpf) return perfilSalvo.cpf;
+        if (/\brg\b/.test(labelLower) && perfilSalvo.rg) return perfilSalvo.rg;
         if (labelLower.includes('telefone') && perfilSalvo.telefone) return perfilSalvo.telefone;
         if ((labelLower.includes('e-mail') || labelLower.includes('email')) && perfilSalvo.email) return perfilSalvo.email;
         if (labelLower.includes('instituicao') && perfilSalvo.instituicao) return perfilSalvo.instituicao;
@@ -1145,8 +1162,9 @@ function renderizarCardAnexoProfessor(anexo, originalIdx) {
         const l = norm(campo.label);
         const ehNascimento = l.includes('nascimento');
         const valorAuto = ehNascimento ? null : (dadosSalvos[campo.label] || getAutoValor(l));
-        grid.appendChild(criarCampo(campo, valorAuto, idx === 0));
+        itensGrade.push({ label: campo.label, el: criarCampo(campo, valorAuto, false) });
     });
+    FormularioInscricao.montar(grid, itensGrade);
     card.appendChild(grid);
 
     if (camposProjeto.length > 0) {
@@ -1246,7 +1264,8 @@ function renderizarPasso2(container) {
             const divCab = document.createElement('div');
             divCab.style.cssText = 'margin-bottom:24px;padding-bottom:16px;border-bottom:2px dashed #e2e8f0;';
             const gridCab = document.createElement('div');
-            gridCab.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;';
+            divCab.dataset.escopo = 'projeto';
+            const itensCab = [];
             cabecalho.forEach(campo => {
                 const lLower = norm(campo.label);
                 const valorSalvo = dadosSalvos[campo.label] || null;
@@ -1256,8 +1275,9 @@ function renderizarPasso2(container) {
                 div.className = 'ev-form-group'; div.style.marginBottom = '0';
                 if (campo.tipo === 'textarea' || lLower.includes('endereco')) div.style.gridColumn = '1 / -1';
                 div.innerHTML = `<label style="font-size:13px;font-weight:600;color:#334155;">${escapeHtml(campo.label)}${campo.obrigatorio ? ' *' : ''}</label>${inputHtml}`;
-                gridCab.appendChild(div);
+                itensCab.push({ label: campo.label, el: div });
             });
+            FormularioInscricao.montar(gridCab, itensCab);
             divCab.appendChild(gridCab);
             body.appendChild(divCab);
         }
@@ -1278,9 +1298,7 @@ function renderizarPasso2(container) {
                         const ehNasc = lLowerC.includes('nascimento');
                         const valorSalvo = ehNasc ? null : (dadosSalvos[labelResp] || null);
                         const inputHtml = gerarInput(c, valorSalvo, false).replace(`data-label="${escapeHtml(c.label)}"`, `data-label="${escapeHtml(labelResp)}"`);
-                        let colSpan = 'span 1';
-                        if (cIdx === 0 || c.tipo === 'textarea' || lLowerC.includes('endereco') || lLowerC.includes('rua') || lLowerC.includes('nome')) colSpan = '1 / -1';
-                        return `<div class="ev-form-group" style="margin-bottom:0;grid-column:${colSpan};"><label style="font-size:12px;font-weight:600;color:#475569;">${escapeHtml(c.label)}${c.obrigatorio ? ' *' : ''}</label>${inputHtml}</div>`;
+                        return `<div class="ev-form-group" data-campo="${escapeHtml(c.label)}" style="margin-bottom:0;"><label style="font-size:12px;font-weight:600;color:#475569;">${escapeHtml(c.label)}${c.obrigatorio ? ' *' : ''}</label>${inputHtml}</div>`;
                     }).join('');
                 } else {
                     camposHtml = porAluno.map(c => {
@@ -1288,7 +1306,7 @@ function renderizarPasso2(container) {
                         const lLowerC = norm(c.label);
                         const ehNasc = lLowerC.includes('nascimento');
                         const valorSalvo = ehNasc ? null : (dadosSalvos[key] || null);
-                        return `<div class="ev-form-group" style="margin-bottom:0;"><label style="font-size:12px;font-weight:600;color:#1e293b;">${escapeHtml(c.label)}${c.obrigatorio ? ' *' : ''}</label>${gerarInputComGrupo(c, 'Estudante', i, valorSalvo)}</div>`;
+                        return `<div class="ev-form-group" data-campo="${escapeHtml(c.label)}" style="margin-bottom:0;"><label style="font-size:12px;font-weight:600;color:#1e293b;">${escapeHtml(c.label)}${c.obrigatorio ? ' *' : ''}</label>${gerarInputComGrupo(c, 'Estudante', i, valorSalvo)}</div>`;
                     }).join('');
                 }
                 let blocoAss = '';
@@ -1304,7 +1322,7 @@ function renderizarPasso2(container) {
                             <i class="fas fa-chevron-down" style="color:#64748b;transition:transform 0.2s;"></i>
                         </div>
                         <div class="body-aluno" style="display:none;padding:20px;">
-                            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:16px;">${camposHtml}</div>
+                            <div data-grade>${camposHtml}</div>
                             ${blocoAss}
                         </div>
                     </div>
@@ -1314,6 +1332,8 @@ function renderizarPasso2(container) {
                 ${porAluno.length > 0 && !cabecalho.length ? `<div style="display:flex;justify-content:space-between;margin-bottom:16px;"><strong>${isEstudante ? 'Alunos' : 'Itens'}</strong><div><button type="button" class="ev-btn ev-btn-secondary ev-btn-sm" data-add-rep>+ Adicionar</button><button type="button" class="ev-btn ev-btn-danger ev-btn-sm" data-rem-rep>- Remover</button></div></div>` : ''}
                 <div class="itens-repetiveis">${itensHtml.join('')}</div>
             `;
+            wrap.querySelectorAll('[data-grade]').forEach(g => FormularioInscricao.montar(g,
+                [...g.children].map(el => ({ label: el.dataset.campo, el }))));
             wrap.querySelectorAll('.header-aluno').forEach(h => {
                 h.addEventListener('click', () => {
                     const b = h.nextElementSibling;
@@ -1323,10 +1343,10 @@ function renderizarPasso2(container) {
                 });
             });
             wrap.querySelector('[data-add-rep]')?.addEventListener('click', () => {
-                if (estadoRepeticoes[originalIdx].quantidade < max) { estadoRepeticoes[originalIdx].quantidade++; renderizarItens(); }
+                if (estadoRepeticoes[originalIdx].quantidade < max) { salvarDadosAtuais(); estadoRepeticoes[originalIdx].quantidade++; renderizarItens(); }
             });
             wrap.querySelector('[data-rem-rep]')?.addEventListener('click', () => {
-                if (estadoRepeticoes[originalIdx].quantidade > 1) { estadoRepeticoes[originalIdx].quantidade--; renderizarItens(); }
+                if (estadoRepeticoes[originalIdx].quantidade > 1) { salvarDadosAtuais(); estadoRepeticoes[originalIdx].quantidade--; renderizarItens(); }
             });
             configurarAutoPreenchimentoCEP(); aplicarMascaras(); configurarRelacaoSelect();
         };
@@ -1379,7 +1399,7 @@ function gerarInput(campo, valorAuto, readonly) {
     if (campo.tipo === 'email') return `<input type="email" class="${cls}" data-label="${label}" value="${escapeHtml(val)}" placeholder="${placeholder}" ${ro}>`;
     if (campo.tipo === 'tel') return `<input type="tel" class="${cls} mascara-numeros" data-label="${label}" value="${escapeHtml(val)}" placeholder="${placeholder}" ${ro}>`;
     if (campo.tipo === 'cpf' || labelLower.includes('cpf')) return `<input type="text" maxlength="14" class="${cls} mascara-cpf" data-label="${label}" value="${escapeHtml(val)}" placeholder="000.000.000-00" ${ro}>`;
-    if (campo.tipo === 'rg' || labelLower.includes('rg') || labelLower.includes('identidade')) return `<input type="text" class="${cls} mascara-numeros" data-label="${label}" value="${escapeHtml(val)}" placeholder="Apenas números" ${ro}>`;
+    if (campo.tipo === 'rg' || /\brg\b/.test(labelLower) || labelLower.includes('identidade')) return `<input type="text" class="${cls} mascara-numeros" data-label="${label}" value="${escapeHtml(val)}" placeholder="Apenas números" ${ro}>`;
     if (labelLower === 'estado civil') {
         const opcoes = ['Solteiro(a)', 'Casado(a)', 'Divorciado(a)', 'Viúvo(a)', 'Separado(a)', 'União Estável'];
         const optsHtml = opcoes.map(o => `<option value="${o}" ${val === o ? 'selected' : ''}>${o}</option>`).join('');
@@ -1388,7 +1408,8 @@ function gerarInput(campo, valorAuto, readonly) {
     if (labelLower.includes('serie') || labelLower.includes('ano escolar') || labelLower.includes('ano do ensino') || labelLower.includes('escolaridade')) {
         return `<div class="${cls} serie-checkboxes-container" data-label="${label}" style="display:flex;gap:12px;flex-wrap:wrap;padding:10px;background:white;border:1px solid #cbd5e1;border-radius:6px;">${OPCOES_SERIE_ESTUDANTE.map(o => `<label style="display:flex;align-items:center;gap:4px;font-size:13px;font-weight:normal;cursor:pointer;"><input type="checkbox" class="serie-checkbox" value="${escapeHtml(o)}" ${val && val.includes(o) ? 'checked' : ''} ${ro}> ${escapeHtml(o)}</label>`).join('')}</div>`;
     }
-    if (labelLower.includes('cep')) return `<input type="text" maxlength="9" class="${cls} mascara-cep input-cep" data-label="${label}" value="${escapeHtml(val)}" placeholder="00000-000" ${ro}>`;
+    if (/\bcep\b/.test(labelLower)) return `<input type="text" inputmode="numeric" autocomplete="postal-code" maxlength="9" class="${cls} mascara-cep input-cep" data-label="${label}" value="${escapeHtml(val)}" placeholder="00000-000" ${ro}>`;
+    if (FormularioInscricao.parte(campo.label) === 'numero') return `<input type="text" class="${cls}" data-label="${label}" value="${escapeHtml(val)}" placeholder="Número ou S/N" ${ro}>`;
     if (labelLower.includes('numero') || labelLower.includes('nº')) return `<input type="text" class="${cls} mascara-numeros" data-label="${label}" value="${escapeHtml(val)}" placeholder="Apenas números" ${ro}>`;
     if (campo.tipo === 'select') {
         const opts = (campo.opcoes || []).map(o => `<option value="${escapeHtml(o)}" ${val === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('');
@@ -1418,7 +1439,7 @@ function gerarInputComGrupo(campo, grupo, idx, valorSalvo) {
     if (labelLower.includes('serie') || labelLower.includes('ano escolar') || labelLower.includes('ano do ensino')) {
         return `<div class="${cls} serie-checkboxes-container" ${dataAttr} style="display:flex;gap:12px;flex-wrap:wrap;padding:10px;background:white;border:1px solid #cbd5e1;border-radius:6px;">${OPCOES_SERIE_ESTUDANTE.map(o => `<label style="display:flex;align-items:center;gap:4px;font-size:13px;font-weight:normal;cursor:pointer;"><input type="checkbox" class="serie-checkbox" value="${escapeHtml(o)}" ${val.includes(o) ? 'checked' : ''}> ${escapeHtml(o)}</label>`).join('')}</div>`;
     }
-    if (labelLower.includes('cep')) return `<input type="text" maxlength="9" class="${cls} mascara-cep input-cep" ${dataAttr} value="${escapeHtml(val)}" placeholder="00000-000">`;
+    if (/\bcep\b/.test(labelLower)) return `<input type="text" inputmode="numeric" maxlength="9" class="${cls} mascara-cep input-cep" ${dataAttr} value="${escapeHtml(val)}" placeholder="00000-000">`;
     if (campo.tipo === 'select') {
         const opts = (campo.opcoes || []).map(o => `<option value="${escapeHtml(o)}" ${val === o ? 'selected' : ''}>${escapeHtml(o)}</option>`).join('');
         return `<select class="${cls}" ${dataAttr}><option value="">Selecione...</option>${opts}</select>`;
@@ -1451,29 +1472,45 @@ function aplicarMascaras() {
 
 function configurarAutoPreenchimentoCEP() {
     document.querySelectorAll('.input-cep').forEach(inputCep => {
-        inputCep.onblur = null;
-        inputCep.addEventListener('blur', async function() {
-            const cep = this.value.replace(/\D/g, '');
-            if (cep.length !== 8) return;
-            this.value = formatarCEP(cep);
+        if (inputCep.dataset.ligado) return;
+        inputCep.dataset.ligado = '1';
+        let ultimo = inputCep.value.replace(/\D/g, '');
+
+        const buscar = async () => {
+            const cep = inputCep.value.replace(/\D/g, '').slice(0, 8);
+            if (cep.length !== 8 || cep === ultimo) return;
+            ultimo = cep;
+            inputCep.value = formatarCEP(cep);
+
+            const ajuda = inputCep.closest('.insc-endereco')?.querySelector('.insc-endereco-ajuda');
+            const avisar = msg => { if (ajuda) ajuda.textContent = msg; };
+            avisar('Buscando o endereço…');
             const data = await buscarCEP(cep);
-            if (!data) { this.style.borderColor = '#dc2626'; return; }
-            this.style.borderColor = '#10b981';
-            const preencher = (pred, valor) => {
+            if (inputCep.value.replace(/\D/g, '') !== cep) return;
+            if (!data) {
+                ultimo = '';
+                inputCep.style.borderColor = '#dc2626';
+                avisar('Não encontrei esse CEP. Confira o número ou preencha o endereço à mão.');
+                return;
+            }
+            inputCep.style.borderColor = '#10b981';
+
+            // Cada aluno tem o seu endereço: preenche apenas o mesmo bloco
+            const escopo = inputCep.closest('.item-repetivel, [data-escopo]') || document;
+            const valores = { logradouro: data.logradouro, bairro: data.bairro, cidade: data.localidade, uf: data.uf };
+            escopo.querySelectorAll('input.campo-insc').forEach(el => {
+                const valor = valores[FormularioInscricao.parte(el.dataset.label)];
                 if (!valor) return;
-                document.querySelectorAll('.campo-insc').forEach(el => {
-                    const label = norm(el.dataset.label || '');
-                    if (pred(label) && el.tagName !== 'SELECT') {
-                        el.value = valor;
-                        el.dispatchEvent(new Event('input', { bubbles: true }));
-                    }
-                });
-            };
-            preencher(l => l.includes('rua') || l.includes('logradouro') || (l.includes('endereco') && !l.includes('numero')), data.logradouro);
-            preencher(l => l.includes('bairro'), data.bairro);
-            preencher(l => l.includes('cidade') || l.includes('municipio'), data.localidade);
-            preencher(l => (l.includes('estado') && !l.includes('civil')) || l === 'uf', data.uf);
-        });
+                el.value = valor;
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+            avisar('Endereço preenchido. Confira e informe o número.');
+            [...escopo.querySelectorAll('input.campo-insc')]
+                .find(el => FormularioInscricao.parte(el.dataset.label) === 'numero' && !el.value)?.focus();
+        };
+
+        inputCep.addEventListener('input', buscar);
+        inputCep.addEventListener('blur', buscar);
     });
 }
 
@@ -1579,7 +1616,7 @@ async function abrirModalAssinaturaQR(aIdx, alunoIdx) {
         const urlAssinatura = `${window.location.origin}${window.location.pathname}?slug=${encodeURIComponent(slug)}&assinatura=${sessaoId}`;
         let qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(urlAssinatura)}`;
         try {
-            const qrResp = await api('/api/qrcode/gerar', { method: 'POST', body: JSON.stringify({ url: urlAssinatura }) }, true);
+            const qrResp = await api('/api/eventos/publico/qrcode', { method: 'POST', body: JSON.stringify({ url: urlAssinatura }) }, false);
             if (qrResp.success && qrResp.qrCode) qrCodeUrl = qrResp.qrCode;
         } catch (e) {}
         sessoesAssinatura[chaveSessao].qrCodeDataUrl = qrCodeUrl;
@@ -1840,6 +1877,42 @@ function refazerAssinaturaAnexoAluno(aIdx, alunoIdx) {
     if (b) b.outerHTML = renderizarBlocoAssinaturaPorAluno(anexosAtuais[aIdx], aIdx, alunoIdx).outerHTML;
 }
 
+// Fotos são reduzidas no próprio aparelho; os demais arquivos têm limite de 2 MB
+const LIMITE_ANEXO = 2 * 1024 * 1024;
+async function prepararAnexo(file) {
+    const ehFoto = /\.(jpe?g|png)$/i.test(file.name);
+    if (!ehFoto) {
+        if (file.size > LIMITE_ANEXO) throw new Error('O arquivo passa de 2 MB. Comprima o PDF ou digitalize em qualidade menor e envie de novo.');
+        return file;
+    }
+    if (file.size <= 500 * 1024) return file;
+    const url = URL.createObjectURL(file);
+    try {
+        const img = new Image();
+        img.src = url;
+        await img.decode().catch(() => { throw new Error('Não foi possível abrir a imagem. Envie outra foto em JPG ou PNG.'); });
+        const canvas = document.createElement('canvas');
+        // começa nítida (2000 px, para ler documentos) e só reduz mais se passar do limite
+        for (const [lado, qualidade] of [[2000, 0.8], [1600, 0.75], [1200, 0.7]]) {
+            const escala = Math.min(1, lado / Math.max(img.naturalWidth, img.naturalHeight));
+            canvas.width = Math.round(img.naturalWidth * escala);
+            canvas.height = Math.round(img.naturalHeight * escala);
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const blob = await new Promise(ok => canvas.toBlob(ok, 'image/jpeg', qualidade));
+            if (blob && blob.size <= LIMITE_ANEXO) {
+                if (blob.size >= file.size && file.size <= LIMITE_ANEXO) return file;
+                return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+            }
+        }
+        throw new Error('A foto continua maior que 2 MB. Tire outra em resolução menor.');
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
 // ============================================================
 // UPLOAD DE ANEXO
 // ============================================================
@@ -1854,7 +1927,7 @@ function renderizarBlocoAnexoParticipante(anexo, aIdx) {
         wrap.innerHTML = `<div style="display:flex;align-items:center;gap:8px;color:#065f46;"><i class="fas fa-check-circle" style="font-size:20px;"></i><strong style="font-size:13px;">Anexo enviado!</strong></div><div style="background:white;border-radius:8px;padding:10px;margin-top:10px;font-size:12px;">📎 <a href="${escapeHtml(atual.arquivo)}" target="_blank" style="color:var(--ev-primary);">${escapeHtml(atual.nomeOriginal || 'Ver arquivo')}</a><div style="color:#64748b;font-size:11px;margin-top:4px;">${(atual.tamanho/1024).toFixed(0)} KB</div></div><button type="button" class="ev-btn ev-btn-secondary ev-btn-sm" style="margin-top:10px;" onclick="refazerAnexoParticipante(${aIdx})"><i class="fas fa-redo"></i> Reenviar</button>`;
         return wrap;
     }
-    wrap.innerHTML = `<div style="display:flex;align-items:center;gap:8px;color:#1e40af;"><i class="fas fa-paperclip" style="font-size:18px;"></i><div><strong style="font-size:13px;">Anexo ${obrig ? 'obrigatório' : 'opcional'}</strong><p style="margin:2px 0 0;font-size:11px;">Envie: <strong>${escapeHtml(titulo)}</strong></p></div></div><div style="margin-top:12px;"><input type="file" id="input-anexo-participante-${aIdx}" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx" style="display:block;width:100%;padding:8px;border:1px solid #93c5fd;border-radius:8px;background:white;font-size:12px;"><button type="button" class="ev-btn ev-btn-primary ev-btn-sm" style="margin-top:8px;" onclick="enviarAnexoParticipante(${aIdx})"><i class="fas fa-upload"></i> Enviar arquivo</button><div id="status-anexo-${aIdx}" style="font-size:12px;margin-top:6px;"></div></div>`;
+    wrap.innerHTML = `<div style="display:flex;align-items:center;gap:8px;color:#1e40af;"><i class="fas fa-paperclip" style="font-size:18px;"></i><div><strong style="font-size:13px;">Anexo ${obrig ? 'obrigatório' : 'opcional'}</strong><p style="margin:2px 0 0;font-size:11px;">Envie: <strong>${escapeHtml(titulo)}</strong><br>PDF ou Word até 2 MB. Fotos são reduzidas automaticamente.</p></div></div><div style="margin-top:12px;"><input type="file" id="input-anexo-participante-${aIdx}" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx" style="display:block;width:100%;padding:8px;border:1px solid #93c5fd;border-radius:8px;background:white;font-size:12px;"><button type="button" class="ev-btn ev-btn-primary ev-btn-sm" style="margin-top:8px;" onclick="enviarAnexoParticipante(${aIdx})"><i class="fas fa-upload"></i> Enviar arquivo</button><div id="status-anexo-${aIdx}" style="font-size:12px;margin-top:6px;"></div></div>`;
     return wrap;
 }
 
@@ -1864,9 +1937,9 @@ async function enviarAnexoParticipante(aIdx) {
     if (!input || !input.files || input.files.length === 0) { status.innerHTML = '<span style="color:#dc2626;">Selecione um arquivo.</span>'; return; }
     const file = input.files[0];
     const fd = new FormData();
-    fd.append('anexo', file);
     status.innerHTML = '<span style="color:#0284c7;">⏳ Enviando...</span>';
     try {
+        fd.append('anexo', await prepararAnexo(file));
         const data = await api(INSC_API.uploadAnexo(eventoAtual.slug), { method: 'POST', body: fd }, true);
         anexosParticipanteState[aIdx] = { arquivo: data.arquivo, nomeOriginal: data.nomeOriginal || file.name, mimetype: data.mimetype || file.type, tamanho: data.tamanho || file.size };
         const bloco = document.getElementById(`bloco-anexo-participante-${aIdx}`);
@@ -2290,6 +2363,13 @@ document.getElementById('btn-inscrever').addEventListener('click', async () => {
         dadosFinais['__usa_cota'] = usaCotaSelecionado ? 'sim' : 'nao';
     }
 
+    // Documentos extras são enviados no passo 2, então são conferidos só no envio
+    const extraFaltando = (eventoAtual.anexosExtras || [])
+        .findIndex((ext, i) => ext.obrigatorio && !anexosParticipanteState['extra_' + i]?.arquivo);
+    if (extraFaltando >= 0) {
+        return mostrarAlerta('inscricao-alert', `Envie o anexo: ${eventoAtual.anexosExtras[extraFaltando].label}.`, 'error');
+    }
+
     for (let i = 0; i < anexosAtuais.length; i++) {
         const a = anexosAtuais[i];
         if (a.solicitaAnexo && a.anexoSolicitacaoObrigatorio) {
@@ -2368,7 +2448,7 @@ document.getElementById('btn-inscrever').addEventListener('click', async () => {
         mostrarToastGlobal('Inscrição realizada com sucesso!', 'success');
     } catch (err) {
         if (err.status === 409 && err.data?.protocolo && !eventoAtual.permiteMultiplasInscricoes) {
-            mostrarTelaProtocolo(err.data.protocolo, 'Pendente');
+            mostrarTelaProtocolo(err.data.protocolo, err.data.status);
             mostrarToastGlobal('Você já está inscrito.', 'info');
         } else {
             mostrarAlerta('inscricao-alert', '❌ ' + err.message, 'error');

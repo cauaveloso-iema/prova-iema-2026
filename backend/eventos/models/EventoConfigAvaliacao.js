@@ -31,6 +31,9 @@ const EventoConfigAvaliacaoSchema = new mongoose.Schema({
 
     exigeAssinaturaAvaliador: { type: Boolean, default: false },
 
+    // Modalidades de cada jurado: { avaliadorId: ['Sumô'] }. Sem entrada = todas.
+    categoriasPorJurado: { type: mongoose.Schema.Types.Mixed, default: {} },
+
     // Sorteio automático executado? (evita re-sortear sem querer)
     sorteioExecutadoEm: { type: Date, default: null },
     sorteioExecutadoPor: { type: mongoose.Schema.Types.ObjectId, ref: 'Avaliador', default: null },

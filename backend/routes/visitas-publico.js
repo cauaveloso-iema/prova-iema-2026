@@ -1018,6 +1018,10 @@ router.post('/autorizar/:termoId', rateLimit(3, 10), async (req, res) => {
 
     res.json({
       success: true,
+      tokenTermo: jwtTermo.sign(
+        { termoId: String(termo._id), alunoId: alunoIdParaSalvar.toString() },
+        chaveTermo(), { expiresIn: '15m' }
+      ),
       message: 'Autorização registrada com sucesso!',
       termo: {
         id: termo._id,
@@ -1139,10 +1143,48 @@ async function gerarQRCodeAlunoBase64(alunoId) {
 // ============================================
 // 📄 GERAR TERMO OFICIAL
 // ============================================
+// ============================================
+// 🔒 QUEM PODE ABRIR O TERMO (contém CPF e assinatura)
+// Equipe logada, ou o responsável que acabou de autorizar (15 min)
+// ============================================
+const jwtTermo = require('jsonwebtoken');
+const chaveTermo = () => process.env.JWT_SECRET + ':termo'; // não serve como login
+
+async function ehEquipe(req) {
+  const token = (req.headers.authorization || '').split(' ')[1];
+  if (!token) return false;
+  try {
+    const d = jwtTermo.verify(token, process.env.JWT_SECRET);
+    if (d.temp || !d.id) return false;
+    const u = await User.findById(d.id).select('role ativo tokenVersion');
+    return !!u && u.ativo !== false && u.role !== 'aluno'
+      && (u.tokenVersion || 0) === (d.tokenVersion || 0);
+  } catch (_) {
+    return false;
+  }
+}
+
+function ehResponsavelDoTermo(req) {
+  try {
+    const d = jwtTermo.verify(req.get('x-termo-token') || '', chaveTermo());
+    return d.termoId === req.params.id && d.alunoId === req.query.alunoId;
+  } catch (_) {
+    return false;
+  }
+}
+
+const negar = res => res.status(401).json({
+  success: false,
+  error: 'Por segurança, este termo só abre logo após a autorização. Peça uma cópia à escola.'
+});
+
 router.get('/termo-oficial/:id', async (req, res) => {
   try {
     const { id } = req.params;
     const { alunoId } = req.query;
+
+    if (!ehResponsavelDoTermo(req) && !await ehEquipe(req)) return negar(res);
+    res.set('Cache-Control', 'no-store');
     
     console.log(`📄 [TERMO-OFICIAL] Termo: ${id} | Aluno: ${alunoId || 'TODOS'}`);
     
@@ -1233,6 +1275,8 @@ router.get('/termo-oficial/:id', async (req, res) => {
 // ============================================
 router.post('/termos-oficiais-lote', async (req, res) => {
   try {
+    if (!await ehEquipe(req)) return negar(res);
+    res.set('Cache-Control', 'no-store');
     const { termoIds, incluirSemAutorizacao = true } = req.body;
     
     if (!termoIds || !Array.isArray(termoIds) || termoIds.length === 0) {

@@ -129,7 +129,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!token) { window.location.href = '/login.html'; return; }
 
     const userData = JSON.parse(localStorage.getItem('user_data') || '{}');
-    if (userData.role !== 'coordenacao_patio' && userData.role !== 'super_admin') {
+    if (!['coordenacao_patio', 'admin', 'super_admin'].includes(userData.role)) {
         mostrarToastPatio('Acesso negado.');
         window.location.href = '/login.html';
         return;

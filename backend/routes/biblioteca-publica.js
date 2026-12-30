@@ -41,6 +41,25 @@ setInterval(() => {
 }, 5 * 60 * 1000);
 
 // ============================================
+// TOTEM AUTORIZADO
+// Defina TOTEM_TOKEN no .env (mín. 16 caracteres).
+// ============================================
+const crypto = require('crypto');
+const limiteTotem = rateLimit(30, 5);
+const resumo = v => crypto.createHash('sha256').update(String(v || '')).digest();
+
+router.use((req, res, next) => {
+  if (req.path === '/health') return next();
+  const esperado = process.env.TOTEM_TOKEN;
+  if (!esperado || esperado.length < 16) {
+    return res.status(503).json({ success: false, error: 'TOTEM_TOKEN não configurado no servidor' });
+  }
+  if (crypto.timingSafeEqual(resumo(req.get('x-totem-token')), resumo(esperado))) return next();
+  // limita só quem erra o token
+  limiteTotem(req, res, () => res.status(401).json({ success: false, totem: true, error: 'Aparelho não autorizado' }));
+});
+
+// ============================================
 // HEALTH CHECK
 // ============================================
 router.get('/health', (req, res) => {

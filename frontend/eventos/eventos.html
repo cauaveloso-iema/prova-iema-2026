@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-perfil="admin">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
@@ -34,7 +34,8 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="/css/styles.css">
     <link rel="stylesheet" href="/css/mobile.css">
-    <link rel="stylesheet" href="/eventos/css/eventos.css">
+    <link rel="stylesheet" href="/eventos/css/eventos.css?v=20261230">
+    <link rel="stylesheet" href="/eventos/css/tema.css?v=3">
 
     <script src="/js/vlibras-oficial.js" defer></script>
     <script src="/js/acessibilidade.js" defer></script>
@@ -44,6 +45,7 @@
     <script src="/js/push-client.js" defer></script>
     <script src="/js/dialog-helper.js" defer></script>
     <script src="/js/core-security.js" defer></script>
+    <link rel="stylesheet" href="/eventos/css/ver-como.css?v=3">
 </head>
 
 <body class="ev-body">
@@ -67,6 +69,7 @@
             <button class="nav-item" onclick="abrirTab('modelos')"><i class="fas fa-file-alt"></i><span>Modelos</span></button>
             <button class="nav-item" onclick="abrirTab('eventos')"><i class="fas fa-calendar-day"></i><span>Eventos</span></button>
             <button class="nav-item" onclick="abrirTab('usuarios')"><i class="fas fa-users-cog"></i><span>Usuários</span></button>
+            <button class="nav-item" onclick="abrirTab('vercomo')"><i class="fas fa-eye"></i><span>Ver como</span></button>
         </div>
         <div class="actions">
             <a href="avaliador.html" target="_blank" class="btn-circle-aluno verde-outline"><i class="fas fa-user-check"></i></a>
@@ -101,6 +104,7 @@
             <button class="ev-tab" data-tab="modelos"><i class="fas fa-file-alt"></i> Modelos</button>
             <button class="ev-tab" data-tab="eventos"><i class="fas fa-calendar-day"></i> Eventos</button>
             <button class="ev-tab" data-tab="usuarios"><i class="fas fa-users-cog"></i> Gestão de Usuários</button>
+            <button class="ev-tab" data-tab="vercomo"><i class="fas fa-eye"></i> Ver como</button>
         </div>
 
         <!-- DASHBOARD -->
@@ -120,8 +124,13 @@
         </div>
 
         <!-- MODELOS -->
-        <div id="panel-modelos" class="ev-panel">
-            <div class="ev-card">
+        <div id="panel-modelos" class="ev-panel" data-modo="lista">
+            <div class="ev-sub" data-painel="modelos">
+                <button type="button" data-modo="lista" class="on"><i class="fas fa-list"></i> Cadastrados</button>
+                <button type="button" data-modo="novo"><i class="fas fa-plus"></i> Novo modelo</button>
+            </div>
+            <nav class="ev-steps" data-v="novo"><button type="button" data-passo="0"><b>1</b>Dados</button><button type="button" data-passo="1"><b>2</b>Categorias</button><button type="button" data-passo="2"><b>3</b>Anexos</button><button type="button" data-passo="3"><b>4</b>Revisar</button></nav>
+            <div class="ev-card" data-v="novo">
                 <div class="ev-card-header"><h3><i class="fas fa-file-upload"></i> Passo 1 — Anexos e Extração Automática</h3></div>
                 <p class="ev-card-sub">Envie os documentos do evento (edital, formulário, termo LGPD, etc).</p>
                 
@@ -133,35 +142,42 @@
                 </div>
 
                 <!-- BLOCO DE COTAS -->
-                <div id="config-cotas-container" style="margin-top: 16px; padding: 20px; background: #f0f9ff; border: 2px solid #bae6fd; border-radius: 12px; margin-bottom: 20px;">
-                    <h6 style="margin: 0 0 15px; color: #0369a1; font-size: 15px; font-weight: 800;">
+                <div id="config-cotas-container">
+                    <h6>
                         <i class="fas fa-users"></i> Inscrições e Cotas
                     </h6>
-                    <label class="ev-check" style="background: #ffffff; border: 1px solid #e2e8f0; margin-bottom: 15px; display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 12px 14px; border-radius: 8px;">
-                        <input type="checkbox" id="modelo-permite-multiplas" style="width: 20px; height: 20px; accent-color: #0ea5e9; cursor: pointer;">
-                        <span style="font-weight: 600; color: #1e293b;">🔁 Permitir múltiplas inscrições</span>
+                    <label class="ev-check">
+                        <input type="checkbox" id="modelo-permite-multiplas">
+                        <span>🔁 Permitir múltiplas inscrições</span>
                     </label>
 
-                    <div style="border-top: 1px dashed #cbd5e1; padding-top: 15px;">
-                        <label class="ev-check" style="background: #ffffff; border: 1px solid #e2e8f0; display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 12px 14px; border-radius: 8px;">
-                            <input type="checkbox" id="modelo-usar-cotas" style="width: 20px; height: 20px; accent-color: #0ea5e9; cursor: pointer;">
-                            <span style="font-weight: 600; color: #1e293b;">✅ Usar sistema de cotas neste modelo</span>
+                    <label class="ev-check">
+                        <input type="checkbox" id="modelo-confirmacao-automatica" checked>
+                        <span>✔️ Confirmar inscrições automaticamente
+                            <small>Desmarque se alguém precisa conferir antes. Aí a inscrição entra como "Pendente".</small>
+                        </span>
+                    </label>
+
+                    <div>
+                        <label class="ev-check">
+                            <input type="checkbox" id="modelo-usar-cotas">
+                            <span>✅ Usar sistema de cotas neste modelo</span>
                         </label>
-                        <div id="config-cotas-campos" style="display: none; margin-top: 15px; padding: 15px; background: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0;">
-                            <div class="ev-form-group" style="margin-bottom: 12px;">
-                                <label for="modelo-publico-laudo" style="font-size: 13px; font-weight: 600; color: #334155; display: block; margin-bottom: 6px;">Para quem o laudo será direcionado?</label>
-                                <select id="modelo-publico-laudo" style="width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;">
+                        <div id="config-cotas-campos" style="display: none;">
+                            <div class="ev-form-group">
+                                <label for="modelo-publico-laudo">Para quem o laudo será direcionado?</label>
+                                <select id="modelo-publico-laudo">
                                     <option value="professor">👨‍🏫 Professor / Participante</option>
                                     <option value="aluno">🎓 Cada Aluno</option>
                                     <option value="ambos">👥 Ambos</option>
                                 </select>
                             </div>
-                            <div class="ev-form-group" style="margin-bottom: 12px;">
-                                <label for="modelo-label-laudo" style="font-size: 13px; font-weight: 600; color: #334155; display: block; margin-bottom: 6px;">Nome do campo de laudo</label>
-                                <input type="text" id="modelo-label-laudo" value="Laudo Médico" placeholder="Ex: Laudo Médico" style="width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;">
+                            <div class="ev-form-group">
+                                <label for="modelo-label-laudo">Nome do campo de laudo</label>
+                                <input type="text" id="modelo-label-laudo" value="Laudo Médico" placeholder="Ex: Laudo Médico">
                             </div>
-                            <label class="ev-check" style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: #334155; cursor: pointer; padding: 8px 0;">
-                                <input type="checkbox" id="modelo-laudo-obrigatorio" checked style="width: 18px; height: 18px; accent-color: #0ea5e9;">
+                            <label class="ev-check">
+                                <input type="checkbox" id="modelo-laudo-obrigatorio" checked>
                                 📎 Laudo obrigatório (para quem optar por cota)
                             </label>
                         </div>
@@ -176,70 +192,75 @@
                 </div>
                 <div class="ev-actions">
                     <button type="button" class="ev-btn ev-btn-primary" id="btn-extrair-ia"><i class="fas fa-robot"></i> Extrair Campos Automaticamente</button>
+                    <button type="button" class="ev-btn ev-btn-secondary" id="btn-ficha-manual"><i class="fas fa-star"></i> Criar ficha de avaliação sem arquivo</button>
                     <span id="ia-status" class="ev-hint"></span>
                 </div>
             </div>
 
             <!-- NOVO PASSO 2: CATEGORIAS -->
-            <div class="ev-card">
+            <div class="ev-card" data-v="novo">
                 <div class="ev-card-header"><h3><i class="fas fa-tags"></i> Passo 2 — Categorias / Modalidades (Opcional)</h3></div>
                 <p class="ev-card-sub">Crie categorias para que os participantes escolham (ex: Nível 1, Nível 2, Robótica, Programação).</p>
                 
                 <!-- Bloco de Configuração e Checkbox (O JS vai mostrar/esconder o bloco) -->
-                <div class="ev-form-group" style="margin-bottom: 16px;">
-                    <label class="ev-check" style="background: #f8fafc; border: 1px solid var(--ev-border); display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 12px; border-radius: 8px;">
-                        <input type="checkbox" id="modelo-usar-categorias" style="width: 20px; height: 20px; accent-color: var(--ev-primary);">
-                        <span style="font-weight: 600; color: #1e293b;">Habilitar Categorias/Modalidades</span>
+                <div class="ev-form-group">
+                    <label class="ev-check">
+                        <input type="checkbox" id="modelo-usar-categorias">
+                        <span>Habilitar Categorias/Modalidades</span>
                     </label>
                 </div>
 
                 <!-- Esse bloco tem o ID que o JS manipula -->
-                <div id="config-categorias-campos" style="display: none; background: #f8fafc; padding: 16px; border-radius: 8px; border: 1px solid var(--ev-border); margin-bottom: 16px;">
-                    <div class="ev-form-group" style="margin-bottom: 12px;">
-                        <label for="modelo-label-categorias" style="font-size: 13px; font-weight: 600; color: #334155; display: block; margin-bottom: 6px;">Nome do Campo (Ex: Modalidade, Categoria, Nível)</label>
-                        <input type="text" id="modelo-label-categorias" value="Categoria / Modalidade" style="width: 100%; padding: 10px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 13px;">
+                <div id="config-categorias-campos" style="display: none;">
+                    <div class="ev-form-group">
+                        <label for="modelo-label-categorias">Nome do Campo (Ex: Modalidade, Categoria, Nível)</label>
+                        <input type="text" id="modelo-label-categorias" value="Categoria / Modalidade">
                     </div>
                     
-                    <label class="ev-check" style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: #334155; cursor: pointer; margin-bottom: 16px;">
-                        <input type="checkbox" id="modelo-categoria-obrigatoria" checked style="width: 18px; height: 18px; accent-color: var(--ev-primary);">
+                    <label class="ev-check">
+                        <input type="checkbox" id="modelo-categoria-obrigatoria" checked>
                         Escolha obrigatória
                     </label>
 
                     <div id="lista-categorias-container"></div>
-                    <button type="button" class="ev-btn ev-btn-secondary ev-btn-sm" id="btn-add-categoria" style="margin-top: 10px;">
+                    <button type="button" class="ev-btn ev-btn-secondary ev-btn-sm" id="btn-add-categoria">
                         <i class="fas fa-plus"></i> Adicionar Opção
                     </button>
                 </div>
             </div>
 
             <!-- PASSO 3: ANEXOS EXTRAS -->
-            <div class="ev-card">
+            <div class="ev-card" data-v="novo">
                 <div class="ev-card-header"><h3><i class="fas fa-paperclip"></i> Passo 3 — Anexos Solicitados (Opcional)</h3></div>
                 <p class="ev-card-sub">Crie campos para que os participantes enviem documentos (ex: RG, CPF, Logo). Esses campos aparecerão como upload na inscrição.</p>
                 <div id="anexos-extras-container"></div>
-                <button type="button" class="ev-btn ev-btn-secondary ev-btn-sm" id="btn-add-anexo-extra" style="margin-top: 10px;">
+                <button type="button" class="ev-btn ev-btn-secondary ev-btn-sm" id="btn-add-anexo-extra">
                     <i class="fas fa-plus"></i> Adicionar Campo de Anexo
                 </button>
             </div>
 
             <!-- PASSO 4: REVISAR CAMPOS -->
-            <div class="ev-card">
+            <div class="ev-card" data-v="novo">
                 <div class="ev-card-header"><h3><i class="fas fa-list-check"></i> Passo 4 — Revisar Campos Extraídos</h3></div>
                 <div id="anexos-container"></div>
                 <p id="anexos-vazio" class="ev-empty ev-empty-inline"><i class="fas fa-inbox"></i> Nenhum anexo extraído ainda.</p>
                 <div id="form-modelo-alert"></div>
-                <div class="ev-actions" style="margin-top: 16px;"><button type="button" class="ev-btn ev-btn-primary" id="btn-salvar-modelo"><i class="fas fa-save"></i> Salvar Modelo Completo</button></div>
+                <div class="ev-actions"><button type="button" class="ev-btn ev-btn-primary" id="btn-salvar-modelo"><i class="fas fa-save"></i> Salvar Modelo Completo</button></div>
             </div>
 
-            <div class="ev-card">
+            <div class="ev-card" data-v="lista">
                 <div class="ev-card-header"><h3><i class="fas fa-list"></i> Modelos Cadastrados</h3></div>
                 <div id="lista-modelos" class="ev-list"><div class="ev-empty">Carregando...</div></div>
             </div>
         </div>
 
         <!-- EVENTOS -->
-        <div id="panel-eventos" class="ev-panel">
-            <div class="ev-card">
+        <div id="panel-eventos" class="ev-panel" data-modo="lista">
+            <div class="ev-sub" data-painel="eventos">
+                <button type="button" data-modo="lista" class="on"><i class="fas fa-list"></i> Cadastrados</button>
+                <button type="button" data-modo="novo"><i class="fas fa-plus"></i> Novo evento</button>
+            </div>
+            <div class="ev-card" data-v="novo">
                 <div class="ev-card-header"><h3><i class="fas fa-plus-circle"></i> Novo Evento</h3></div>
                 <form id="form-evento">
                     <div class="ev-form-group"><label for="evento-titulo">Título do Evento *</label><input type="text" id="evento-titulo" required></div>
@@ -273,7 +294,7 @@
                     <button type="submit" class="ev-btn ev-btn-primary" id="btn-salvar-evento"><i class="fas fa-save"></i> Criar Evento</button>
                 </form>
             </div>
-            <div class="ev-card">
+            <div class="ev-card" data-v="lista">
                 <div class="ev-card-header"><h3><i class="fas fa-list"></i> Eventos Cadastrados</h3></div>
                 <div id="lista-eventos" class="ev-list"><div class="ev-empty">Carregando...</div></div>
             </div>
@@ -295,6 +316,39 @@
         </div>
 
         <!-- USUÁRIOS -->
+        <!-- VER COMO -->
+        <div id="panel-vercomo" class="ev-panel">
+            <div class="ev-card">
+                <div class="ev-card-header"><h3><i class="fas fa-eye"></i> Ver como outro perfil</h3></div>
+                <p class="vc-ajuda">Abra a tela de um coordenador, jurado ou participante e faça o que ele faria. Só olhar não registra nada. O que você salvar vale como dele e fica anotado abaixo como feito pelo administrador. Seus logins deste navegador não mudam.</p>
+                <div class="vc-perfis" role="group" aria-label="Perfil">
+                    <button type="button" class="vc-perfil ativo" data-perfil="coordenador"><i class="fas fa-user-tie"></i> Coordenador</button>
+                    <button type="button" class="vc-perfil" data-perfil="avaliador"><i class="fas fa-gavel"></i> Jurado</button>
+                    <button type="button" class="vc-perfil" data-perfil="participante"><i class="fas fa-user"></i> Participante</button>
+                </div>
+                <input type="search" id="vc-busca" class="vc-campo" placeholder="Buscar por nome ou e-mail" aria-label="Buscar usuário">
+                <div id="vc-lista" class="ev-list vc-lista"></div>
+            </div>
+
+            <div class="vc-janela" id="vc-janela" hidden>
+                <div class="vc-barra">
+                    <div class="vc-quem"><i class="fas fa-eye"></i> <span id="vc-quem"></span></div>
+                    <select id="vc-tela" aria-label="Tela"></select>
+                    <button type="button" id="vc-voltar" title="Voltar"><i class="fas fa-arrow-left"></i></button>
+                    <button type="button" id="vc-recarregar" title="Recarregar"><i class="fas fa-rotate-right"></i></button>
+                    <button type="button" id="vc-celular" title="Ver como no celular" aria-pressed="false"><i class="fas fa-mobile-screen"></i></button>
+                    <button type="button" id="vc-fechar"><i class="fas fa-xmark"></i> Fechar</button>
+                </div>
+                <div class="vc-palco" id="vc-palco"></div>
+            </div>
+
+            <div class="ev-card">
+                <div class="ev-card-header"><h3><i class="fas fa-clock-rotate-left"></i> Alterações feitas pelo administrador</h3></div>
+                <p class="vc-ajuda">Cada registro é apagado sozinho depois de 90 dias.</p>
+                <div id="vc-historico" class="vc-historico"></div>
+            </div>
+        </div>
+
         <div id="panel-usuarios" class="ev-panel">
             <div class="ev-grid">
                 <div class="ev-stat"><div class="ev-stat-icon"><i class="fas fa-users"></i></div><h3>Total</h3><div class="ev-stat-value" id="usr-total">—</div></div>
@@ -322,6 +376,9 @@
 
                 <div class="ev-filtros">
                     <input type="text" id="filtro-usuarios-busca" placeholder="🔍 Buscar por nome ou e-mail...">
+                    <select id="filtro-usuarios-evento" aria-label="Filtrar por evento">
+                        <option value="">Todos os eventos</option>
+                    </select>
                     <select id="filtro-usuarios-status">
                         <option value="">Todos os status</option>
                         <option value="Pendente">Pendente</option>
@@ -340,6 +397,7 @@
                 </div>
 
                 <div id="lista-todos-avaliadores" class="ev-list"><div class="ev-empty">Carregando...</div></div>
+                <div id="usr-paginacao" class="ev-paginacao"></div>
             </div>
         </div>
     </div>
@@ -354,6 +412,7 @@
             <div class="menu-item" onclick="abrirTab('modelos'); fecharSheet();"><i class="fas fa-file-alt"></i><span>Modelos</span></div>
             <div class="menu-item" onclick="abrirTab('eventos'); fecharSheet();"><i class="fas fa-calendar-day"></i><span>Eventos</span></div>
             <div class="menu-item" onclick="abrirTab('usuarios'); fecharSheet();"><i class="fas fa-users-cog"></i><span>Usuários</span></div>
+            <div class="menu-item" onclick="abrirTab('vercomo'); fecharSheet();"><i class="fas fa-eye"></i><span>Ver como</span></div>
         </div>
     </div>
 
@@ -425,6 +484,8 @@
     })();
     </script>
 
-    <script src="/eventos/js/eventos.js"></script>
+    <script src="/eventos/js/rotulos.js?v=1"></script>
+    <script src="/eventos/js/eventos.js?v=20261239"></script>
+    <script src="/eventos/js/painel-ver-como.js?v=4"></script>
 </body>
 </html>

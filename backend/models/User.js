@@ -5,6 +5,8 @@ const { CONDICOES_VALORES } = require('../constants/acessibilidade');
 
 const UserSchema = new mongoose.Schema({
   nome: {
+    // nomes aparecem em várias telas: nunca aceitar marcação HTML
+    set: v => typeof v === 'string' ? v.replace(/[<>"`]/g, '') : v,
     type: String,
     required: [true, 'Nome é obrigatório'],
     trim: true
@@ -61,6 +63,19 @@ const UserSchema = new mongoose.Schema({
     default: true,
     description: 'Indica se o usuário está ativo no sistema'
   },
+
+  // ========== APROVAÇÃO DE CADASTRO ==========
+  // Contas antigas ficam 'aprovado' por padrão
+  statusCadastro: {
+    type: String,
+    enum: ['aprovado', 'aguardando_email', 'aguardando_aprovacao', 'recusado'],
+    default: 'aprovado'
+  },
+  emailVerificado: { type: Boolean, default: false },
+  codigoVerificacaoHash: { type: String, default: null, select: false },
+  codigoVerificacaoExpira: { type: Date, default: null, select: false },
+  codigoVerificacaoEnviadoEm: { type: Date, default: null, select: false },
+  codigoVerificacaoTentativas: { type: Number, default: 0, select: false },
 
   passwordChangedAt: {
       type: Date,

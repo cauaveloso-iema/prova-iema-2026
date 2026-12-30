@@ -64,6 +64,7 @@
                 'gestao_professores_setor_pedagogico': 'fa-chalkboard-teacher',
                 'aee_setor_pedagogico': 'fa-universal-access',
                 'calendario_setor_pedagogico': 'fa-calendar-alt',
+                'armarios_coordenacao_patio': 'fa-lock',
                 // 🆕 NOVO MÓDULO
                 'protocolo_provas_setor_pedagogico': 'fa-file-signature'
             };
@@ -80,6 +81,7 @@
                 'gestao_professores_setor_pedagogico': 'linear-gradient(135deg, #f59e0b, #d97706)',
                 'aee_setor_pedagogico': 'linear-gradient(135deg, #6366f1, #8b5cf6)',
                 'calendario_setor_pedagogico': 'linear-gradient(135deg, #8b5cf6, #7c3aed)',
+                'armarios_coordenacao_patio': 'linear-gradient(135deg, #0ea5e9, #0369a1)',
                 // 🆕 NOVO MÓDULO
                 'protocolo_provas_setor_pedagogico': 'linear-gradient(135deg, #1e3c72, #2a5298)'
             };

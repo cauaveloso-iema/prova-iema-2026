@@ -8,6 +8,32 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const User = require('../models/User');
 const logger = require('../utils/logger');
+const rateLimit = require('express-rate-limit');
+const EmailService = require('../services/email-service');
+
+const limiteCodigo = rateLimit({ windowMs: 15 * 60 * 1000, max: 20,
+  message: { success: false, error: 'Muitas tentativas. Aguarde alguns minutos.' } });
+const hashCodigo = c => crypto.createHash('sha256').update(c + process.env.JWT_SECRET).digest('hex');
+
+async function enviarCodigo(user) {
+  const codigo = String(crypto.randomInt(100000, 1000000));
+  user.codigoVerificacaoHash = hashCodigo(codigo);
+  user.codigoVerificacaoExpira = new Date(Date.now() + 15 * 60 * 1000);
+  user.codigoVerificacaoEnviadoEm = new Date();
+  user.codigoVerificacaoTentativas = 0;
+  await user.save();
+
+  const email = new EmailService();
+  await email.init();
+  const r = await email.sendEmail({
+    to: user.email,
+    subject: 'Código de confirmação - EducaPleno',
+    html: `<p>Seu código de confirmação de cadastro é:</p>
+           <h1 style="letter-spacing:5px">${codigo}</h1>
+           <p>Válido por 15 minutos. Se você não pediu este cadastro, ignore este e-mail.</p>`
+  });
+  return !!(r && r.success !== false);
+}
 
 // ============================================================
 // POST /api/auth/register
@@ -72,6 +98,14 @@ router.post('/register', async (req, res) => {
         error: 'Tipo de conta inválido. Use "aluno" ou "professor".'
       });
     }
+
+    // O nome é exibido no painel do admin: não aceitar HTML
+    if (/[<>"]/.test(String(nome))) {
+      return res.status(400).json({ success: false, error: 'Nome contém caracteres inválidos' });
+    }
+
+    // Cadastro que nunca confirmou o e-mail pode ser refeito pelo dono
+    await User.deleteMany({ email: emailNormalizado, statusCadastro: 'aguardando_email' });
 
     // ---------- 2. Duplicatas ----------
     const existente = await User.findOne({
@@ -149,9 +183,27 @@ router.post('/register', async (req, res) => {
       dadosUsuario.titulacao = titulacao || null;
     }
 
+    // Professor só entra depois de confirmar o e-mail E ser aprovado
+    if (roleFinal === 'professor') {
+      dadosUsuario.ativo = false;
+      dadosUsuario.statusCadastro = 'aguardando_email';
+    }
+
     // ---------- 4. Criar usuário ----------
     const user = new User(dadosUsuario);
     await user.save();
+
+    if (roleFinal === 'professor') {
+      const enviado = await enviarCodigo(user);
+      return res.status(201).json({
+        success: true,
+        requiresVerification: true,
+        email: user.email,
+        message: enviado
+          ? 'Enviamos um código para o seu e-mail.'
+          : 'Cadastro criado, mas o e-mail falhou. Use "Reenviar código".'
+      });
+    }
 
     logger.info(`✅ Novo cadastro: ${user.email} (${user.role})`);
 
@@ -205,6 +257,57 @@ router.post('/register', async (req, res) => {
       success: false,
       error: 'Erro interno ao criar conta. Tente novamente.'
     });
+  }
+});
+
+// ============================================================
+// CONFIRMAÇÃO DE E-MAIL DO PROFESSOR
+// ============================================================
+const buscarPendente = email => User.findOne({
+  email: String(email || '').toLowerCase().trim(),
+  statusCadastro: 'aguardando_email'
+}).select('+codigoVerificacaoHash +codigoVerificacaoExpira +codigoVerificacaoEnviadoEm +codigoVerificacaoTentativas');
+
+router.post('/verificar-email', limiteCodigo, async (req, res) => {
+  try {
+    const user = await buscarPendente(req.body?.email);
+    const falhar = error => res.status(400).json({ success: false, error });
+    if (!user) return falhar('Código inválido ou expirado.');
+    if (!user.codigoVerificacaoExpira || user.codigoVerificacaoExpira < new Date()) return falhar('Código expirado. Peça um novo.');
+    if (user.codigoVerificacaoTentativas >= 5) return falhar('Muitas tentativas. Peça um novo código.');
+
+    if (hashCodigo(String(req.body?.codigo || '').trim()) !== user.codigoVerificacaoHash) {
+      await User.updateOne({ _id: user._id }, { $inc: { codigoVerificacaoTentativas: 1 } });
+      return falhar('Código incorreto.');
+    }
+
+    user.emailVerificado = true;
+    user.statusCadastro = 'aguardando_aprovacao';
+    user.codigoVerificacaoHash = null;
+    user.codigoVerificacaoExpira = null;
+    await user.save();
+    res.json({ success: true, message: 'E-mail confirmado! Aguarde a aprovação do administrador para entrar.' });
+  } catch (error) {
+    logger.error('❌ Erro ao verificar e-mail:', error);
+    res.status(500).json({ success: false, error: 'Erro ao verificar o código' });
+  }
+});
+
+router.post('/reenviar-codigo', limiteCodigo, async (req, res) => {
+  try {
+    const user = await buscarPendente(req.body?.email);
+    if (user) {
+      if (Date.now() - new Date(user.codigoVerificacaoEnviadoEm || 0).getTime() < 60000) {
+        return res.status(429).json({ success: false, error: 'Aguarde 1 minuto para pedir outro código.' });
+      }
+      if (!await enviarCodigo(user)) {
+        return res.status(502).json({ success: false, error: 'Não foi possível enviar o e-mail. Tente mais tarde.' });
+      }
+    }
+    res.json({ success: true, message: 'Se o cadastro estiver pendente, um novo código foi enviado.' });
+  } catch (error) {
+    logger.error('❌ Erro ao reenviar código:', error);
+    res.status(500).json({ success: false, error: 'Erro ao reenviar o código' });
   }
 });
 

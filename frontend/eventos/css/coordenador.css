@@ -954,3 +954,21 @@ body.coord-body {
     .coord-hero-stats { width: 100%; }
     .coord-hero-stat { flex: 1; }
 }
+
+/* --- Abas do evento --- */
+.cd-tabs, .cd-filtro { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.cd-tab, .cd-filtro button { padding: 10px 14px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: #475569; font-weight: 700; cursor: pointer; }
+.cd-tab { flex: 1; }
+.cd-tab.ativa, .cd-filtro button.ativa { background: #0f766e; border-color: #0f766e; color: #fff; }
+.cd-badge { padding: 1px 8px; border-radius: 999px; background: #f59e0b; color: #fff; font-size: 12px; }
+.cd-aba { display: none; }
+.cd-aba.ativa { display: block; }
+.cd-ajuda { margin: 0 0 14px; padding: 12px 14px; border-radius: 10px; background: #ccfbf1; color: #115e59; font-size: 14px; }
+.cd-mais { margin-top: 16px; }
+.cd-mais > summary { cursor: pointer; font-weight: 800; color: #0f766e; margin-bottom: 12px; }
+.cd-insc { border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+.cd-insc > summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer; }
+.cd-linha { padding: 6px 0; border-bottom: 1px dashed #e2e8f0; font-size: 13px; }
+.cd-linha span { display: block; font-size: 11px; opacity: .7; }
+.cd-docs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.cd-paginas { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 12px; }

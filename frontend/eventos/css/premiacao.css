@@ -1,0 +1,51 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: #e9edf2; font-family: system-ui, "Segoe UI", Roboto, sans-serif; color: #14213d; }
+.painel { background: #fff; padding: 16px; border-bottom: 1px solid #d5dbe4; }
+.painel h1 { margin: 0; font-size: 22px; }
+.linha { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; }
+.campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.campos label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; }
+input, select { font: inherit; padding: 6px 8px; border: 1px solid #c3ccd8; border-radius: 6px; }
+button { font: inherit; font-weight: 600; padding: 9px 14px; border: 0; border-radius: 6px; background: #14213d; color: #fff; cursor: pointer; }
+.dica { margin: 0; font-size: 12px; color: #5a6472; }
+#aviso { color: #a14a00; font-size: 14px; text-align: center; margin: 12px 16px 0; }
+.envio { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: #eef6ff; border: 1px solid #cfe0f5; border-radius: 8px; padding: 12px; margin-bottom: 14px; }
+#situacao { font-size: 13px; color: #3c4a63; }
+button.secundario { background: #fff; color: #14213d; border: 1px solid #c3ccd8; }
+button[hidden] { display: none; }
+.barra { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 16px; background: #fff; }
+.so-participante { display: none; }
+body.participante .so-participante { display: flex; }
+body.participante .painel { display: none; }
+body.sem-avaliacao #btn-podios, body.sem-avaliacao #btn-classificacao, body.sem-avaliacao #f-nota, body.sem-avaliacao .marca { display: none; }
+.item { max-width: 297mm; margin: 20px auto; padding: 0 10px; }
+.item > button { margin-top: 8px; }
+.folha { container-type: inline-size; aspect-ratio: 297 / 210; background: #fffdf8; position: relative; overflow: hidden; }
+.moldura { position: absolute; inset: 2.4cqw; border: .7cqw solid var(--cor); outline: .15cqw solid var(--cor); outline-offset: -1.5cqw;
+    display: flex; flex-direction: column; align-items: center; text-align: center; padding: 3cqw 6cqw 2.5cqw; }
+.logo { height: 8cqw; max-width: 30cqw; object-fit: contain; }
+.org { font-size: 2cqw; margin: .5cqw 0 0; }
+.titulo { font-family: Georgia, "Times New Roman", serif; font-size: 5cqw; margin: .6cqw 0 0; }
+.medalha { width: 12cqw; height: 12cqw; flex-shrink: 0; margin: 1.2cqw 0; border-radius: 50%; background: var(--cor); color: #fff;
+    display: flex; align-items: center; justify-content: center; font: 700 4.6cqw Georgia, serif; border: .5cqw double #fff; box-shadow: 0 0 0 .4cqw var(--cor); }
+.texto { font-size: 2.2cqw; margin: .3cqw 0; }
+.equipe { font-family: Georgia, "Times New Roman", serif; font-size: 5cqw; font-weight: 700; margin: .4cqw 0; color: var(--cor-texto); overflow-wrap: anywhere; }
+.nomes { font-size: 1.8cqw; margin: 0; max-width: 75cqw; }
+.rodape { margin-top: auto; width: 100%; display: flex; justify-content: space-around; align-items: flex-end; gap: 3cqw; font-size: 1.7cqw; }
+.assinatura { min-width: 24cqw; border-top: .12cqw solid #14213d; padding-top: .4cqw; }
+#classificacao { display: none; background: #fff; padding: 24px; }
+#classificacao table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
+#classificacao th, #classificacao td { border-bottom: 1px solid #ccd3dd; padding: 6px 8px; text-align: left; font-size: 13px; }
+
+@page { size: A4 landscape; margin: 0; }
+@media print {
+    body { background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .painel, .item > button, #aviso { display: none; }
+    body.participante .so-participante { display: none; }
+    .item { margin: 0; padding: 0; max-width: none; break-after: page; }
+    .item:last-child { break-after: auto; }
+    .folha { width: 297mm; height: 209mm; aspect-ratio: auto; }
+    body.so-classificacao #certificados { display: none; }
+    body.so-classificacao #classificacao { display: block; padding: 14mm; }
+    #classificacao h2 { break-after: avoid; }
+}

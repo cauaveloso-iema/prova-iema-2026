@@ -1530,13 +1530,37 @@ router.get('/usuarios/filtro-turmas', authenticateTokenLocal, isSuperAdmin, asyn
   }
 });
 
+// ============================================================================
+// APROVAÇÃO DE CADASTRO DE PROFESSOR
+// ============================================================================
+router.put('/usuarios/:id/cadastro', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+  try {
+    const aprovar = req.body?.aprovar === true;
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ success: false, error: 'ID inválido' });
+    }
+    const user = await User.findOneAndUpdate(
+      { _id: req.params.id, statusCadastro: 'aguardando_aprovacao' },
+      { statusCadastro: aprovar ? 'aprovado' : 'recusado', ativo: aprovar },
+      { new: true }
+    );
+    if (!user) return res.status(404).json({ success: false, error: 'Cadastro pendente não encontrado' });
+    logger.info(`👤 Admin ${req.userId} ${aprovar ? 'aprovou' : 'recusou'} o cadastro de ${user.email}`);
+    res.json({ success: true, message: aprovar ? 'Professor aprovado' : 'Cadastro recusado' });
+  } catch (error) {
+    logger.error('❌ Erro ao aprovar cadastro:', error);
+    res.status(500).json({ success: false, error: 'Erro ao atualizar cadastro' });
+  }
+});
+
 router.get('/usuarios', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
   try {
     const { role, search, status, turma, page = 1, limit = 10 } = req.query;
 
     let query = {};
     if (role && role !== 'todos') query.role = role;
-    if (status && status !== 'todos') query.ativo = status === 'ativo';
+    if (status === 'pendente') query.statusCadastro = 'aguardando_aprovacao';
+    else if (status && status !== 'todos') query.ativo = status === 'ativo';
     if (turma && turma !== 'todas' && turma !== '') query.turma = turma;
 
     if (search && search.trim() !== '') {
@@ -1552,12 +1576,12 @@ router.get('/usuarios', authenticateTokenLocal, isSuperAdmin, async (req, res) =
     const skip = (parseInt(page) - 1) * parseInt(limit);
 
     // leve=1: só o necessário para listas (sem foto e QR Code)
-    const campos = req.query.leve === '1' ? 'nome email matricula role turma ativo precisaAcessibilidade' : null;
+    const campos = req.query.leve === '1' ? 'nome email matricula role turma ativo statusCadastro precisaAcessibilidade' : null;
 
     const [usuarios, total] = await Promise.all([
       User.find(query)
         // 🔥 ADICIONADO: fotoPerfil e fotoPerfilTipo
-        .select(campos || 'nome email cpf telefone matricula role eixo curso turma ano departamento titulacao ativo forcePasswordChange precisaAcessibilidade condicaoAcessibilidade dataSolicitacaoAcessibilidade twoFactorEnabled telefoneVerificado createdAt updatedAt qrCodeUsuario qrCodeUsuarioGeradoEm qrCodeUsuarioTipo fotoPerfil fotoPerfilTipo')
+        .select(campos || 'statusCadastro nome email cpf telefone matricula role eixo curso turma ano departamento titulacao ativo forcePasswordChange precisaAcessibilidade condicaoAcessibilidade dataSolicitacaoAcessibilidade twoFactorEnabled telefoneVerificado createdAt updatedAt qrCodeUsuario qrCodeUsuarioGeradoEm qrCodeUsuarioTipo fotoPerfil fotoPerfilTipo')
         .sort({ nome: 1 })
         .skip(skip)
         .limit(parseInt(limit))
@@ -1574,6 +1598,7 @@ router.get('/usuarios', authenticateTokenLocal, isSuperAdmin, async (req, res) =
       telefone: user.telefone || '',
       matricula: user.matricula || '',
       role: user.role || 'aluno',
+      statusCadastro: user.statusCadastro || 'aprovado',
       eixo: user.eixo || null,
       curso: user.curso || null,
       turma: user.turma || null,
@@ -2132,6 +2157,9 @@ router.put('/usuarios/:id/toggle-status', authenticateTokenLocal, isSuperAdmin, 
     logger.info(`🔄 Admin ${req.userId} alterando status do usuário ${id} para ${ativo ? 'ATIVO' : 'INATIVO'}`);
 
     const user = await User.findById(id);
+    if (user && ['aguardando_email', 'aguardando_aprovacao'].includes(user.statusCadastro)) {
+      return res.status(400).json({ success: false, error: 'Cadastro pendente: use os botões Aprovar ou Recusar.' });
+    }
     if (!user) {
       return res.status(404).json({ success: false, error: 'Usuário não encontrado' });
     }
@@ -2145,6 +2173,7 @@ router.put('/usuarios/:id/toggle-status', authenticateTokenLocal, isSuperAdmin, 
     }
 
     user.ativo = ativo;
+    if (!ativo) user.tokenVersion = (user.tokenVersion || 0) + 1;
     await user.save();
 
     logger.info(`✅ Usuário ${user.email} agora está ${ativo ? 'ATIVO' : 'INATIVO'}`);
@@ -4662,6 +4691,9 @@ router.put('/professores/:id/toggle-status', authenticateTokenLocal, isSuperAdmi
       return res.status(400).json({ success: false, error: 'Este usuário não é um professor' });
     }
 
+    if (['aguardando_email', 'aguardando_aprovacao'].includes(professor.statusCadastro)) {
+      return res.status(400).json({ success: false, error: 'Cadastro pendente: aprove ou recuse em Usuários.' });
+    }
     professor.ativo = ativo;
     await professor.save();
 

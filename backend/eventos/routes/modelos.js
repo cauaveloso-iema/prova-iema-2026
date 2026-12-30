@@ -11,6 +11,7 @@ const mongoose = require('mongoose');
 let logger = console;
 try { logger = require('../../../utils/logger'); } catch (_) {}
 
+const arquivosBanco = require('../services/arquivos-banco');
 let multer = null;
 try { multer = require('multer'); } catch (err) { logger.warn('⚠️ [EVENTOS] multer não instalado'); }
 
@@ -35,7 +36,7 @@ try {
 
         upload = multer({
             storage,
-            limits: { fileSize: 25 * 1024 * 1024, files: 20 },
+            limits: { fileSize: 5 * 1024 * 1024, files: 20 },
             fileFilter: (req, file, cb) => {
                 const ext = path.extname(file.originalname).toLowerCase();
                 if (['.pdf', '.doc', '.docx', '.txt', '.odt'].includes(ext)) return cb(null, true);
@@ -51,7 +52,9 @@ function sanitizarAnexos(anexosPayload) {
     const tiposAnexoValidos = ['edital', 'formulario', 'termo_lgpd', 'termo_imagem', 'outro', 'ficha_avaliacao'];
 
     return anexosPayload.map(a => {
-        if (!a.arquivo || !a.nomeOriginal) throw new Error('Anexo sem nome/arquivo');
+        if (!a.nomeOriginal) throw new Error('Anexo sem nome');
+        a.arquivo = a.arquivo || '';
+        a.avaliacaoCega = !!a.avaliacaoCega;
         if (!tiposAnexoValidos.includes(a.tipo)) a.tipo = 'outro';
 
         const ehEdital = a.tipo === 'edital';
@@ -83,8 +86,18 @@ function sanitizarAnexos(anexosPayload) {
                     descricao: String(c.descricao || '').trim(),
                     notaMaxima: parseFloat(c.notaMaxima) || 5,
                     obrigatorio: c.obrigatorio !== false,
+                    peso: parseFloat(c.peso) > 0 ? parseFloat(c.peso) : 1,
+                    categorias: Array.isArray(c.categorias)
+                        ? c.categorias.map(x => String(x).trim()).filter(Boolean) : [],
                     origemIA: !!c.origemIA
                 }));
+
+            // Nome de critério não pode repetir dentro de uma mesma categoria
+            a.criteriosAvaliacao.forEach((c, i) => {
+                const repetido = a.criteriosAvaliacao.slice(0, i).some(o => o.label === c.label
+                    && (!o.categorias.length || !c.categorias.length || o.categorias.some(x => c.categorias.includes(x))));
+                if (repetido) throw new Error(`Critério repetido: "${c.label}"`);
+            });
         } else {
             a.criteriosAvaliacao = [];
         }
@@ -215,10 +228,15 @@ router.post('/extrair-campos', authenticateToken, isSuperAdmin, (req, res, next)
     }
 });
 
-router.post('/', authenticateToken, isSuperAdmin, (req, res, next) => upload(req, res, next), async (req, res) => {
+// Devolve o erro do upload em português (ex.: arquivo grande demais)
+const receberAnexos = (req, res, next) => upload(req, res, (err) => err
+    ? res.status(400).json({ success: false, error: err.code === 'LIMIT_FILE_SIZE' ? 'Cada documento do modelo pode ter até 5 MB.' : err.message })
+    : next());
+
+router.post('/', authenticateToken, isSuperAdmin, receberAnexos, arquivosBanco.salvar('eventos'), async (req, res) => {
     try {
         const {
-            nomeModelo, descricao, anexos, requerAvaliacao, permiteMultiplasInscricoes,
+            nomeModelo, descricao, anexos, requerAvaliacao, permiteMultiplasInscricoes, confirmacaoAutomatica,
             usarSistemaCotas, publicoLaudoCotas, labelLaudoCotas, laudoCotasObrigatorio,
             anexosExtras, // 🔥
             usarCategorias, labelCategorias, categorias, categoriaObrigatoria // 🔥 NOVO
@@ -231,7 +249,8 @@ router.post('/', authenticateToken, isSuperAdmin, (req, res, next) => upload(req
             try { anexosPayload = typeof anexos === 'string' ? JSON.parse(anexos) : anexos; }
             catch (e) { return res.status(400).json({ success: false, error: 'anexos inválido' }); }
         }
-        anexosPayload = sanitizarAnexos(anexosPayload);
+        try { anexosPayload = sanitizarAnexos(anexosPayload); }
+        catch (e) { return res.status(400).json({ success: false, error: e.message }); }
 
         let extrasPayload = [];
         if (anexosExtras) {
@@ -269,6 +288,7 @@ router.post('/', authenticateToken, isSuperAdmin, (req, res, next) => upload(req
             criadoPor: req.userId,
             requerAvaliacao: requerAvaliacao === 'true' || requerAvaliacao === true,
             permiteMultiplasInscricoes: permiteMultiplasInscricoes === 'true' || permiteMultiplasInscricoes === true,
+            confirmacaoAutomatica: confirmacaoAutomatica !== 'false' && confirmacaoAutomatica !== false,
             usarSistemaCotas: usarSistemaCotas === 'true' || usarSistemaCotas === true,
             publicoLaudoCotas: ['professor', 'aluno', 'ambos'].includes(publicoLaudoCotas) ? publicoLaudoCotas : 'professor',
             labelLaudoCotas: (labelLaudoCotas || 'Laudo Médico').trim(),
@@ -281,14 +301,14 @@ router.post('/', authenticateToken, isSuperAdmin, (req, res, next) => upload(req
     }
 });
 
-router.put('/:id', authenticateToken, isSuperAdmin, (req, res, next) => upload(req, res, next), async (req, res) => {
+router.put('/:id', authenticateToken, isSuperAdmin, receberAnexos, arquivosBanco.salvar('eventos'), async (req, res) => {
     try {
         if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ success: false, error: 'ID inválido' });
         const modelo = await ModeloEvento.findById(req.params.id);
         if (!modelo) return res.status(404).json({ success: false, error: 'Modelo não encontrado' });
 
         const {
-            nomeModelo, descricao, anexos, requerAvaliacao, permiteMultiplasInscricoes,
+            nomeModelo, descricao, anexos, requerAvaliacao, permiteMultiplasInscricoes, confirmacaoAutomatica,
             usarSistemaCotas, publicoLaudoCotas, labelLaudoCotas, laudoCotasObrigatorio,
             anexosExtras,
             usarCategorias, labelCategorias, categorias, categoriaObrigatoria // 🔥 NOVO
@@ -299,6 +319,10 @@ router.put('/:id', authenticateToken, isSuperAdmin, (req, res, next) => upload(r
         if (requerAvaliacao !== undefined) modelo.requerAvaliacao = requerAvaliacao === 'true' || requerAvaliacao === true;
         if (permiteMultiplasInscricoes !== undefined) {
             modelo.permiteMultiplasInscricoes = permiteMultiplasInscricoes === 'true' || permiteMultiplasInscricoes === true;
+        }
+
+        if (confirmacaoAutomatica !== undefined) {
+            modelo.confirmacaoAutomatica = confirmacaoAutomatica !== 'false' && confirmacaoAutomatica !== false;
         }
 
         if (usarSistemaCotas !== undefined) modelo.usarSistemaCotas = usarSistemaCotas === 'true' || usarSistemaCotas === true;
@@ -316,7 +340,7 @@ router.put('/:id', authenticateToken, isSuperAdmin, (req, res, next) => upload(r
                 if (Array.isArray(parsed)) {
                     modelo.anexos = sanitizarAnexos(parsed);
                 }
-            } catch (e) { return res.status(400).json({ success: false, error: 'anexos inválido' }); }
+            } catch (e) { return res.status(400).json({ success: false, error: e.message || 'anexos inválido' }); }
         }
 
         if (anexosExtras) {
@@ -347,6 +371,21 @@ router.put('/:id', authenticateToken, isSuperAdmin, (req, res, next) => upload(r
 
         await modelo.save();
         res.json({ success: true, modelo });
+    } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+router.post('/:id/duplicar', authenticateToken, isSuperAdmin, async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ success: false, error: 'ID inválido' });
+        const original = await ModeloEvento.findById(req.params.id).lean();
+        if (!original) return res.status(404).json({ success: false, error: 'Modelo não encontrado' });
+        const { _id, createdAt, updatedAt, __v, ...dados } = original;
+        const copia = await ModeloEvento.create({
+            ...dados, nomeModelo: `${original.nomeModelo} (cópia)`, ativo: true, criadoPor: req.userId
+        });
+        res.status(201).json({ success: true, modelo: copia });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
     }

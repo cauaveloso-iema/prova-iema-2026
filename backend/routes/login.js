@@ -688,7 +688,11 @@ router.post('/auth/login', limiterLogin, async (req, res) => {
     if (!user.ativo) {
       return res.status(401).json({
         success: false,
-        error: 'Usuário inativo. Entre em contato com a administração.'
+        error: user.statusCadastro === 'aguardando_aprovacao'
+          ? 'Seu cadastro está aguardando a aprovação do administrador.'
+          : user.statusCadastro === 'aguardando_email'
+            ? 'Confirme seu e-mail. Se perdeu o código, faça o cadastro novamente.'
+            : 'Usuário inativo. Entre em contato com a administração.'
       });
     }
 

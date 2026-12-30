@@ -22,6 +22,35 @@ window.prompt = function(mensagem, valorPadrao) {
     return null;
 };
 
+// ========== ATIVAÇÃO DO TOTEM ==========
+const fetchOriginal = window.fetch.bind(window);
+window.fetch = async (url, opcoes = {}) => {
+  if (typeof url !== 'string' || !url.startsWith('/api/biblioteca-publica/')) return fetchOriginal(url, opcoes);
+  const headers = { ...(opcoes.headers || {}), 'x-totem-token': localStorage.getItem('totem_token') || '' };
+  const r = await fetchOriginal(url, { ...opcoes, headers });
+  if (r.status === 401) pedirCodigoTotem();
+  return r;
+};
+
+function pedirCodigoTotem() {
+  if (document.getElementById('ativacaoTotem')) return;
+  const caixa = document.createElement('div');
+  caixa.id = 'ativacaoTotem';
+  caixa.style.cssText = 'position:fixed;inset:0;background:#0f172a;z-index:999999;display:flex;align-items:center;justify-content:center;padding:16px';
+  caixa.innerHTML = `
+    <div style="background:#fff;color:#111;border-radius:16px;padding:24px;max-width:360px;width:100%;text-align:center">
+      <h3>Ativar este aparelho</h3>
+      <p>Peça o código do totem à equipe responsável.</p>
+      <input type="password" style="width:100%;padding:10px;margin:8px 0">
+      <button type="button" style="width:100%;padding:12px;background:#0ea5e9;color:#fff;border:0;border-radius:8px">Ativar</button>
+    </div>`;
+  document.body.appendChild(caixa);
+  caixa.querySelector('button').onclick = () => {
+    localStorage.setItem('totem_token', caixa.querySelector('input').value.trim());
+    location.reload();
+  };
+}
+
 let statusSistema = {};
 let cursos = [];
 let turmas = [];

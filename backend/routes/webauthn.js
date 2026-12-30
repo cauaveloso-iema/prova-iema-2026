@@ -51,12 +51,6 @@ function getChallenge(userId, type) {
 
 function deleteChallenge(userId) { challengeCache.delete(String(userId)); }
 
-// Converte string Base64URL para Buffer/ArrayBuffer (seguro para SimpleWebAuthn v9+)
-function toBuffer(str) {
-  if (typeof str !== 'string') return str;
-  return Buffer.from(str, 'base64url');
-}
-
 // Middleware de Auth (aceita token normal e token temporário 2FA)
 const authenticateToken = (req, res, next) => {
   const authHeader = req.headers['authorization'];
@@ -66,6 +60,16 @@ const authenticateToken = (req, res, next) => {
 
   jwt.verify(token, process.env.JWT_SECRET, async (err, decoded) => {
     if (err) return res.status(403).json({ success: false, error: 'Token inválido' });
+
+    try {
+      const conta = await User.findById(decoded.id).select('ativo');
+      if (!conta || conta.ativo === false) {
+        return res.status(403).json({ success: false, error: 'Usuário inativo. Entre em contato com a administração.' });
+      }
+    } catch (dbErr) {
+      logger.error('❌ WebAuthn: erro ao conferir a conta:', dbErr.message);
+      return res.status(503).json({ success: false, error: 'Não foi possível conferir a conta. Tente novamente.' });
+    }
 
     if (decoded.temp === true && decoded.purpose === '2fa') {
       req.userId = decoded.id; req.userRole = decoded.role; req.userNome = decoded.nome;
@@ -111,8 +115,7 @@ router.post('/auth/webauthn/register-options', authenticateToken, async (req, re
       userDisplayName: user.nome || user.email,
       attestationType: 'none',
       excludeCredentials: existentes.map(c => ({
-        id: toBuffer(c.credentialId),
-        type: 'public-key',
+        id: c.credentialId,
         transports: c.transports || []
       })),
       authenticatorSelection: {
@@ -142,7 +145,7 @@ router.post('/auth/webauthn/register-verify', authenticateToken, async (req, res
     const expectedChallenge = getChallenge(req.userId, 'register');
     if (!expectedChallenge) return res.status(400).json({ success: false, error: 'Challenge expirado' });
 
-    // Na v10+, a resposta deve ser passada diretamente, sem conversões manuais
+    // Na v11+, a resposta deve ser passada diretamente, sem conversões manuais
     const verification = await verifyRegistrationResponse({
       response: credential,
       expectedChallenge,
@@ -157,10 +160,10 @@ router.post('/auth/webauthn/register-verify', authenticateToken, async (req, res
       return res.status(400).json({ success: false, error: 'Verificação falhou' });
     }
 
-    // A v10+ retorna o objeto credential agregado
+    // A v11+ retorna o objeto credential agregado
     const { credential: newCredential } = verification.registrationInfo;
 
-    // Na v10+, credential.id já vem como string Base64URL; publicKey vem como Uint8Array
+    // Na v11+, credential.id já vem como string Base64URL; publicKey vem como Uint8Array
     const credencialIdStr = newCredential.id;
     const publicKeyBuffer = Buffer.from(newCredential.publicKey);
 
@@ -205,8 +208,7 @@ router.post('/auth/webauthn/authenticate-options', authenticateToken, async (req
     const options = await generateAuthenticationOptions({
       rpID: RP_ID,
       allowCredentials: credenciais.map(c => ({
-        id: toBuffer(c.credentialId),
-        type: 'public-key',
+        id: c.credentialId,
         transports: c.transports || []
       })),
       userVerification: 'preferred'
@@ -232,29 +234,16 @@ router.post('/auth/webauthn/authenticate-verify', authenticateToken, async (req,
     const credencialDb = await WebAuthnCredential.findOne({ credentialId: credential.id, userId: req.userId });
     if (!credencialDb) return res.status(404).json({ success: false, error: 'Credencial não encontrada' });
 
-    const response = {
-      id: credential.id,
-      rawId: toBuffer(credential.rawId || credential.id),
-      type: credential.type,
-      response: {
-        clientDataJSON: toBuffer(credential.response.clientDataJSON),
-        authenticatorData: toBuffer(credential.response.authenticatorData),
-        signature: toBuffer(credential.response.signature),
-        userHandle: credential.response.userHandle ? toBuffer(credential.response.userHandle) : null
-      },
-      clientExtensionResults: credential.clientExtensionResults || {},
-      authenticatorAttachment: credential.authenticatorAttachment || 'platform'
-    };
-
     const verification = await verifyAuthenticationResponse({
-      response,
+      response: credential,
       expectedChallenge,
       expectedOrigin: ORIGIN,
       expectedRPID: RP_ID,
-      authenticator: {
-        credentialID: toBuffer(credencialDb.credentialId),
-        credentialPublicKey: new Uint8Array(credencialDb.publicKey),
-        counter: credencialDb.counter || 0
+      credential: {
+        id: credencialDb.credentialId,
+        publicKey: new Uint8Array(credencialDb.publicKey),
+        counter: credencialDb.counter || 0,
+        transports: credencialDb.transports || []
       },
       requireUserVerification: true
     });

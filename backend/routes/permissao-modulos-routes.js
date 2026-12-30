@@ -94,6 +94,10 @@ const MODULOS_DISPONIVEIS = {
         nomeAmigavel: 'AEE - Atendimento Educacional Especializado',
         descricao: 'Permite acessar o módulo AEE: alunos com necessidades específicas, relatórios de acessibilidade e provas adaptadas'
     },
+    'armarios_coordenacao_patio': {
+        nomeAmigavel: 'Armários - Coordenação de Pátio',
+        descricao: 'Libera o módulo de vínculo de armários na Coordenação de Pátio'
+    },
     'calendario_setor_pedagogico': {
         nomeAmigavel: 'Calendário Acadêmico',
         descricao: 'Permite que usuários autorizados (Setor Pedagógico, Gestão Geral, etc) criem e editem eventos no calendário'

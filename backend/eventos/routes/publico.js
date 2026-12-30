@@ -13,13 +13,21 @@ const path = require('path');
 let logger = console;
 try { logger = require('../../../utils/logger'); } catch (_) {}
 
+const arquivosBanco = require('../services/arquivos-banco');
 let multer = null;
 try { multer = require('multer'); } catch (_) {}
 
 const Evento = require('../models/Evento');
 const ParticipanteEvento = require('../models/ParticipanteEvento');
 const Inscricao = require('../models/Inscricao');
+const { atualizarTotais } = require('../services/contagem');
+const EventoCertificado = require('../models/EventoCertificado');
 const SessaoAssinatura = require('../models/SessaoAssinaturaEvento');
+const regras = require('../services/regras');
+const arquivos = require('../services/arquivos');
+
+let QRCode = null;
+try { QRCode = require('qrcode'); } catch (_) {}
 
 // ---- Normalização ----
 function norm(s) {
@@ -86,14 +94,14 @@ try {
         const storage = multer.diskStorage({
             destination: (req, file, cb) => cb(null, dir),
             filename: (req, file, cb) => {
-                const unique = Date.now() + '-' + Math.round(Math.random() * 1e9);
+                const unique = crypto.randomBytes(16).toString('hex');
                 const ext = path.extname(file.originalname).toLowerCase();
                 cb(null, `participante-${unique}${ext}`);
             }
         });
         uploadParticipante = multer({
             storage,
-            limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+            limits: { fileSize: 2 * 1024 * 1024, files: 1 },
             fileFilter: (req, file, cb) => {
                 const ext = path.extname(file.originalname).toLowerCase();
                 if (['.pdf', '.png', '.jpg', '.jpeg', '.doc', '.docx'].includes(ext)) return cb(null, true);
@@ -114,6 +122,7 @@ async function lerTextoArquivo(caminhoRelativo) {
     if (!caminhoRelativo) return '';
     const rel = caminhoRelativo.replace(/^\/+/, '');
     const abs = path.join(__dirname, '..', '..', rel);
+    try { await arquivosBanco.restaurar(rel); } catch (e) { logger.error('❌ [EVENTOS] Erro restaurando arquivo:', e.message); }
     if (!fs.existsSync(abs)) return '';
 
     const ext = path.extname(abs).toLowerCase();
@@ -170,6 +179,7 @@ function autenticarParticipante(req, res, next) {
                 return res.status(403).json({ success: false, error: 'Token inválido' });
             }
             req.participanteId = decoded.id;
+            require('../services/ver-como').marcar(req, res, decoded);
             next();
         });
     } catch (e) {
@@ -187,13 +197,12 @@ router.post('/sessoes-assinatura', async (req, res) => {
         if (!sessaoId || String(sessaoId).length < 6) {
             return res.status(400).json({ success: false, error: 'sessaoId inválido' });
         }
-        if (!tipo) {
-            return res.status(400).json({ success: false, error: 'tipo obrigatório' });
+        if (tipo !== 'evento_termo') {
+            return res.status(400).json({ success: false, error: 'tipo inválido' });
         }
 
-        const existente = await SessaoAssinatura.findOne({ sessaoId });
-        if (existente) {
-            return res.json({ success: true, sessao: existente, jaExistia: true });
+        if (await SessaoAssinatura.exists({ sessaoId })) {
+            return res.status(409).json({ success: false, error: 'Sessão já existe' });
         }
 
         const nova = new SessaoAssinatura({
@@ -214,7 +223,7 @@ router.post('/sessoes-assinatura', async (req, res) => {
 
 router.get('/sessoes-assinatura/:id', async (req, res) => {
     try {
-        const sessao = await SessaoAssinatura.findOne({ sessaoId: req.params.id }).lean();
+        const sessao = await SessaoAssinatura.findOne({ sessaoId: req.params.id, tipo: 'evento_termo' }).lean();
         if (!sessao) {
             return res.status(404).json({ success: false, error: 'Sessão não encontrada' });
         }
@@ -230,11 +239,11 @@ router.get('/sessoes-assinatura/:id', async (req, res) => {
 router.put('/sessoes-assinatura/:id/assinar', async (req, res) => {
     try {
         const { assinaturaBase64, assinanteNome } = req.body;
-        if (!assinaturaBase64 || !String(assinaturaBase64).startsWith('data:image/')) {
+        if (!regras.ehImagemBase64(assinaturaBase64)) {
             return res.status(400).json({ success: false, error: 'Assinatura inválida' });
         }
 
-        const sessao = await SessaoAssinatura.findOne({ sessaoId: req.params.id });
+        const sessao = await SessaoAssinatura.findOne({ sessaoId: req.params.id, tipo: 'evento_termo' });
         if (!sessao) return res.status(404).json({ success: false, error: 'Sessão não encontrada' });
         if (sessao.expiraEm && new Date() > new Date(sessao.expiraEm)) {
             return res.status(400).json({ success: false, error: 'Sessão expirada' });
@@ -256,13 +265,26 @@ router.put('/sessoes-assinatura/:id/assinar', async (req, res) => {
 
 router.delete('/sessoes-assinatura/:id', async (req, res) => {
     try {
-        const sessao = await SessaoAssinatura.findOne({ sessaoId: req.params.id });
+        const sessao = await SessaoAssinatura.findOne({ sessaoId: req.params.id, tipo: 'evento_termo' });
         if (!sessao) return res.status(404).json({ success: false, error: 'Sessão não encontrada' });
         sessao.status = 'cancelado';
         await sessao.save();
         res.json({ success: true, sessao });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// QR Code do link de assinatura (só para endereços do próprio sistema)
+router.post('/qrcode', async (req, res) => {
+    try {
+        const destino = new URL(String(req.body?.url || ''));
+        if (!QRCode || destino.host !== req.get('host') || destino.href.length > 2000) {
+            return res.status(400).json({ success: false, error: 'URL inválida' });
+        }
+        res.json({ success: true, qrCode: await QRCode.toDataURL(destino.href, { margin: 1, width: 300 }) });
+    } catch (_) {
+        res.status(400).json({ success: false, error: 'URL inválida' });
     }
 });
 
@@ -333,10 +355,10 @@ router.post('/login', async (req, res) => {
 
 router.post('/:slug/anexo-participante', autenticarParticipante, (req, res, next) => {
     uploadParticipante(req, res, (err) => {
-        if (err) return res.status(400).json({ success: false, error: err.message });
+        if (err) return res.status(400).json({ success: false, error: err.code === 'LIMIT_FILE_SIZE' ? 'O arquivo passa de 2 MB.' : err.message });
         next();
     });
-}, async (req, res) => {
+}, arquivosBanco.salvar('eventos/participantes'), async (req, res) => {
     try {
         if (!req.file) return res.status(400).json({ success: false, error: 'Nenhum arquivo enviado' });
 
@@ -351,7 +373,7 @@ router.post('/:slug/anexo-participante', autenticarParticipante, (req, res, next
         const url = `/uploads/eventos/participantes/${req.file.filename}`;
         return res.status(201).json({
             success: true,
-            arquivo: url,
+            arquivo: arquivos.assinar(url),
             nomeOriginal: req.file.originalname,
             mimetype: req.file.mimetype,
             tamanho: req.file.size
@@ -373,6 +395,8 @@ router.post('/:slug/inscrever', autenticarParticipante, async (req, res) => {
         if (evento.status !== 'Publicado') return res.status(400).json({ success: false, error: 'Evento fechado' });
         if (agora < new Date(evento.dataInicioInscricao)) return res.status(400).json({ success: false, error: 'Inscrições ainda não começaram' });
         if (agora > new Date(evento.dataFimInscricao)) return res.status(400).json({ success: false, error: 'Inscrições encerradas' });
+        // Contador cheio pode estar desatualizado: confere nas inscrições antes de recusar
+        if (evento.vagas !== null && evento.totalParticipantes >= evento.vagas) await atualizarTotais([evento]);
         if (evento.vagas !== null && evento.totalParticipantes >= evento.vagas) return res.status(400).json({ success: false, error: 'Vagas esgotadas' });
 
         const existente = await Inscricao.findOne({ participanteId: req.participanteId, eventoId: evento._id });
@@ -381,6 +405,7 @@ router.post('/:slug/inscrever', autenticarParticipante, async (req, res) => {
                 success: false,
                 error: 'Você já está inscrito neste evento',
                 protocolo: existente.protocolo,
+                status: existente.status,
                 jaInscrito: true
             });
         }
@@ -388,8 +413,24 @@ router.post('/:slug/inscrever', autenticarParticipante, async (req, res) => {
         const participante = await ParticipanteEvento.findById(req.participanteId);
         if (!participante) return res.status(404).json({ success: false, error: 'Participante não encontrado' });
 
-        const { dadosPreenchidos, assinaturaBase64, assinaturasPorAnexo, anexosParticipante } = req.body;
-        const dados = dadosPreenchidos && typeof dadosPreenchidos === 'object' ? dadosPreenchidos : {};
+        const { dadosPreenchidos, assinaturaBase64, assinaturasPorAnexo } = req.body;
+        const anexosParticipante = arquivos.limparMapa(req.body.anexosParticipante);
+        const dados = dadosPreenchidos && typeof dadosPreenchidos === 'object' && !Array.isArray(dadosPreenchidos)
+            ? dadosPreenchidos : {};
+
+        // Só imagens e arquivos enviados pelo próprio sistema são aceitos
+        const objeto = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
+        if (assinaturaBase64 && !regras.ehImagemBase64(assinaturaBase64)) {
+            return res.status(400).json({ success: false, error: 'Assinatura inválida' });
+        }
+        if (!Object.values(objeto(assinaturasPorAnexo)).every(regras.ehImagemBase64)) {
+            return res.status(400).json({ success: false, error: 'Assinatura inválida' });
+        }
+        if (!Object.values(objeto(anexosParticipante)).every(regras.ehArquivoParticipante)) {
+            return res.status(400).json({ success: false, error: 'Anexo inválido. Envie o arquivo novamente.' });
+        }
+        const chavesAnexos = new Map(Object.entries(objeto(anexosParticipante))
+            .map(([k, v]) => [regras.chaveSegura(k), v]));
 
         const dadosAuto = {
             'Nome Completo': participante.nomeCompleto,
@@ -404,7 +445,7 @@ router.post('/:slug/inscrever', autenticarParticipante, async (req, res) => {
             if (v && !dados[k]) dados[k] = String(v);
         }
 
-        const assinaturasMap = (assinaturasPorAnexo && typeof assinaturasPorAnexo === 'object')
+        const assinaturasMap = (assinaturasPorAnexo && Object.keys(objeto(assinaturasPorAnexo)).length)
             ? assinaturasPorAnexo
             : (assinaturaBase64 ? { principal: assinaturaBase64 } : {});
 
@@ -441,29 +482,36 @@ router.post('/:slug/inscrever', autenticarParticipante, async (req, res) => {
                 return res.status(400).json({ success: false, error: `Campo obrigatório: ${campo.label}` });
             }
 
-            if (anexo.repetivel && Array.isArray(anexo.camposRepetiveis) && anexo.camposRepetiveis.length > 0) {
-                const grupoNorm = norm(anexo.labelGrupoRepetivel || 'Estudante');
-                const porIndice = {};
-                Object.keys(dados).forEach(k => {
-                    const kn = norm(k);
-                    const m = kn.match(/^([^\[]+)\[(\d+)\]\.(.+)$/);
-                    if (!m) return;
-                    if (norm(m[1]) !== grupoNorm) return;
-                    const i = parseInt(m[2]);
-                    if (!porIndice[i]) porIndice[i] = {};
-                    porIndice[i][m[3]] = dados[k];
-                });
-                Object.keys(porIndice).forEach(i => {
-                    for (const c of anexo.camposRepetiveis) {
-                        if (c.obrigatorio) {
-                            const campoNorm = norm(c.label);
-                            const encontrado = Object.keys(porIndice[i]).some(k => norm(k).includes(campoNorm));
-                            if (!encontrado) {
-                                return res.status(400).json({ success: false, error: `Campo obrigatório (${anexo.labelGrupoRepetivel || 'Estudante'} ${parseInt(i)+1}): ${c.label}` });
-                            }
-                        }
+            // Campos por integrante: chaves "Estudante[0].Nome" ou "Nome_aluno_0"
+            if (anexo.repetivel || anexo.tipoDadosTermo === 'estudante') {
+                const porAluno = (anexo.camposRepetiveis || []).length ? anexo.camposRepetiveis : (anexo.campos || []);
+                const porNome = new Map(porAluno.map(c => [norm(c.label), c]));
+                const integrantes = new Map();
+                for (const [k, v] of Object.entries(dados)) {
+                    const a = k.match(/^[^\[]+\[(\d+)\]\.(.+)$/);
+                    const b = a ? null : k.match(/^(.+)_aluno_(\d+)$/);
+                    if (!a && !b) continue;
+                    const indice = Number(a ? a[1] : b[2]);
+                    const nome = norm(a ? a[2] : b[1]);
+                    if (!porNome.has(nome)) continue;
+                    if (!integrantes.has(indice)) integrantes.set(indice, new Set());
+                    // datas vêm preenchidas sozinhas, então não indicam uso do bloco
+                    if (String(v ?? '').trim()) integrantes.get(indice).add(nome);
+                }
+                const usados = [...integrantes].filter(([, campos]) =>
+                    [...campos].some(n => porNome.get(n).tipo !== 'date'));
+                const obrigatorios = porAluno.filter(c => c.obrigatorio);
+                const grupo = anexo.labelGrupoRepetivel || 'Estudante';
+
+                if (obrigatorios.length && !usados.length) {
+                    return res.status(400).json({ success: false, error: `Preencha os dados de pelo menos um integrante (${grupo})` });
+                }
+                for (const [indice, preenchidos] of usados) {
+                    const falta = obrigatorios.find(c => !preenchidos.has(norm(c.label)));
+                    if (falta) {
+                        return res.status(400).json({ success: false, error: `Campo obrigatório (${grupo} ${indice + 1}): ${falta.label}` });
                     }
-                });
+                }
             }
 
             if (anexo.exigeAssinatura) {
@@ -479,10 +527,28 @@ router.post('/:slug/inscrever', autenticarParticipante, async (req, res) => {
 
             if (anexo.solicitaAnexo && anexo.anexoSolicitacaoObrigatorio) {
                 const chave = anexo.labelSolicitacaoAnexo || anexo.labelCustom || anexo.nomeOriginal;
-                if (!anexosParticipante || !anexosParticipante[chave]) {
+                if (!chavesAnexos.has(regras.chaveSegura(chave))) {
                     return res.status(400).json({ success: false, error: `Anexo obrigatório: ${chave}` });
                 }
             }
+        }
+
+        // Categoria e documentos extras
+        if (modelo?.usarCategorias && modelo.categorias?.length) {
+            const escolhida = dados.__categoria;
+            if (!escolhida && modelo.categoriaObrigatoria !== false) {
+                return res.status(400).json({ success: false, error: `Selecione: ${modelo.labelCategorias || 'Categoria'}` });
+            }
+            if (escolhida && !modelo.categorias.some(c => c.label === escolhida)) {
+                return res.status(400).json({ success: false, error: 'Categoria inválida' });
+            }
+        } else {
+            delete dados.__categoria;
+        }
+        const extraFaltando = (modelo?.anexosExtras || [])
+            .find(e => e.obrigatorio && !chavesAnexos.has(regras.chaveSegura(e.label)));
+        if (extraFaltando) {
+            return res.status(400).json({ success: false, error: `Anexo obrigatório: ${extraFaltando.label}` });
         }
 
         // Validação de cotas
@@ -510,6 +576,22 @@ router.post('/:slug/inscrever', autenticarParticipante, async (req, res) => {
         }
 
         const dadosSanitizados = sanitizarChaves(dados);
+
+        // Uma equipe pode entrar em várias modalidades, mas só uma vez em cada
+        const equipe = regras.nomeDaEquipe(dadosSanitizados);
+        if (existente && equipe && dadosSanitizados.__categoria) {
+            const minhas = await Inscricao.find({
+                participanteId: req.participanteId, eventoId: evento._id, status: { $ne: 'Cancelada' }
+            }).select('dadosPreenchidos protocolo').lean();
+            const repetida = minhas.find(i => i.dadosPreenchidos?.__categoria === dadosSanitizados.__categoria
+                && regras.norm(regras.nomeDaEquipe(i.dadosPreenchidos) || '') === regras.norm(equipe));
+            if (repetida) {
+                return res.status(409).json({
+                    success: false,
+                    error: `A equipe "${equipe}" já está inscrita em ${dadosSanitizados.__categoria} (protocolo ${repetida.protocolo}).`
+                });
+            }
+        }
         const assinaturasSanitizadas = sanitizarChaves(assinaturasMap);
         const anexosSanitizados = sanitizarChaves(anexosParticipante || {});
 
@@ -518,16 +600,29 @@ router.post('/:slug/inscrever', autenticarParticipante, async (req, res) => {
             eventoId: evento._id,
             dadosPreenchidos: dadosSanitizados,
             protocolo: gerarProtocolo(),
-            status: 'Pendente',
+            status: evento.modeloId?.confirmacaoAutomatica === false ? 'Pendente' : 'Confirmada',
             ipInscricao: req.ip,
             userAgent: req.headers['user-agent'] || null,
+            lancadoPorAdmin: req.impersonadoPor || null,
             assinaturaBase64: assinaturaBase64 || Object.values(assinaturasMap)[0] || null,
             assinaturasPorAnexo: assinaturasSanitizadas,
             anexosParticipante: anexosSanitizados
         });
 
-        await inscricao.save();
-        await Evento.findByIdAndUpdate(evento._id, { $inc: { totalParticipantes: 1 } });
+        // Reserva a vaga antes de gravar, para duas pessoas não pegarem a última
+        const reserva = await Evento.updateOne(
+            evento.vagas === null ? { _id: evento._id } : { _id: evento._id, totalParticipantes: { $lt: evento.vagas } },
+            { $inc: { totalParticipantes: 1 } }
+        );
+        if (!reserva.modifiedCount) {
+            return res.status(400).json({ success: false, error: 'Vagas esgotadas' });
+        }
+        try {
+            await inscricao.save();
+        } catch (e) {
+            await Evento.updateOne({ _id: evento._id }, { $inc: { totalParticipantes: -1 } });
+            throw e;
+        }
         res.status(201).json({
             success: true,
             inscricao: {
@@ -544,6 +639,27 @@ router.post('/:slug/inscrever', autenticarParticipante, async (req, res) => {
 });
 
 // ============================================================================
+// GET /minhas-inscricoes/:id/certificado — só o dono da inscrição
+// ============================================================================
+router.get('/minhas-inscricoes/:id/certificado', autenticarParticipante, async (req, res) => {
+    try {
+        const naoHa = () => res.status(404).json({ success: false, error: 'Certificado ainda não disponível.' });
+        if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return naoHa();
+        const inscricao = await Inscricao.findOne({ _id: req.params.id, participanteId: req.participanteId })
+            .select('eventoId status').lean();
+        if (!inscricao || inscricao.status === 'Cancelada') return naoHa();
+        const cert = await EventoCertificado.findOne({ eventoId: inscricao.eventoId }).lean();
+        const linha = cert?.linhas.find(l => l.inscricaoId === String(inscricao._id));
+        if (!linha) return naoHa();
+        const { titulo, org, data, assinaturas, mostrarPontuacao, logo, comAvaliacao } = cert;
+        res.json({ success: true, certificado: { titulo, org, data, assinaturas, mostrarPontuacao, logo, comAvaliacao }, linha });
+    } catch (error) {
+        logger.error('❌ [EVENTOS] Erro no certificado:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// ============================================================================
 // GET /minhas-inscricoes
 // ============================================================================
 router.get('/minhas-inscricoes', autenticarParticipante, async (req, res) => {
@@ -552,6 +668,10 @@ router.get('/minhas-inscricoes', autenticarParticipante, async (req, res) => {
             .sort({ createdAt: -1 })
             .populate({ path: 'eventoId', select: 'titulo slug status dataInicioInscricao dataFimInscricao dataInicioEvento dataFimEvento vagas totalParticipantes local descricaoPublica permiteMultiplasInscricoes' })
             .lean();
+        const liberados = await EventoCertificado.find({ eventoId: { $in: inscricoes.map(i => i.eventoId?._id).filter(Boolean) } })
+            .select('linhas.inscricaoId').lean();
+        const comCertificado = new Set(liberados.flatMap(c => c.linhas.map(l => l.inscricaoId)));
+        await atualizarTotais(inscricoes.map(i => i.eventoId), { gravar: false });
         const agora = new Date();
         const resultado = inscricoes.filter(i => i.eventoId).map(i => {
             const ev = i.eventoId;
@@ -561,8 +681,14 @@ router.get('/minhas-inscricoes', autenticarParticipante, async (req, res) => {
             return {
                 _id: i._id, protocolo: i.protocolo, status: i.status, createdAt: i.createdAt,
                 dadosPreenchidos: Object.fromEntries(Object.entries(i.dadosPreenchidos || {}).filter(([k]) => k !== '__assinaturas')),
-                anexosParticipante: i.anexosParticipante || {},
+                anexosParticipante: arquivos.assinarMapa(i.anexosParticipante),
                 temAssinatura: !!i.assinaturaBase64, categoria,
+                temCertificado: comCertificado.has(String(i._id)),
+                // Só quando o evento aceita várias e ainda está recebendo
+                podeInscreverNovamente: !!ev.permiteMultiplasInscricoes && ev.status === 'Publicado' &&
+                    !!ev.dataInicioInscricao && !!ev.dataFimInscricao &&
+                    agora >= new Date(ev.dataInicioInscricao) && agora <= new Date(ev.dataFimInscricao) &&
+                    (ev.vagas == null || ev.totalParticipantes < ev.vagas),
                 evento: {
                     _id: ev._id, titulo: ev.titulo, slug: ev.slug, status: ev.status, local: ev.local,
                     descricaoPublica: ev.descricaoPublica,
@@ -594,6 +720,7 @@ router.get('/:slug', opcionalmenteAutenticar, async (req, res) => {
 
         if (!evento) return res.status(404).json({ success: false, error: 'Evento não encontrado' });
 
+        await atualizarTotais([evento], { gravar: false });
         const agora = new Date();
         const inscricaoAberta = evento.status === 'Publicado' &&
             evento.dataInicioInscricao && evento.dataFimInscricao &&

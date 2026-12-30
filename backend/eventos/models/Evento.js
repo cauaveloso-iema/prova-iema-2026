@@ -57,7 +57,10 @@ const EventoSchema = new mongoose.Schema({
     // 🔥 NOVO: Snapshot do flag do modelo no momento da criação/edição do evento.
     //    Motivo: se o modelo for editado depois, o comportamento do evento
     //    existente NÃO muda — evita inscrições quebrarem retroativamente.
-    permiteMultiplasInscricoes: { type: Boolean, default: false }
+    permiteMultiplasInscricoes: { type: Boolean, default: false },
+
+    // Cópia da ficha de avaliação, gravada na primeira avaliação
+    fichaAvaliacao: { type: [mongoose.Schema.Types.Mixed], default: [] }
 }, { timestamps: true, strictPopulate: false });
 
 EventoSchema.index({ status: 1 });
@@ -81,7 +84,7 @@ EventoSchema.set('toObject', { virtuals: true });
 let EventoModel;
 if (mongoose.models.Evento) {
     const paths = Object.keys(mongoose.models.Evento.schema.paths || {});
-    if (!paths.includes('modeloId') || !paths.includes('slug') || !paths.includes('criadoPorModel') || !paths.includes('permiteMultiplasInscricoes')) {
+    if (!paths.includes('modeloId') || !paths.includes('slug') || !paths.includes('criadoPorModel') || !paths.includes('permiteMultiplasInscricoes') || !paths.includes('fichaAvaliacao')) {
         console.warn('⚠️ [EVENTOS] Model Evento em cache desatualizado. Recriando...');
         delete mongoose.models.Evento;
     }

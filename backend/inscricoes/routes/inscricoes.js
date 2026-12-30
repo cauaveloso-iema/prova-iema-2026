@@ -1085,7 +1085,12 @@ router.delete('/admin/:id', authenticateToken, isAdmin, async (req, res) => {
 });
 
 // ---- GET /publica/alunos-todos ----
-router.get('/publica/alunos-todos', async (req, res) => {
+const somenteEquipe = (req, res, next) =>
+    (req.tokenTemp || req.userRole === 'aluno')
+        ? res.status(403).json({ success: false, error: 'Acesso negado' })
+        : next();
+
+router.get('/publica/alunos-todos', authenticateToken, somenteEquipe, async (req, res) => {
     try {
         const termo = String(req.query.nome || '').trim();
         const turmaFiltro = String(req.query.turma || '').trim();

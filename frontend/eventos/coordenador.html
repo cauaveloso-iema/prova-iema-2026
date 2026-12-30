@@ -1,6 +1,7 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-perfil="coordenador">
 <head>
+    <script src="/eventos/js/ver-como-sessao.js?v=1"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
     <title>Portal do Coordenador — EducaPleno</title>
@@ -16,6 +17,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="stylesheet" href="/css/styles.css">
     <link rel="stylesheet" href="/eventos/css/coordenador.css?v=5">
+    <link rel="stylesheet" href="/eventos/css/tema.css?v=3">
 </head>
 <body class="coord-body">
 
@@ -163,7 +165,7 @@
         <section class="coord-hero">
             <div class="coord-hero-info">
                 <h1><i class="fas fa-calendar-check"></i> Meus Eventos</h1>
-                <p>Selecione um evento à esquerda para gerenciar avaliadores, sorteios e relatórios.</p>
+                <p>Escolha um evento à esquerda e siga as abas: inscrições, avaliadores, avaliação e resultados.</p>
             </div>
             <div class="coord-hero-stats">
                 <div class="coord-hero-stat">
@@ -214,21 +216,34 @@
                                 <p id="ev-descricao" class="coord-muted">—</p>
                             </div>
                             <div class="coord-event-meta">
+<a class="coord-btn coord-btn-primary coord-btn-sm" href="avaliador.html"><i class="fas fa-star"></i> Avaliar trabalhos</a>
                                 <div><i class="fas fa-calendar"></i> <span id="ev-periodo">—</span></div>
                                 <div><i class="fas fa-map-marker-alt"></i> <span id="ev-local">—</span></div>
                             </div>
                         </div>
                     </div>
 
-                    <!-- ============================================== -->
-                    <!-- CARD DE AVALIADORES -->
-                    <!-- ============================================== -->
-                    <div class="coord-card">
+                    <nav class="cd-tabs"><button type="button" class="cd-tab" data-aba="inscricoes"><i class="fas fa-inbox"></i> Inscrições <span id="cd-pendentes" class="cd-badge" hidden></span></button><button type="button" class="cd-tab" data-aba="equipe"><i class="fas fa-users"></i> Avaliadores</button><button type="button" class="cd-tab" data-aba="avaliacao"><i class="fas fa-star"></i> Avaliação</button><button type="button" class="cd-tab" data-aba="resultados"><i class="fas fa-trophy"></i> Resultados</button></nav>
+<div class="cd-aba" data-aba="inscricoes">
+<p class="cd-ajuda"><i class="fas fa-circle-info"></i> Confira quem se inscreveu. <b>Pendente</b> aguarda a sua conferência; <b>Confirmar</b> aceita a inscrição e <b>Recusar</b> a cancela.</p>
+<div class="coord-card"><div class="cd-filtro" id="cd-filtro"></div><div id="cd-inscricoes"></div></div>
+</div>
+<div class="cd-aba" data-aba="equipe">
+<p class="cd-ajuda"><i class="fas fa-circle-info"></i> Quem pode dar notas neste evento.</p>
+<div class="coord-card">
                         <div class="coord-card-header">
                             <h3><i class="fas fa-users"></i> Avaliadores do Evento</h3>
                         </div>
 
-                        <!-- Vínculo manual por e-mail -->
+                        <!-- 🔥 Lista de já vinculados -->
+                        <div style="margin-top:20px; padding-top:16px; border-top:2px dashed var(--coord-border, #e2e8f0);">
+                            <h4 style="font-size:14px; font-weight:800; color:var(--coord-text, #1e293b); margin:0 0 8px 0;">
+                                <i class="fas fa-user-check" style="color:#10b981;"></i> Avaliadores já vinculados ao evento
+                            </h4>
+                            <ul class="coord-user-list" id="lista-avaliadores"></ul>
+                        </div>
+                    <details class="cd-mais"><summary><i class="fas fa-user-plus"></i> Adicionar avaliador</summary>
+<!-- Vínculo manual por e-mail -->
                         <div class="coord-add-row">
                             <input type="email" id="email-avaliador" class="coord-input" placeholder="E-mail do avaliador cadastrado">
                             <button class="coord-btn coord-btn-primary" onclick="vincularAvaliador()">
@@ -262,17 +277,12 @@
                                 style="max-height:320px; overflow-y:auto;"></ul>
                         </div>
 
-                        <!-- 🔥 Lista de já vinculados -->
-                        <div style="margin-top:20px; padding-top:16px; border-top:2px dashed var(--coord-border, #e2e8f0);">
-                            <h4 style="font-size:14px; font-weight:800; color:var(--coord-text, #1e293b); margin:0 0 8px 0;">
-                                <i class="fas fa-user-check" style="color:#10b981;"></i> Avaliadores já vinculados ao evento
-                            </h4>
-                            <ul class="coord-user-list" id="lista-avaliadores"></ul>
-                        </div>
-                    </div>
-
-                    <!-- Configuração da avaliação -->
-                    <div class="coord-card">
+                        </details>
+</div>
+</div>
+<div class="cd-aba" data-aba="avaliacao">
+<p class="cd-ajuda"><i class="fas fa-circle-info"></i> Defina como os trabalhos serão avaliados. A atribuição manual só é necessária se o modo escolhido for manual. Para dar as suas próprias notas, use <a href="avaliador.html">Avaliar trabalhos</a>.</p>
+<div class="coord-card">
                         <div class="coord-card-header">
                             <h3><i class="fas fa-cog"></i> Configuração da Avaliação</h3>
                         </div>
@@ -280,9 +290,7 @@
                             <div class="coord-empty"><i class="fas fa-circle-notch fa-spin"></i> Carregando...</div>
                         </div>
                     </div>
-
-                    <!-- Atribuição manual -->
-                    <div class="coord-card">
+<div class="coord-card">
                         <div class="coord-card-header">
                             <h3><i class="fas fa-tasks"></i> Atribuição Manual de Avaliadores</h3>
                         </div>
@@ -290,9 +298,10 @@
                             <div class="coord-empty"><i class="fas fa-circle-notch fa-spin"></i> Carregando...</div>
                         </div>
                     </div>
-
-                    <!-- Relatório -->
-                    <div class="coord-card">
+</div>
+<div class="cd-aba" data-aba="resultados">
+<p class="cd-ajuda"><i class="fas fa-circle-info"></i> Acompanhe as notas e, ao terminar, gere os certificados.</p>
+<div class="coord-card">
                         <div class="coord-card-header">
                             <h3><i class="fas fa-chart-bar"></i> Relatório</h3>
                             <button class="coord-btn coord-btn-outline coord-btn-sm" onclick="atualizarRelatorio()">
@@ -300,9 +309,20 @@
                             </button>
                         </div>
                         <div id="relatorio-area">
-                            <div class="coord-empty">Clique em atualizar para carregar as estatísticas.</div>
+                            <div class="coord-empty">Carregando...</div>
                         </div>
                     </div>
+<div class="coord-card">
+                        <div class="coord-card-header">
+                            <h3><i class="fas fa-award"></i> Certificados e premiação</h3>
+                            <a id="link-certificados" class="coord-btn coord-btn-primary coord-btn-sm" href="#" target="_blank" rel="noopener">
+                                <i class="fas fa-paper-plane"></i> Gerar e enviar
+                            </a>
+                        </div>
+                        <p class="coord-muted coord-small">Certificados em PDF, artes de premiação e envio para a área do participante.</p>
+                    </div>
+</div>
+
                 </div>
             </section>
         </div>
@@ -310,6 +330,6 @@
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="/eventos/js/coordenador.js?v=5"></script>
+<script src="/eventos/js/coordenador.js?v=20261232"></script>
 </body>
 </html>

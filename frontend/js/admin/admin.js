@@ -302,6 +302,17 @@ class AdminPanel {
                     { label: 'Nova Aba', icone: 'fas fa-external-link-alt', metodo: 'abrirSupervisaoNovaAba', tipo: 'white' }
                 ]
             },
+            'coordenacao-patio': {
+                titulo: 'Painel da Coordenação de Pátio',
+                subtitulo: 'Acesso total - Refeições e armários',
+                icone: 'fas fa-running',
+                gradiente: 'gradient-orange',
+                src: '/coordenacao-patio.html',
+                actions: [
+                    { label: 'Recarregar', icone: 'fas fa-sync-alt', metodo: 'recarregarCoordenacaoPatio', tipo: 'primary' },
+                    { label: 'Nova Aba', icone: 'fas fa-external-link-alt', metodo: 'abrirCoordenacaoPatioNovaAba', tipo: 'white' }
+                ]
+            },
             'gestao-geral': {
                 titulo: 'Painel de Gestão Geral',
                 subtitulo: 'Acesso total - Rodízios e atrasos',
@@ -766,6 +777,7 @@ class AdminPanel {
             configuracoes: 'Configurações do Sistema',
             'cozinha-monitoramento': 'Cozinha - Monitoramento',
             'enfermaria-monitoramento': 'Enfermaria - Monitoramento',
+            'coordenacao-patio': 'Painel da Coordenação de Pátio',
             'gestao-geral': 'Painel de Gestão Geral',
             'setor-pedagogico': 'Painel do Setor Pedagógico',
             supervisao: 'Painel de Supervisão',
@@ -870,6 +882,9 @@ class AdminPanel {
             // ==================================================================
             case 'enfermaria-monitoramento':
                 await this.loadEnfermaria();
+                break;
+            case 'coordenacao-patio':
+                await this.loadCoordenacaoPatio();
                 break;
             case 'gestao-geral':
                 await this.loadGestaoGeral();
@@ -5683,6 +5698,15 @@ class AdminPanel {
     // ============================================
     recarregarAssistenteSocial() { this.recarregarIframe('assistente-social'); }
     abrirAssistenteSocialNovaAba() { this.abrirIframeNovaAba('assistente-social'); }
+
+    // COORDENAÇÃO DE PÁTIO
+
+    async loadCoordenacaoPatio() {
+        document.getElementById('contentArea').innerHTML = this.renderIframeModule('coordenacao-patio');
+    }
+
+    recarregarCoordenacaoPatio() { this.recarregarIframe('coordenacao-patio'); }
+    abrirCoordenacaoPatioNovaAba() { this.abrirIframeNovaAba('coordenacao-patio'); }
 
     // GESTAO GERAL
 

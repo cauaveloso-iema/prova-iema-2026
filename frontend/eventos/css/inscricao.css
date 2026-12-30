@@ -828,3 +828,25 @@ html, body { margin: 0; padding: 0; }
     line-height: 1.5;
 }
 .modal-ajuda-aviso-resposta i { color: #10b981; margin-right: 6px; }
+
+
+/* Os textos dentro dos selos do topo não são selos também */
+body .insc-hero .insc-meta span span { background: none; border: 0; padding: 0; box-shadow: none; backdrop-filter: none; }
+
+/* Grade dos campos do modelo (larguras definidas em js/formulario.js) */
+.insc-grade { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px 14px; align-items: end; }
+.insc-grade > * { min-width: 0; }
+.insc-endereco { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; }
+.insc-endereco-titulo { font-weight: 700; color: #1e293b; font-size: 15px; }
+.insc-endereco-ajuda { color: #52607a; font-size: 13px; margin: 2px 0 12px; }
+@media (max-width: 640px) {
+    .insc-grade > * { grid-column: 1 / -1 !important; }
+    .insc-endereco { padding: 12px; }
+}
+
+/* Evento fechado: só o aviso, sem termo nem botão */
+.insc-fechada > :not(#campos-inscricao) { display: none !important; }
+.insc-aviso-fechada { text-align: center; padding: 28px 12px; color: #475569; }
+.insc-aviso-fechada i { font-size: 34px; color: #94a3b8; }
+.insc-aviso-fechada h3 { margin: 12px 0 4px; font-size: 18px; color: #1e293b; }
+.insc-aviso-fechada p { margin: 0; }

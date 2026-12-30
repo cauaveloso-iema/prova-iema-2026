@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1192.0",
-    "@simplewebauthn/server": "^10.0.1",
+    "@simplewebauthn/server": "^13.3.3",
     "@tensorflow/tfjs": "^4.22.0",
     "@tensorflow/tfjs-core": "^4.22.0",
     "@tensorflow/tfjs-node": "4.22.0",
@@ -47,7 +47,7 @@
     "multer": "^2.1.1",
     "node-cron": "^4.6.0",
     "node-fetch": "^3.3.2",
-    "nodemailer": "^7.0.13",
+    "nodemailer": "^11.4.1",
     "openai": "^4.20.0",
     "pdf-lib": "^1.17.1",
     "pdf-parse": "^2.4.5",
@@ -59,6 +59,9 @@
     "twilio": "^5.12.2",
     "web-push": "^3.6.7",
     "ws": "^8.22.0"
+  },
+  "overrides": {
+    "adm-zip": "~0.6.1"
   },
   "devDependencies": {
     "nodemon": "^3.0.1"

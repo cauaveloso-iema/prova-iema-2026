@@ -86,7 +86,7 @@ try {
 // ============================================================================
 // CONFIGURAÇÕES
 // ============================================================================
-const JWT_SECRET = process.env.JWT_SECRET || 'troque-este-secret';
+const JWT_SECRET = process.env.JWT_SECRET;
 const TOKEN_FINAL_TTL = '7d';
 
 // Se '1', admin e super_admin NÃO podem usar a biometria nativa do app

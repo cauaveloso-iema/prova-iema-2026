@@ -271,12 +271,11 @@
             eventos = data.eventos || [];
 
             document.getElementById('hero-eventos').textContent = eventos.length;
-            let totalAv = 0, totalIns = 0;
+            let totalIns = 0;
             eventos.forEach(e => {
-                totalAv += (e.coordenadores || []).length || 0;
                 totalIns += e.totalParticipantes || 0;
             });
-            document.getElementById('hero-avaliadores').textContent = totalAv;
+            document.getElementById('hero-avaliadores').textContent = data.totalAvaliadores ?? '—';
             document.getElementById('hero-inscricoes').textContent = totalIns;
 
             if (eventos.length === 0) {
@@ -300,6 +299,11 @@
     }
     window.carregarEventos = carregarEventos;
 
+    // Voltou para a aba: busca os números de novo no banco
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && document.getElementById('tela-painel')?.offsetParent) carregarEventos();
+    });
+
     async function selecionar(id) {
         evAtual = eventos.find(e => e._id === id);
         if (!evAtual) return;
@@ -314,12 +318,16 @@
         document.getElementById('ev-periodo').textContent = `${ini} → ${fim}`;
         document.getElementById('ev-status').innerHTML = `<i class="fas fa-circle"></i> ${escapeHtml(evAtual.status || '—')}`;
         document.getElementById('email-avaliador').value = '';
-        document.getElementById('relatorio-area').innerHTML = '<div class="coord-empty">Clique em atualizar para carregar as estatísticas.</div>';
+        document.getElementById('link-certificados').href = `/eventos/premiacao.html?evento=${encodeURIComponent(id)}`;
+        document.getElementById('relatorio-area').innerHTML = '<div class="coord-empty">Abra a aba Resultados para carregar.</div>';
 
         document.querySelectorAll('.coord-event-item').forEach(el => el.classList.remove('active'));
         document.querySelectorAll('.coord-event-item').forEach(el => {
             if (el.getAttribute('onclick')?.includes(id)) el.classList.add('active');
         });
+
+        abrirAba('inscricoes');
+        carregarInscricoesCoord();
 
         avaliadoresCadastradosCache = [];
         const busca = document.getElementById('busca-avaliador-cadastrado');
@@ -331,6 +339,86 @@
         await carregarAtribuicaoManual();
     }
     window.selecionar = selecionar;
+
+    // ---------- Abas ----------
+    function abrirAba(id) {
+        document.querySelectorAll('.cd-tab, .cd-aba').forEach(el => el.classList.toggle('ativa', el.dataset.aba === id));
+    }
+    document.addEventListener('click', e => {
+        const tab = e.target.closest('.cd-tab');
+        if (!tab) return;
+        abrirAba(tab.dataset.aba);
+        if (tab.dataset.aba === 'resultados') atualizarRelatorio();
+    });
+
+    // ---------- Conferência das inscrições ----------
+    let inscricoesCoord = [];
+    let filtroInsc = 'Pendente';
+
+    async function carregarInscricoesCoord() {
+        const area = document.getElementById('cd-inscricoes');
+        const eventoId = evAtual._id;
+        inscricoesCoord = [];
+        document.getElementById('cd-filtro').innerHTML = '';
+        document.getElementById('cd-pendentes').hidden = true;
+        area.innerHTML = '<div class="coord-empty"><i class="fas fa-circle-notch fa-spin"></i> Carregando...</div>';
+        try {
+            const data = await api(`/api/eventos/inscricoes/coordenador/${eventoId}`);
+            if (evAtual._id !== eventoId) return; // o usuário já trocou de evento
+            inscricoesCoord = data.inscricoes || [];
+            filtroInsc = inscricoesCoord.some(i => i.status === 'Pendente') ? 'Pendente' : '';
+            renderInscricoes();
+        } catch (err) {
+            area.innerHTML = `<div class="coord-empty">${escapeHtml(err.message)}</div>`;
+        }
+    }
+
+    function renderInscricoes() {
+        const pendentes = inscricoesCoord.filter(i => i.status === 'Pendente').length;
+        const badge = document.getElementById('cd-pendentes');
+        badge.hidden = !pendentes;
+        badge.textContent = pendentes;
+
+        const filtro = document.getElementById('cd-filtro');
+        filtro.innerHTML = [['Pendente', `Pendentes (${pendentes})`], ['Confirmada', 'Confirmadas'], ['', `Todas (${inscricoesCoord.length})`]]
+            .map(([v, t]) => `<button type="button" data-v="${v}" class="${v === filtroInsc ? 'ativa' : ''}">${t}</button>`).join('');
+        filtro.querySelectorAll('button').forEach(b => b.onclick = () => { filtroInsc = b.dataset.v; renderInscricoes(); });
+
+        const lista = inscricoesCoord.filter(i => !filtroInsc || i.status === filtroInsc);
+        const area = document.getElementById('cd-inscricoes');
+        area.innerHTML = lista.length ? lista.map(i => `
+            <details class="cd-insc">
+                <summary>
+                    <span><b>${escapeHtml(i.participante)}</b><br><small>${escapeHtml(i.protocolo)}${i.categoria ? ' • ' + escapeHtml(i.categoria) : ''}</small></span>
+                    <span class="coord-chip ${i.status === 'Pendente' ? 'coord-chip-warning' : 'coord-chip-success'}">${escapeHtml(i.status)}</span>
+                </summary>
+                ${Object.entries(i.dados).map(([k, v]) => `<div class="cd-linha"><span>${escapeHtml(k)}</span>${escapeHtml(v)}</div>`).join('')}
+                <div class="cd-docs">${Object.entries(i.anexos).map(([k, url]) => `<a class="coord-btn coord-btn-outline coord-btn-sm" href="${escapeHtml(url)}" target="_blank" rel="noopener"><i class="fas fa-paperclip"></i> ${escapeHtml(k)}</a>`).join('') || '<small>Nenhum documento anexado.</small>'}</div>
+                <p class="coord-muted coord-small">${i.temAssinatura ? 'Termo assinado.' : 'Sem assinatura.'}${i.temLaudo ? ' Há laudo de cota, que só o administrador vê.' : ''}</p>
+                ${i.status === 'Pendente' ? `<div class="cd-docs">
+                    <button type="button" class="coord-btn coord-btn-primary coord-btn-sm" data-id="${i._id}" data-st="Confirmada"><i class="fas fa-check"></i> Confirmar</button>
+                    <button type="button" class="coord-btn coord-btn-danger coord-btn-sm" data-id="${i._id}" data-st="Cancelada">Recusar</button>
+                </div>` : ''}
+            </details>`).join('')
+            : `<div class="coord-empty">${filtroInsc === 'Pendente' ? 'Nada para conferir. Tudo em dia!' : 'Nenhuma inscrição aqui.'}</div>`;
+        area.querySelectorAll('button[data-st]').forEach(b => b.onclick = () => decidirInscricao(b));
+    }
+
+    async function decidirInscricao(btn) {
+        const { id, st } = btn.dataset;
+        if (st === 'Cancelada' && !confirm('Recusar esta inscrição? Ela ficará como Cancelada.')) return;
+        btn.disabled = true;
+        try {
+            await api(`/api/eventos/inscricoes/coordenador/${id}/status`, { method: 'PUT', body: JSON.stringify({ status: st }) });
+            const insc = inscricoesCoord.find(i => i._id === id);
+            if (insc) insc.status = st;
+            toast(st === 'Confirmada' ? 'Inscrição confirmada!' : 'Inscrição recusada.');
+            renderInscricoes();
+        } catch (err) {
+            btn.disabled = false;
+            toast(err.message, 'error');
+        }
+    }
 
     // ============================================================
     // AVALIADORES JÁ VINCULADOS AO EVENTO
@@ -344,6 +432,10 @@
             const data = await api(`/api/eventos/avaliadores/coordenador-lista?eventoId=${evAtual._id}`);
             const lista = data.avaliadores || [];
             avaliadoresDoEvento = lista.filter(a => a.status === 'Ativo');
+
+            const conf = await api(`/api/eventos/avaliacoes/configuracao/${evAtual._id}`).catch(() => ({}));
+            const modalidades = conf.categorias || [];
+            const porJurado = conf.configuracao?.categoriasPorJurado || {};
 
             if (lista.length === 0) {
                 container.innerHTML = '<li class="coord-empty"><i class="fas fa-users-slash"></i> Nenhum avaliador adicionado.</li>';
@@ -363,6 +455,15 @@
                                 <strong>${escapeHtml(a.nomeCompleto)}</strong>
                                 <small>${escapeHtml(a.email)}</small>
                                 <div style="margin-top:4px;">${statusChip}</div>
+                                ${modalidades.length && a.status === 'Ativo' ? `
+                                <div class="jurado-modalidades" data-jurado="${a._id}" style="margin-top:8px;">
+                                    <small><strong>Julga:</strong> ${porJurado[a._id]?.length ? '' : '(nada marcado = todas)'}</small><br>
+                                    ${modalidades.map(m => `
+                                        <label style="margin-right:10px;font-size:12.5px;cursor:pointer;">
+                                            <input type="checkbox" value="${escapeHtml(m)}" ${porJurado[a._id]?.includes(m) ? 'checked' : ''}
+                                                   onchange="salvarModalidades('${a._id}')"> ${escapeHtml(m)}
+                                        </label>`).join('')}
+                                </div>` : ''}
                             </div>
                         </div>
                         <div class="coord-user-actions">
@@ -381,6 +482,22 @@
         }
     }
     window.carregarAvaliadores = carregarAvaliadores;
+
+    window.salvarModalidades = async function (avaliadorId) {
+        const marcadas = [...document.querySelectorAll(`.jurado-modalidades[data-jurado="${avaliadorId}"] input:checked`)].map(i => i.value);
+        try {
+            const r = await api(`/api/eventos/avaliacoes/jurado-categorias/${evAtual._id}`, {
+                method: 'PUT',
+                body: JSON.stringify({ avaliadorId, categorias: marcadas })
+            });
+            toast(r.mensagem, 'success');
+            await carregarAvaliadores();
+            await carregarAtribuicaoManual();
+        } catch (err) {
+            toast(err.message, 'error');
+            await carregarAvaliadores();
+        }
+    };
 
     // ============================================================
     // AVALIADORES CADASTRADOS NO SISTEMA (busca global)
@@ -625,13 +742,6 @@
                             <option value="manual" ${cfg.modoDistribuicao === 'manual' ? 'selected' : ''}>✋ Manual</option>
                         </select>
                     </div>
-                    <div class="coord-form-group" style="margin:0;">
-                        <label>Tipo de média</label>
-                        <select id="cfg-tipo-media" ${cfg.calcularMedia ? '' : 'disabled'}>
-                            <option value="aritmetica" ${cfg.tipoMedia === 'aritmetica' ? 'selected' : ''}>Aritmética</option>
-                            <option value="ponderada" ${cfg.tipoMedia === 'ponderada' ? 'selected' : ''}>Ponderada</option>
-                        </select>
-                    </div>
                 </div>
 
                 <label class="coord-switch">
@@ -665,9 +775,6 @@
                 </div>
             `;
 
-            document.getElementById('cfg-calcular-media').addEventListener('change', (e) => {
-                document.getElementById('cfg-tipo-media').disabled = !e.target.checked;
-            });
         } catch (err) {
             container.innerHTML = `<div class="coord-alert coord-alert-danger"><i class="fas fa-exclamation-triangle"></i><span>${escapeHtml(err.message)}</span></div>`;
         }
@@ -680,7 +787,6 @@
             numAvaliadores: parseInt(document.getElementById('cfg-num-avaliadores').value) || 1,
             modoDistribuicao: document.getElementById('cfg-modo-distribuicao').value,
             calcularMedia: document.getElementById('cfg-calcular-media').checked,
-            tipoMedia: document.getElementById('cfg-tipo-media').value,
             exigeAssinaturaAvaliador: document.getElementById('cfg-exige-assinatura-avaliador').checked
         };
         try {
@@ -848,7 +954,11 @@
                </div>`
             : '';
 
-        const checkboxes = avaliadoresDoEvento.map(av => {
+        const habilitados = avaliadoresDoEvento.filter(av => {
+            const m = cfg.categoriasPorJurado?.[av._id];
+            return idsAtribuidos.has(String(av._id)) || !m?.length || !p.categoria || m.includes(p.categoria);
+        });
+        const checkboxes = habilitados.map(av => {
             const marcado = idsAtribuidos.has(String(av._id));
             return `
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;margin-right:12px;margin-bottom:4px;cursor:pointer;">
@@ -952,13 +1062,16 @@
     // ============================================================
     // RELATÓRIO
     // ============================================================
-    async function atualizarRelatorio() {
+    async function atualizarRelatorio(silencioso) {
         if (!evAtual) return;
+        const eventoId = evAtual._id;
         const container = document.getElementById('relatorio-area');
-        container.innerHTML = '<div class="coord-empty"><i class="fas fa-circle-notch fa-spin"></i> Carregando estatísticas...</div>';
+        const busca = document.getElementById('filtro-relatorio')?.value || '';
+        if (silencioso !== true) container.innerHTML = '<div class="coord-empty"><i class="fas fa-circle-notch fa-spin"></i> Carregando estatísticas...</div>';
 
         try {
             const data = await api(`/api/eventos/avaliacoes/coordenador-relatorio/${evAtual._id}`);
+            if (evAtual._id !== eventoId) return; // trocou de evento enquanto carregava
             relatorioData = data.relatorio || [];
             const cfg = data.configuracao || {};
 
@@ -975,7 +1088,7 @@
 
             const modoInfo = cfg.modoDistribuicao === 'manual' ? '✋ Manual' : '🎲 Aleatório';
             const mediaInfo = cfg.calcularMedia !== false
-                ? `📊 Média ${cfg.tipoMedia === 'ponderada' ? 'Ponderada' : 'Aritmética'}`
+                ? '📊 Ranking por categoria (empate: ordem dos critérios na ficha)'
                 : '📊 Média desativada';
 
             container.innerHTML = `
@@ -984,7 +1097,7 @@
                         <i class="fas fa-info-circle"></i> ${cfg.numAvaliadores || 1} avaliador(es) • ${modoInfo} • ${mediaInfo}
                     </div>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                        <input type="text" id="filtro-relatorio" class="coord-input" placeholder="🔍 Buscar participante..." style="width:220px;" oninput="filtrarRelatorio()">
+                        <input type="text" id="filtro-relatorio" class="coord-input" placeholder="🔍 Buscar equipe ou categoria..." style="width:220px;" oninput="filtrarRelatorio()">
                         <button class="coord-btn coord-btn-outline coord-btn-sm" onclick="exportarCSV()">
                             <i class="fas fa-file-csv"></i> CSV
                         </button>
@@ -1002,7 +1115,9 @@
                     <table class="coord-table" id="tabela-relatorio">
                         <thead>
                             <tr>
-                                <th>Participante</th>
+                                <th style="text-align:center;">Posição</th>
+                                <th>Equipe / Participante</th>
+                                <th>Categoria</th>
                                 <th style="text-align:center;">Protocolo</th>
                                 <th style="text-align:center;">Avaliadores</th>
                                 <th style="text-align:center;">Média Final</th>
@@ -1014,16 +1129,28 @@
                         </tbody>
                     </table>
                 </div>
+                <div id="pag-relatorio" class="cd-paginas"></div>
             `;
+            const campo = document.getElementById('filtro-relatorio');
+            if (campo) campo.value = busca;
+            filtrarRelatorio(silencioso === true); // atualização automática mantém a página
         } catch (err) {
+            if (silencioso === true) return; // mantém o que já está na tela
             container.innerHTML = `<div class="coord-alert coord-alert-danger"><i class="fas fa-exclamation-triangle"></i><span>${escapeHtml(err.message)}</span></div>`;
         }
     }
     window.atualizarRelatorio = atualizarRelatorio;
 
+    // Com a aba Resultados aberta, busca notas novas a cada 30 segundos
+    setInterval(() => {
+        const aberta = document.querySelector('.cd-aba.ativa[data-aba="resultados"]');
+        const usando = document.querySelector('.modal.show') || document.activeElement?.id === 'filtro-relatorio';
+        if (aberta && !usando && !document.hidden) atualizarRelatorio(true);
+    }, 30000);
+
     function renderLinhasRelatorio(lista) {
         return lista.map(r => {
-            const nome = r.inscricao?.participanteId?.nomeCompleto || '—';
+            const nome = r.equipe || r.inscricao?.participanteId?.nomeCompleto || '—';
             const protocolo = r.inscricao?.protocolo || '—';
             const media = r.mediaFinal;
 
@@ -1037,7 +1164,9 @@
 
             return `
                 <tr class="linha-participante">
+                    <td style="text-align:center;"><strong>${r.posicao ? r.posicao + 'º' : '<span class="coord-muted coord-small">incompleta</span>'}</strong></td>
                     <td><strong>${escapeHtml(nome)}</strong></td>
+                    <td>${escapeHtml(r.categoria || '—')}</td>
                     <td style="text-align:center;"><code>${escapeHtml(protocolo)}</code></td>
                     <td style="text-align:center;"><span class="coord-badge coord-badge-info">${r.notas?.length || 0} feitas</span></td>
                     <td style="text-align:center;"><span class="coord-badge ${badgeCls}" style="font-size:13px;">${media !== '—' ? media : '—'}</span></td>
@@ -1051,14 +1180,25 @@
         }).join('');
     }
 
-    function filtrarRelatorio() {
+    let paginaRel = 1;
+    const POR_PAGINA_REL = 10;
+
+    function filtrarRelatorio(manterPagina) {
+        if (manterPagina !== true) paginaRel = 1;
         const termo = document.getElementById('filtro-relatorio').value.toLowerCase();
-        const filtrados = relatorioData.filter(r => {
-            const nome = (r.inscricao?.participanteId?.nomeCompleto || '').toLowerCase();
-            const prot = (r.inscricao?.protocolo || '').toLowerCase();
-            return nome.includes(termo) || prot.includes(termo);
-        });
-        document.getElementById('tbody-relatorio').innerHTML = renderLinhasRelatorio(filtrados);
+        const filtrados = relatorioData.filter(r => [r.equipe, r.categoria, r.inscricao?.participanteId?.nomeCompleto, r.inscricao?.protocolo]
+            .some(v => String(v || '').toLowerCase().includes(termo)));
+        const total = Math.max(1, Math.ceil(filtrados.length / POR_PAGINA_REL));
+        paginaRel = Math.min(Math.max(1, paginaRel), total);
+        const inicio = (paginaRel - 1) * POR_PAGINA_REL;
+        document.getElementById('tbody-relatorio').innerHTML = renderLinhasRelatorio(filtrados.slice(inicio, inicio + POR_PAGINA_REL));
+
+        const nav = document.getElementById('pag-relatorio');
+        nav.innerHTML = total < 2 ? '' : `
+            <button type="button" class="coord-btn coord-btn-outline coord-btn-sm" data-p="-1" ${paginaRel === 1 ? 'disabled' : ''}>Anterior</button>
+            <span class="coord-muted coord-small">Página ${paginaRel} de ${total} (${filtrados.length})</span>
+            <button type="button" class="coord-btn coord-btn-outline coord-btn-sm" data-p="1" ${paginaRel === total ? 'disabled' : ''}>Próxima</button>`;
+        nav.querySelectorAll('button').forEach(b => b.onclick = () => { paginaRel += Number(b.dataset.p); filtrarRelatorio(true); });
     }
     window.filtrarRelatorio = filtrarRelatorio;
 
@@ -1066,7 +1206,7 @@
         const item = relatorioData.find(r => r.inscricao?.protocolo === protocolo);
         if (!item) return;
 
-        const nome = item.inscricao?.participanteId?.nomeCompleto || '—';
+        const nome = item.equipe || item.inscricao?.participanteId?.nomeCompleto || '—';
 
         const avaliacoesHtml = item.notas.map(n => {
             const atrib = n.atribuicao === 'manual'
@@ -1079,7 +1219,7 @@
                     <div style="margin-top:8px;padding:10px;background:#f8fafc;border-radius:8px;font-size:12.5px;">
                         <strong>Notas por critério:</strong>
                         <ul style="margin:6px 0 0;padding-left:18px;">
-                            ${Object.entries(n.notas).map(([k, v]) => `<li>${escapeHtml(k)}: <strong>${v}</strong></li>`).join('')}
+                            ${Object.entries(n.notas).map(([k, v]) => `<li>${escapeHtml(k)}: <strong>${escapeHtml(v)}</strong></li>`).join('')}
                         </ul>
                     </div>
                 `;
@@ -1091,6 +1231,7 @@
                         <strong style="font-size:13.5px;"><i class="fas fa-user-tie" style="color:var(--coord-primary);"></i> ${escapeHtml(n.avaliador)}</strong>
                         <div>
                             <span class="coord-badge coord-badge-info">Nota: ${n.notaFinal}</span>
+                            ${n.lancadoPorAdmin ? '<span class="coord-badge coord-badge-warning">lançada pelo administrador</span>' : ''}
                             ${atrib}
                         </div>
                     </div>
@@ -1098,10 +1239,14 @@
                         <div class="coord-muted coord-small" style="margin-bottom:6px;"><i class="fas fa-clock"></i> ${new Date(n.createdAt).toLocaleString('pt-BR')}</div>
                         ${n.parecer ? `<div style="margin-bottom:6px;"><strong>Parecer:</strong><br>${escapeHtml(n.parecer)}</div>` : '<div class="coord-muted coord-small" style="font-style:italic;margin-bottom:6px;">Sem parecer.</div>'}
                         ${notasDetalhadas}
+                        ${n.anexoAvaliador && String(n.anexoAvaliador.arquivo).startsWith('/uploads/') ? `
+                            <div style="margin-top:8px;"><a href="${escapeHtml(n.anexoAvaliador.arquivo)}" target="_blank" rel="noopener"><i class="fas fa-paperclip"></i> ${escapeHtml(n.anexoAvaliador.nome)}</a></div>
+                        ` : ''}
+                        <div style="margin-top:10px;"><button type="button" class="coord-btn coord-btn-outline coord-btn-sm" onclick="reabrirAvaliacao('${escapeHtml(n.avaliacaoId)}')"><i class="fas fa-lock-open"></i> Reabrir para correção</button></div>
                         ${n.assinaturaAvaliadorBase64 ? `
                             <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--coord-border);text-align:center;">
                                 <div class="coord-muted coord-small" style="margin-bottom:4px;">Assinatura do Avaliador</div>
-                                <img src="${n.assinaturaAvaliadorBase64}" style="max-height:80px;max-width:100%;">
+                                <img src="${escapeHtml(n.assinaturaAvaliadorBase64)}" style="max-height:80px;max-width:100%;">
                             </div>
                         ` : ''}
                     </div>
@@ -1146,28 +1291,45 @@
     }
     window.verDetalhesRelatorio = verDetalhesRelatorio;
 
+    window.reabrirAvaliacao = async function (avaliacaoId) {
+        if (!confirm('Devolver esta avaliação ao jurado para correção?')) return;
+        try {
+            const resp = await api(`/api/eventos/avaliacoes/reabrir/${avaliacaoId}`, { method: 'POST' });
+            document.getElementById('modal-detalhes-relatorio')?.remove();
+            toast(resp.mensagem, 'success');
+            await atualizarRelatorio();
+            await carregarAtribuicaoManual();
+        } catch (err) {
+            toast(err.message, 'error');
+        }
+    };
+
     function exportarCSV() {
         if (!relatorioData || relatorioData.length === 0) {
             toast('Nenhum dado para exportar.', 'warning');
             return;
         }
-        const headers = ['Participante', 'Protocolo', 'Avaliador', 'Nota Final', 'Parecer', 'Data'];
+        const criterios = [...new Set(relatorioData.flatMap(r => r.notas.flatMap(n => Object.keys(n.notas || {}))))];
+        // aspas + apóstrofo evitam que o Excel execute o texto como fórmula
+        const celula = (v) => {
+            let s = String(v ?? '');
+            if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+            return `"${s.replace(/"/g, '""')}"`;
+        };
+        const num = (v) => (v === undefined || v === null || v === '—') ? '' : String(v).replace('.', ',');
+        const headers = ['Categoria', 'Posição', 'Equipe', 'Participante', 'Protocolo', 'Média', 'Avaliador', 'Nota Final', ...criterios, 'Parecer', 'Data'];
         const rows = [];
         relatorioData.forEach(r => {
-            const nome = r.inscricao?.participanteId?.nomeCompleto || '';
-            const prot = r.inscricao?.protocolo || '';
             r.notas.forEach(n => {
                 rows.push([
-                    `"${nome}"`,
-                    `"${prot}"`,
-                    `"${n.avaliador}"`,
-                    n.notaFinal,
-                    `"${(n.parecer || '').replace(/"/g, '""')}"`,
-                    `"${new Date(n.createdAt).toLocaleString('pt-BR')}"`
+                    celula(r.categoria), r.posicao ?? '', celula(r.equipe), celula(r.inscricao?.participanteId?.nomeCompleto),
+                    celula(r.inscricao?.protocolo), num(r.mediaFinal), celula(n.avaliador), num(n.notaFinal),
+                    ...criterios.map(c => num(n.notas?.[c])),
+                    celula(n.parecer), celula(new Date(n.createdAt).toLocaleString('pt-BR'))
                 ]);
             });
         });
-        const csv = '\uFEFF' + headers.join(';') + '\n' + rows.map(e => e.join(';')).join('\n');
+        const csv = '\uFEFF' + headers.map(celula).join(';') + '\n' + rows.map(e => e.join(';')).join('\n');
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);

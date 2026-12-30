@@ -1,0 +1,111 @@
+/* ==========================================================================
+   TEMA DO MÓDULO DE EVENTOS
+   Carregado por último em cada tela. O desenho é o mesmo em todas; a cor muda
+   conforme o perfil (atributo data-perfil no <html>).
+   ========================================================================== */
+:root {
+    /* padrão (participante) */
+    --marca: #1e3a8a;
+    --marca-escura: #172554;
+    --marca-suave: #dbeafe;
+    --marca-rgb: 30, 58, 138;
+    --destaque: #b7791f;
+
+    --coord-primary: var(--marca);
+    --coord-primary-dark: var(--marca-escura);
+    --coord-primary-light: var(--marca-suave);
+    --ev-primary: var(--marca);
+    --ev-primary-hover: var(--marca-escura);
+    --ev-primary-dark: var(--marca-escura);
+    --ev-primary-soft: var(--marca-suave);
+    --ev-primary-light: var(--marca-suave);
+
+    --coord-bg: #f5f6f8;  --ev-bg: #f5f6f8;
+    --coord-border: #dde1e8;  --ev-border: #dde1e8;
+    --coord-radius: 10px;  --coord-radius-sm: 8px;
+    --ev-radius: 10px;  --ev-radius-sm: 8px;  --ev-radius-lg: 12px;
+    --coord-shadow: 0 1px 2px rgba(16, 24, 40, .06);
+    --coord-shadow-lg: 0 8px 24px rgba(16, 24, 40, .10);
+    --ev-shadow-sm: 0 1px 2px rgba(16, 24, 40, .06);
+    --ev-shadow-md: 0 1px 3px rgba(16, 24, 40, .08);
+    --ev-shadow-lg: 0 8px 24px rgba(16, 24, 40, .10);
+}
+
+/* Super admin: verde */
+:root[data-perfil="admin"] {
+    --marca: #047857; --marca-escura: #065f46; --marca-suave: #d1fae5; --marca-rgb: 4, 120, 87;
+}
+/* Coordenador: azul */
+:root[data-perfil="coordenador"] {
+    --marca: #0369a1; --marca-escura: #075985; --marca-suave: #e0f2fe; --marca-rgb: 3, 105, 161;
+}
+/* Jurado: verde-azulado */
+:root[data-perfil="jurado"] {
+    --marca: #0f766e; --marca-escura: #115e59; --marca-suave: #ccfbf1; --marca-rgb: 15, 118, 110;
+}
+
+body.coord-body, body.ev-body {
+    font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Faixas de título: cor lisa, sem brilhos */
+body .coord-hero, body .ev-hero, body .insc-hero, body .auth-hero, body .senha-hero {
+    background: var(--marca) !important;
+    box-shadow: none;
+}
+body .coord-hero { border-bottom: 3px solid var(--destaque); }
+body .ev-hero, body .insc-hero { border-bottom: 3px solid var(--destaque); }
+.auth-hero-glow, .insc-hero-bg { display: none; }
+body .auth-wrapper { background: var(--marca-escura); }
+body .coord-brand-icon, body .senha-hero-icon { background: var(--marca) !important; box-shadow: none; }
+body .senha-hero-icon { background: rgba(255, 255, 255, .15) !important; }
+
+/* Botões: cor lisa; vermelho só para o que apaga */
+body .coord-btn, body .ev-btn { border-radius: 8px; font-weight: 600; box-shadow: none; }
+body .coord-btn:hover, body .ev-btn:hover { transform: none; filter: brightness(.94); }
+body .coord-btn-primary, body .ev-btn-primary { background: var(--marca); border-color: var(--marca); color: #fff; }
+body .coord-btn-secondary, body .ev-btn-secondary { background: #fff; border: 1px solid #c7cdd8; color: #27324a; }
+body .coord-btn-success, body .ev-btn-success { background: #1b7f54; border-color: #1b7f54; color: #fff; }
+body .coord-btn-danger, body .ev-btn-danger { background: #b42318; border-color: #b42318; color: #fff; }
+body #btn-sair.coord-btn-danger, body .coord-topbar .coord-btn-danger { background: #fff; border: 1px solid #c7cdd8; color: #27324a; }
+
+/* Cartões e tabelas */
+body .coord-card, body .ev-card, body .insc-card, body .inscricao-card { border-radius: 10px; box-shadow: var(--coord-shadow); }
+body .coord-table th { text-transform: uppercase; letter-spacing: .04em; font-size: 11.5px; }
+body .coord-table td, body .coord-table th { padding: 11px 12px; vertical-align: middle; }
+body .coord-table tbody tr:hover { background: rgba(var(--marca-rgb), .04); }
+
+/* Campos e foco visível pelo teclado */
+body input:not([type=checkbox]):not([type=radio]):not([type=file]), body select, body textarea { border-radius: 8px; }
+body input:focus-visible, body select:focus-visible, body textarea:focus-visible,
+body button:focus-visible, body a:focus-visible { outline: 3px solid rgba(var(--marca-rgb), .35); outline-offset: 2px; }
+
+/* Portal do avaliador em modo escuro */
+body.dark-mode { --coord-primary-light: #134e4a; }
+body.dark-mode .coord-btn-secondary { background: #1e293b; color: #e2e8f0; border-color: #475569; }
+body.dark-mode .coord-topbar .coord-btn-danger { background: #1e293b; color: #e2e8f0; border-color: #475569; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation-duration: .01ms !important; } }
+body .ev-brand-icon, body .ev-logo, body .ev-nav-icon { background: var(--marca) !important; box-shadow: none; }
+body .brand-icon { background: var(--marca) !important; box-shadow: none; }
+
+/* ==========================================================================
+   Proteção contra os estilos gerais do sistema (styles.css e mobile.css),
+   que também usam os nomes .modal-* e .btn-logout
+   ========================================================================== */
+body .modal.fade { background: transparent; backdrop-filter: none; }
+body .modal.fade .modal-content {
+    padding: 0; width: 100%; max-width: none; overflow: hidden; animation: none;
+}
+body .modal.fade .modal-header {
+    background: var(--marca) !important; color: #fff !important;
+    margin: 0; border: 0; border-radius: 0;
+}
+body .modal.fade .modal-header .modal-title,
+body .modal.fade .modal-header h5 { color: #fff !important; margin: 0; }
+body .modal.fade .modal-footer { margin: 0; }
+body .coord-modal-header { background: var(--marca); }
+/* o botão "sair" escondido do painel voltava a aparecer no celular */
+body button#btnLogout.btn-logout { display: none !important; }

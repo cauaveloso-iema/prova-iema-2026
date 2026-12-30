@@ -1,0 +1,27 @@
+/* Módulo "Ver como" do painel do super admin */
+.vc-ajuda { margin: 0 0 14px; color: #52607a; }
+.vc-perfis { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.vc-perfil { --cor: #0369a1; border: 1px solid var(--cor); color: var(--cor); background: #fff; border-radius: 8px; padding: 8px 14px; font-weight: 600; cursor: pointer; }
+.vc-perfil[data-perfil="avaliador"] { --cor: #0f766e; }
+.vc-perfil[data-perfil="participante"] { --cor: #1e3a8a; }
+.vc-perfil.ativo { background: var(--cor); color: #fff; }
+.vc-campo { width: 100%; padding: 9px 12px; border: 1px solid #c7cdd8; }
+.vc-lista { margin-top: 10px; }
+.vc-paginas { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 10px; font-size: 13px; color: #52607a; }
+.vc-usuario { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding: 9px 4px; border-bottom: 1px solid #eef0f4; }
+.vc-usuario small { display: block; color: #64748b; overflow-wrap: anywhere; }
+
+.vc-janela { scroll-margin-top: 84px; --cor: #0369a1; border: 3px solid var(--cor); border-radius: 12px; overflow: hidden; margin: 16px 0; background: #e9ebf0; }
+.vc-janela[data-perfil="avaliador"] { --cor: #0f766e; }
+.vc-janela[data-perfil="participante"] { --cor: #1e3a8a; }
+.vc-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; background: var(--cor); color: #fff; }
+.vc-quem { flex: 1 1 220px; font-weight: 600; overflow-wrap: anywhere; }
+.vc-barra button, .vc-barra select { border: 0; border-radius: 6px; padding: 6px 10px; background: #fff; color: #1f2a44; max-width: 100%; cursor: pointer; }
+.vc-barra button[aria-pressed="true"] { outline: 3px solid #fbbf24; }
+.vc-palco { display: flex; justify-content: center; }
+.vc-palco iframe { width: 100%; height: 78vh; min-height: 520px; border: 0; background: #fff; }
+.vc-janela.celular iframe { width: 390px; max-width: 100%; }
+
+.vc-historico { font-size: 13px; }
+.vc-historico > div { padding: 6px 2px; border-bottom: 1px solid #eef0f4; overflow-wrap: anywhere; }
+.vc-historico time { color: #64748b; margin-right: 8px; }

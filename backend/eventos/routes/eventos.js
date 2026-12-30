@@ -13,6 +13,7 @@ try { logger = require('../../../utils/logger'); } catch (_) {}
 const Evento = require('../models/Evento');
 const ModeloEvento = require('../models/ModeloEvento');
 const Inscricao = require('../models/Inscricao');
+const { atualizarTotais, VALIDAS } = require('../services/contagem');
 const Avaliador = require('../models/Avaliador');
 const Avaliacao = require('../models/Avaliacao');
 const EventoConfigAvaliacao = require('../models/EventoConfigAvaliacao');
@@ -87,9 +88,10 @@ router.get('/dashboard', authenticateToken, isSuperAdmin, async (req, res) => {
             Evento.countDocuments({ status: 'Publicado' }),
             Evento.countDocuments({ status: 'Rascunho' }),
             Evento.countDocuments({ status: 'Encerrado' }),
-            Inscricao.countDocuments(),
+            Inscricao.countDocuments(VALIDAS),
             Evento.find().sort({ createdAt: -1 }).limit(5).populate('modeloId', 'nomeModelo').lean()
         ]);
+        await atualizarTotais(ultimosEventos);
         res.json({
             success: true,
             resumo: { totalModelos, totalEventos, publicados, rascunhos, encerrados, totalInscricoes },
@@ -111,6 +113,7 @@ router.get('/', authenticateToken, isSuperAdmin, async (req, res) => {
             .populate('modeloId', 'nomeModelo')
             .populate('criadoPor', 'nome email')
             .populate('coordenadores', 'nomeCompleto email');
+        await atualizarTotais(eventos);
         res.json({ success: true, eventos });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
@@ -120,12 +123,11 @@ router.get('/', authenticateToken, isSuperAdmin, async (req, res) => {
 // ---- GET /coordenador-meus ----
 router.get('/coordenador-meus', authenticateAvaliador, async (req, res) => {
     try {
-        let filtro = {};
-        if (!req.avaliador.isCoordenador) {
-            filtro = { $or: [{ criadoPor: req.avaliadorId }, { coordenadores: req.avaliadorId }] };
-        }
+        const filtro = { $or: [{ criadoPor: req.avaliadorId }, { coordenadores: req.avaliadorId }] };
         const eventos = await Evento.find(filtro).sort({ createdAt: -1 }).populate('modeloId', 'nomeModelo');
-        res.json({ success: true, eventos });
+        await atualizarTotais(eventos);
+        const totalAvaliadores = await Avaliador.countDocuments({ eventos: { $in: eventos.map(e => e._id) } });
+        res.json({ success: true, eventos, totalAvaliadores });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
     }
@@ -139,7 +141,9 @@ router.get('/coordenador-meus', authenticateAvaliador, async (req, res) => {
 // ---- GET /admin/usuarios ----
 router.get('/admin/usuarios', authenticateToken, isSuperAdmin, async (req, res) => {
     try {
-        const { busca, status, tipo } = req.query;
+        const { busca, status, tipo, evento } = req.query;
+        const porPagina = Math.min(Math.max(parseInt(req.query.porPagina, 10) || 10, 1), 100);
+        let pagina = Math.max(parseInt(req.query.pagina, 10) || 1, 1);
         const filtro = {};
 
         if (busca && String(busca).trim()) {
@@ -155,9 +159,22 @@ router.get('/admin/usuarios', authenticateToken, isSuperAdmin, async (req, res) 
         if (tipo === 'coordenador') filtro.isCoordenador = true;
         if (tipo === 'avaliador') filtro.isCoordenador = { $ne: true };
 
+        if (evento === 'nenhum') {
+            // inclui quem só tem vínculo com evento já excluído
+            filtro.eventos = { $nin: await Evento.distinct('_id') };
+        } else if (evento && mongoose.Types.ObjectId.isValid(evento)) {
+            filtro.eventos = evento;
+        }
+
+        const totalFiltrado = await Avaliador.countDocuments(filtro);
+        const totalPaginas = Math.max(Math.ceil(totalFiltrado / porPagina), 1);
+        pagina = Math.min(pagina, totalPaginas);
+
         const usuarios = await Avaliador.find(filtro)
             .select('-senha -__v')
-            .sort({ createdAt: -1 })
+            .sort({ createdAt: -1, _id: -1 })
+            .skip((pagina - 1) * porPagina)
+            .limit(porPagina)
             .populate('eventos', 'titulo slug status')
             .lean();
 
@@ -171,7 +188,9 @@ router.get('/admin/usuarios', authenticateToken, isSuperAdmin, async (req, res) 
         res.json({
             success: true,
             usuarios,
-            totalFiltrado: usuarios.length,
+            totalFiltrado,
+            pagina,
+            totalPaginas,
             estatisticas: { total, pendentes, ativos, coordenadores }
         });
     } catch (error) {
@@ -445,7 +464,7 @@ router.post('/coordenador-novo', authenticateAvaliador, async (req, res) => {
             status: ['Rascunho', 'Publicado'].includes(status) ? status : 'Rascunho',
             criadoPor: req.avaliadorId,
             criadoPorModel: 'Avaliador',
-            coordenadores: coordenadoresIds,
+            coordenadores: [...new Set([String(req.avaliadorId), ...coordenadoresIds.map(String)])],
             permiteMultiplasInscricoes: !!modelo.permiteMultiplasInscricoes,
             totalParticipantes: 0
         });
@@ -471,8 +490,12 @@ router.put('/:id', authenticateToken, isSuperAdmin, async (req, res) => {
             evento.titulo = titulo.trim();
             evento.slug = await gerarSlugUnico(evento.titulo, evento._id);
         }
-        if (modeloId && mongoose.Types.ObjectId.isValid(modeloId)) {
+        if (modeloId && mongoose.Types.ObjectId.isValid(modeloId) && String(modeloId) !== String(evento.modeloId)) {
+            if (await Avaliacao.exists({ eventoId: evento._id, status: 'Concluída' })) {
+                return res.status(400).json({ success: false, error: 'Este evento já tem avaliações; não é possível trocar o modelo.' });
+            }
             evento.modeloId = modeloId;
+            evento.fichaAvaliacao = [];
             const novoModelo = await ModeloEvento.findById(modeloId);
             if (novoModelo) evento.permiteMultiplasInscricoes = !!novoModelo.permiteMultiplasInscricoes;
         }
@@ -508,16 +531,30 @@ router.put('/coordenador-editar/:id', authenticateAvaliador, isCoordenadorEvento
         const evento = await Evento.findById(req.params.id);
         if (!evento) return res.status(404).json({ success: false, error: 'Evento não encontrado' });
 
-        const { titulo, coordenadoresEmails, modeloId, ...resto } = req.body;
+        const { titulo, coordenadoresEmails, modeloId } = req.body;
         if (titulo) { evento.titulo = titulo; evento.slug = await gerarSlugUnico(titulo, evento._id); }
-        if (coordenadoresEmails) evento.coordenadores = await resolverCoordenadores(coordenadoresEmails);
-        if (modeloId && mongoose.Types.ObjectId.isValid(modeloId)) {
+        if (coordenadoresEmails) {
+            const ids = await resolverCoordenadores(coordenadoresEmails);
+            // quem está editando não se remove do próprio evento
+            if (req.avaliadorId) ids.push(req.avaliadorId);
+            evento.coordenadores = [...new Set(ids.map(String))];
+        }
+        if (modeloId && mongoose.Types.ObjectId.isValid(modeloId) && String(modeloId) !== String(evento.modeloId)) {
+            if (await Avaliacao.exists({ eventoId: evento._id, status: 'Concluída' })) {
+                return res.status(400).json({ success: false, error: 'Este evento já tem avaliações; não é possível trocar o modelo.' });
+            }
             evento.modeloId = modeloId;
+            evento.fichaAvaliacao = [];
             const novoModelo = await ModeloEvento.findById(modeloId);
             if (novoModelo) evento.permiteMultiplasInscricoes = !!novoModelo.permiteMultiplasInscricoes;
         }
 
-        Object.assign(evento, resto);
+        // Somente estes campos podem ser alterados pelo coordenador
+        const PERMITIDOS = ['descricaoPublica', 'local', 'publicoAlvo', 'dataInicioInscricao',
+            'dataFimInscricao', 'dataInicioEvento', 'dataFimEvento', 'vagas', 'status'];
+        for (const campo of PERMITIDOS) {
+            if (req.body[campo] !== undefined) evento[campo] = req.body[campo] === '' ? null : req.body[campo];
+        }
         await evento.save();
         res.json({ success: true, evento });
     } catch (error) { res.status(500).json({ success: false, error: error.message }); }
@@ -535,7 +572,7 @@ router.post('/:id/recalcular-total', authenticateToken, isSuperAdmin, async (req
         const evento = await Evento.findById(req.params.id);
         if (!evento) return res.status(404).json({ success: false, error: 'Evento não encontrado' });
 
-        const totalReal = await Inscricao.countDocuments({ eventoId: evento._id });
+        const totalReal = await Inscricao.countDocuments({ eventoId: evento._id, ...VALIDAS });
         const antes = evento.totalParticipantes;
 
         evento.totalParticipantes = totalReal;
@@ -570,7 +607,7 @@ router.post('/recalcular-todos', authenticateToken, isSuperAdmin, async (req, re
         const resultados = [];
 
         for (const ev of eventos) {
-            const totalReal = await Inscricao.countDocuments({ eventoId: ev._id });
+            const totalReal = await Inscricao.countDocuments({ eventoId: ev._id, ...VALIDAS });
             if (totalReal !== ev.totalParticipantes) {
                 await Evento.updateOne({ _id: ev._id }, { $set: { totalParticipantes: totalReal } });
                 resultados.push({

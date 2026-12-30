@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const GoogleDocsOAuth2 = require('./google-docs-oauth2');
 
+const exigirPerfil = require('./middleware/exigirEquipe');
 const router = express.Router();
 
 // Criar pasta de uploads temporários
@@ -82,7 +83,7 @@ router.get('/google/status', async (req, res) => {
 });
 
 // ============ ROTA PRINCIPAL ============
-router.post('/adaptar-documento', upload.single('arquivo'), async (req, res) => {
+router.post('/adaptar-documento', exigirPerfil(), upload.single('arquivo'), async (req, res) => {
     console.log('\n🔵 ===== ADAPTAR DOCUMENTO =====');
     
     try {

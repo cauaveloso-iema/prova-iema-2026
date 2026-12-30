@@ -24,6 +24,9 @@ const CriterioAvaliacaoSchema = new mongoose.Schema({
     descricao: { type: String, default: '' },
     notaMaxima: { type: Number, default: 5, min: 0 },
     obrigatorio: { type: Boolean, default: true },
+    peso: { type: Number, default: 1, min: 0 },
+    // vazio = vale para todas as categorias
+    categorias: [{ type: String }],
     origemIA: { type: Boolean, default: false }
 }, { _id: true });
 
@@ -41,7 +44,7 @@ const AnexoSchema = new mongoose.Schema({
     },
     labelCustom: { type: String, default: '' },
     nomeOriginal: { type: String, required: true },
-    arquivo: { type: String, required: true },
+    arquivo: { type: String, default: '' },  // vazio = ficha criada sem documento
     mimetype: { type: String, default: null },
     tamanho: { type: Number, default: 0 },
 
@@ -89,6 +92,7 @@ const AnexoSchema = new mongoose.Schema({
     },
 
     exigeAssinaturaAvaliador: { type: Boolean, default: false },
+    avaliacaoCega: { type: Boolean, default: false },
 
     criteriosAvaliacao: { type: [CriterioAvaliacaoSchema], default: [] },
 
@@ -129,6 +133,10 @@ const ModeloEventoSchema = new mongoose.Schema({
 
     requerAvaliacao: { type: Boolean, default: false },
     permiteMultiplasInscricoes: { type: Boolean, default: false },
+
+    // Ligado: a inscrição já entra "Confirmada". Desligado: entra "Pendente"
+    // até o administrador conferir. Modelos antigos ficam ligados.
+    confirmacaoAutomatica: { type: Boolean, default: true },
 
     usarSistemaCotas: { type: Boolean, default: false },
     publicoLaudoCotas: {

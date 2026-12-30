@@ -3,6 +3,7 @@
 // ============================================================================
 let jwt, User, Avaliador, Evento;
 let logger = console;
+const verComo = require('../services/ver-como');
 
 try { jwt = require('jsonwebtoken'); } catch (err) { console.error('❌ [EVENTOS] jsonwebtoken não instalado:', err.message); }
 try { User = require('../../models/User'); } catch (err) { console.warn('⚠️ [EVENTOS] Model User não encontrado:', err.message); }
@@ -64,6 +65,10 @@ const authenticateToken = (req, res, next) => {
 };
 
 const isSuperAdmin = (req, res, next) => {
+    // Token temporário da verificação em duas etapas não vale como admin
+    if (req.tokenTemp) {
+        return res.status(403).json({ success: false, error: 'Conclua a verificação em duas etapas.' });
+    }
     if (req.userRole !== 'admin' && req.userRole !== 'super_admin') {
         return res.status(403).json({
             success: false,
@@ -91,8 +96,20 @@ const authenticateAvaliador = (req, res, next) => {
             }
             req.avaliadorId = avaliador._id.toString(); // 🔥 Correção: Garante string para comparação
             req.avaliador = avaliador;
+            verComo.marcar(req, res, decoded);
             next();
         } catch (error) { res.status(500).json({ success: false, error: error.message }); }
+    });
+};
+
+// Admin do sistema OU conta do módulo (avaliador/coordenador)
+const authenticateGestor = (req, res, next) => {
+    const token = (req.headers['authorization'] || '').split(' ')[1];
+    const tipo = token && jwt ? jwt.decode(token)?.type : null;   // só escolhe o verificador
+    if (tipo === 'avaliador_eventos') return authenticateAvaliador(req, res, next);
+    return authenticateToken(req, res, () => {
+        if (req.tokenTemp) return res.status(403).json({ success: false, error: 'Conclua a verificação em duas etapas.' });
+        isSuperAdmin(req, res, next);
     });
 };
 
@@ -106,7 +123,7 @@ const isCoordenadorEvento = async (req, res, next) => {
         }
 
         // Busca o eventoId em todas as fontes possíveis (params, body, query)
-        const eventoId = req.params.id || req.params.eventoId || req.body.eventoId || req.query.eventoId;
+        const eventoId = req.params.id || req.params.eventoId || req.body?.eventoId || req.query.eventoId;
         
         if (eventoId) {
             const evento = await Evento.findById(eventoId);
@@ -125,4 +142,4 @@ const isCoordenadorEvento = async (req, res, next) => {
     } catch (error) { res.status(500).json({ success: false, error: error.message }); }
 };
 
-module.exports = { authenticateToken, isSuperAdmin, authenticateAvaliador, isCoordenadorEvento };
+module.exports = { authenticateToken, isSuperAdmin, authenticateAvaliador, authenticateGestor, isCoordenadorEvento };

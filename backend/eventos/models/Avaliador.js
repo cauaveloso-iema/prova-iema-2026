@@ -17,7 +17,7 @@ const AvaliadorSchema = new mongoose.Schema({
 
     status: {
         type: String,
-        enum: ['Ativo', 'Inativo', 'Pendente'],
+        enum: ['Ativo', 'Inativo', 'Pendente', 'Bloqueado'],
         default: 'Pendente'
     },
 

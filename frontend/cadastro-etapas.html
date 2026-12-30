@@ -1280,7 +1280,9 @@
 
                 const dados = await resposta.json();
 
-                if (dados.success) {
+                if (dados.success && dados.requiresVerification) {
+                    abrirVerificacaoEmail(dados.email, dados.message);
+                } else if (dados.success) {
                     mostrarAlerta('✅ Conta criada com sucesso! Redirecionando...', 'success');
 
                     // Limpar dados de cadastro social
@@ -1314,6 +1316,47 @@
                 btn.innerHTML = originalText;
                 btn.disabled = false;
             }
+        }
+
+        // ============================================================
+        // CÓDIGO DE CONFIRMAÇÃO (PROFESSOR)
+        // ============================================================
+        function abrirVerificacaoEmail(email, aviso) {
+            const caixa = document.createElement('div');
+            caixa.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px';
+            caixa.innerHTML = `
+                <div style="background:#fff;color:#111;border-radius:16px;padding:24px;max-width:360px;width:100%;text-align:center">
+                    <h3>Confirme seu e-mail</h3>
+                    <p class="msg" style="margin:12px 0"></p>
+                    <input inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"
+                           style="font-size:28px;letter-spacing:8px;text-align:center;width:100%;padding:8px">
+                    <button type="button" class="confirmar" style="width:100%;margin-top:12px;padding:12px;background:#1e3a8a;color:#fff;border:0;border-radius:8px">Confirmar</button>
+                    <button type="button" class="reenviar" style="margin-top:12px;background:none;border:0;color:#1e3a8a;text-decoration:underline">Reenviar código</button>
+                </div>`;
+            document.body.appendChild(caixa);
+            const msg = caixa.querySelector('.msg');
+            msg.textContent = aviso + ' (' + email + ')';
+
+            const enviar = async (rota, corpo) => {
+                try {
+                    const r = await fetch(`${API_BASE_URL}/auth/${rota}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(corpo)
+                    });
+                    const d = await r.json();
+                    msg.textContent = d.message || d.error;
+                    return d.success;
+                } catch (e) {
+                    msg.textContent = 'Erro de conexão. Tente novamente.';
+                    return false;
+                }
+            };
+            caixa.querySelector('.confirmar').onclick = async () => {
+                const ok = await enviar('verificar-email', { email, codigo: caixa.querySelector('input').value });
+                if (ok) setTimeout(() => window.location.href = 'login.html', 4000);
+            };
+            caixa.querySelector('.reenviar').onclick = () => enviar('reenviar-codigo', { email });
         }
 
         // ============================================================

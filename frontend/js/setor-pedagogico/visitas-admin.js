@@ -2277,7 +2277,7 @@ class VisitasAdmin {
 
                 this.showToast('📄 Gerando termo...', 'info');
 
-                const response = await fetch(`/api/visitas-publico/termo-oficial/${termoId}`);
+                const response = await fetch(`/api/visitas-publico/termo-oficial/${termoId}`, { headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` } });
                 const data = await response.json();
 
                 if (!data.success) {
@@ -2377,7 +2377,7 @@ class VisitasAdmin {
 
             const respostas = await Promise.all(
                 ids.map(id => 
-                    fetch(`/api/visitas-publico/termo-oficial/${id}`)
+                    fetch(`/api/visitas-publico/termo-oficial/${id}`, { headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` } })
                         .then(r => r.json())
                         .catch(() => null)
                 )

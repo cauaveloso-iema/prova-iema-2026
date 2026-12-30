@@ -387,14 +387,22 @@ function renderCategoriasState() {
 
     container.querySelectorAll('.categoria-label').forEach(inp => {
         inp.addEventListener('input', (e) => {
-            categoriasState[Number(e.target.dataset.idx)].label = e.target.value;
+            const cat = categoriasState[Number(e.target.dataset.idx)];
+            const antigo = cat.label.trim();
+            cat.label = e.target.value;
+            // renomear a categoria mantém os critérios ligados a ela
+            anexosState.forEach(a => (a.criteriosAvaliacao || []).forEach(c => {
+                if (antigo && c.categorias) c.categorias = c.categorias.map(x => x === antigo ? cat.label.trim() : x);
+            }));
         });
+        inp.addEventListener('change', () => renderAnexosState());
     });
     container.querySelectorAll('.btn-remover-categoria').forEach(btn => {
         btn.addEventListener('click', (e) => {
             const idx = Number(e.currentTarget.dataset.idx);
             categoriasState.splice(idx, 1);
             renderCategoriasState();
+            renderAnexosState();
         });
     });
 }
@@ -415,6 +423,7 @@ function configurarCategorias() {
         chkUsar.onchange = null;
         chkUsar.onchange = function () {
             bloco.style.display = this.checked ? 'block' : 'none';
+            renderAnexosState();
         };
         bloco.style.display = chkUsar.checked ? 'block' : 'none';
     }
@@ -423,6 +432,17 @@ function configurarCategorias() {
 /* ============================================================================
    EXTRAÇÃO POR IA
    ============================================================================ */
+document.getElementById('btn-ficha-manual')?.addEventListener('click', () => {
+    if (anexosState.some(a => a.isAvaliativo)) return toast('O modelo já tem uma ficha de avaliação.', 'info');
+    anexosState.push({
+        tipo: 'ficha_avaliacao', nomeOriginal: 'Ficha de avaliação', arquivo: '', campos: [],
+        camposRepetiveis: [], isAvaliativo: true, numAvaliadores: 3, modoDistribuicao: 'aleatorio',
+        calcularMedia: true,
+        criteriosAvaliacao: [{ label: '', descricao: '', notaMaxima: 10, peso: 1, categorias: [], obrigatorio: true }]
+    });
+    renderAnexosState();
+});
+
 const btnExtrairIA = document.getElementById('btn-extrair-ia');
 if (btnExtrairIA) {
     btnExtrairIA.addEventListener('click', async () => {
@@ -811,7 +831,6 @@ function renderAnexoCard(anexo, idx) {
     const numAvaliadores = anexo.numAvaliadores || 1;
     const modoDistribuicao = anexo.modoDistribuicao || 'aleatorio';
     const calcularMedia = anexo.calcularMedia !== false;
-    const tipoMedia = anexo.tipoMedia || 'aritmetica';
     const exigeAssinaturaAvaliador = !!anexo.exigeAssinaturaAvaliador;
 
     const blocoAvaliacao = `
@@ -837,17 +856,14 @@ function renderAnexoCard(anexo, idx) {
                 </div>
 
                 <label class="ev-switch ev-switch-sm ev-mt-12">
+                    <input type="checkbox" class="anexo-avaliacao-cega" data-anexo-idx="${idx}" ${anexo.avaliacaoCega ? 'checked' : ''}>
+                    <span>🙈 Avaliação às cegas (esconder professor, alunos e escola)</span>
+                </label>
+
+                <label class="ev-switch ev-switch-sm ev-mt-12">
                     <input type="checkbox" class="anexo-calcular-media" data-anexo-idx="${idx}" ${calcularMedia ? 'checked' : ''}>
                     <span>📊 Calcular média final automaticamente</span>
                 </label>
-                <div class="bloco-media-config" style="display: ${calcularMedia ? 'block' : 'none'};">
-                    <label>Tipo de média</label>
-                    <select class="anexo-tipo-media" data-anexo-idx="${idx}">
-                        <option value="aritmetica" ${tipoMedia === 'aritmetica' ? 'selected' : ''}>Aritmética Simples</option>
-                        <option value="ponderada" ${tipoMedia === 'ponderada' ? 'selected' : ''}>Ponderada (em breve)</option>
-                    </select>
-                </div>
-
                 <label class="ev-switch ev-switch-sm ev-mt-12">
                     <input type="checkbox" class="anexo-exige-assinatura-avaliador" data-anexo-idx="${idx}" ${exigeAssinaturaAvaliador ? 'checked' : ''}>
                     <span>✍️ Exigir assinatura do avaliador</span>
@@ -878,6 +894,16 @@ function renderAnexoCard(anexo, idx) {
                                     data-criterio-anexo-idx="${idx}" data-criterio-idx="${ci}" title="Remover critério">
                                 <i class="fas fa-trash"></i>
                             </button>
+                        </div>
+                        <div class="criterio-extra" style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:8px 0;font-size:13px;">
+                            <label>Peso <input type="number" class="criterio-peso" data-criterio-anexo-idx="${idx}" data-criterio-idx="${ci}" value="${c.peso || 1}" min="0.1" step="0.1" style="width:80px;"></label>
+                            <label><input type="checkbox" class="criterio-obrigatorio" data-criterio-anexo-idx="${idx}" data-criterio-idx="${ci}" ${c.obrigatorio !== false ? 'checked' : ''}> Obrigatório</label>
+                            ${document.getElementById('modelo-usar-categorias')?.checked && categoriasState.some(x => x.label.trim()) ? `
+                                <span>Vale para (nada marcado = todas):</span>
+                                ${categoriasState.filter(x => x.label.trim()).map(x => `
+                                    <label><input type="checkbox" class="criterio-categoria" data-criterio-anexo-idx="${idx}" data-criterio-idx="${ci}" value="${escapeHtml(x.label.trim())}" ${(c.categorias || []).includes(x.label.trim()) ? 'checked' : ''}> ${escapeHtml(x.label)}</label>
+                                `).join('')}
+                            ` : ''}
                         </div>
                         <textarea class="criterio-descricao" data-criterio-anexo-idx="${idx}" data-criterio-idx="${ci}"
                                   placeholder="Descrição (opcional)">${escapeHtml(c.descricao || '')}</textarea>
@@ -1140,6 +1166,24 @@ function bindEventosAnexos(container) {
         });
     });
 
+    container.querySelectorAll('.anexo-avaliacao-cega').forEach(cb => {
+        cb.addEventListener('change', () => { anexosState[Number(cb.dataset.anexoIdx)].avaliacaoCega = cb.checked; });
+    });
+    const criterioDe = (el) => anexosState[Number(el.dataset.criterioAnexoIdx)].criteriosAvaliacao[Number(el.dataset.criterioIdx)];
+    container.querySelectorAll('.criterio-peso').forEach(inp => {
+        inp.addEventListener('input', () => { criterioDe(inp).peso = parseFloat(inp.value) || 1; });
+    });
+    container.querySelectorAll('.criterio-obrigatorio').forEach(cb => {
+        cb.addEventListener('change', () => { criterioDe(cb).obrigatorio = cb.checked; });
+    });
+    container.querySelectorAll('.criterio-categoria').forEach(cb => {
+        cb.addEventListener('change', () => {
+            const c = criterioDe(cb);
+            const outras = (c.categorias || []).filter(x => x !== cb.value);
+            c.categorias = cb.checked ? [...outras, cb.value] : outras;
+        });
+    });
+
     container.querySelectorAll('.criterio-label').forEach(inp => {
         inp.addEventListener('input', () => {
             const idx = Number(inp.dataset.criterioAnexoIdx);
@@ -1206,6 +1250,7 @@ if (btnSalvarModelo) {
             const requerAvaliacao = document.getElementById('modelo-requer-avaliacao')?.checked || false;
             const permiteMultiplasInscricoes = document.getElementById('modelo-permite-multiplas')?.checked || false;
 
+            const confirmacaoAutomatica = document.getElementById('modelo-confirmacao-automatica')?.checked !== false;
             const usarSistemaCotas = !!document.getElementById('modelo-usar-cotas')?.checked;
             const publicoLaudoCotas = document.getElementById('modelo-publico-laudo')?.value || 'professor';
             const labelLaudoCotas = (document.getElementById('modelo-label-laudo')?.value || 'Laudo Médico').trim();
@@ -1235,6 +1280,14 @@ if (btnSalvarModelo) {
             const categoriasLimpas = categoriasState.filter(c => c.label && c.label.trim()).map(c => ({
                 label: c.label.trim()
             }));
+
+            // Toda categoria precisa de pelo menos um critério
+            const ficha = anexosState.find(a => a.isAvaliativo);
+            if (usarCategorias && ficha && (ficha.criteriosAvaliacao || []).length) {
+                const semCriterio = categoriasLimpas.find(cat => !ficha.criteriosAvaliacao
+                    .some(c => !(c.categorias || []).length || c.categorias.includes(cat.label)));
+                if (semCriterio) throw new Error(`A categoria "${semCriterio.label}" não tem nenhum critério.`);
+            }
 
             const anexosLimpos = anexosState.map(a => {
                 const ehEdital = a.tipo === 'edital';
@@ -1283,6 +1336,7 @@ if (btnSalvarModelo) {
                     calcularMedia: ehEdital ? false : (a.calcularMedia !== false),
                     tipoMedia: ehEdital ? 'aritmetica' : (a.tipoMedia || 'aritmetica'),
                     exigeAssinaturaAvaliador: ehEdital ? false : !!a.exigeAssinaturaAvaliador,
+                    avaliacaoCega: ehEdital ? false : !!a.avaliacaoCega,
                     criteriosAvaliacao: ehEdital ? [] : (a.criteriosAvaliacao || [])
                         .filter(c => c.label && c.label.trim())
                         .map(c => ({
@@ -1290,6 +1344,8 @@ if (btnSalvarModelo) {
                             descricao: (c.descricao || '').trim(),
                             notaMaxima: parseFloat(c.notaMaxima) || 5,
                             obrigatorio: c.obrigatorio !== false,
+                            peso: parseFloat(c.peso) > 0 ? parseFloat(c.peso) : 1,
+                            categorias: usarCategorias ? (c.categorias || []) : [],
                             origemIA: !!c.origemIA
                         })),
                     informacoesDocumento: ehEdital ? '' : (a.informacoesDocumento || ''),
@@ -1304,6 +1360,7 @@ if (btnSalvarModelo) {
             fd.append('anexosExtras', JSON.stringify(anexosExtrasLimpos));
             fd.append('requerAvaliacao', requerAvaliacao);
             fd.append('permiteMultiplasInscricoes', permiteMultiplasInscricoes);
+            fd.append('confirmacaoAutomatica', confirmacaoAutomatica);
             fd.append('usarSistemaCotas', usarSistemaCotas);
             fd.append('publicoLaudoCotas', publicoLaudoCotas);
             fd.append('labelLaudoCotas', labelLaudoCotas);
@@ -1327,6 +1384,7 @@ if (btnSalvarModelo) {
             document.getElementById('modelo-anexos').value = '';
             document.getElementById('modelo-requer-avaliacao').checked = false;
             document.getElementById('modelo-permite-multiplas').checked = false;
+            document.getElementById('modelo-confirmacao-automatica').checked = true;
             document.getElementById('modelo-usar-cotas').checked = false;
             document.getElementById('modelo-usar-categorias').checked = false;
             document.getElementById('config-cotas-campos').style.display = 'none';
@@ -1369,21 +1427,16 @@ async function carregarModelos() {
 
         c.innerHTML = modelos.map(m => {
             const anexosResumo = (m.anexos || []).map(a => {
-                const lab = labelDoAnexo(a);
-                const ehEdital = a.tipo === 'edital';
-                if (ehEdital) return `${lab} (apenas anexo)`;
-                const n = (a.campos || []).length;
-                const rep = a.repetivel ? ` • 🔁 ${a.camposRepetiveis?.length || 0}` : '';
-                const ass = a.exigeAssinatura ? ' • ✍️' : '';
-                const anexoPart = a.solicitaAnexo ? ' • 📎' : '';
-                const avaliacaoPart = a.isAvaliativo
-                    ? ` • ⭐ ${a.numAvaliadores || 1} ${a.modoDistribuicao === 'manual' ? '✋' : '🎲'}${a.calcularMedia !== false ? ' 📊' : ''}`
-                    : '';
-                const criteriosPart = (a.criteriosAvaliacao?.length)
-                    ? ` • 🎯 ${a.criteriosAvaliacao.length} crit.`
-                    : '';
-                return `${lab} (${n}${rep}${ass}${anexoPart}${avaliacaoPart}${criteriosPart})`;
-            }).join(' • ');
+                const dados = a.tipo === 'edital' ? ['apenas anexo'] : [
+                    `${(a.campos || []).length} campos`,
+                    a.repetivel ? `${a.camposRepetiveis?.length || 0} repetíveis` : '',
+                    a.exigeAssinatura ? 'assinatura' : '',
+                    a.solicitaAnexo ? 'pede arquivo' : '',
+                    a.isAvaliativo ? `${a.numAvaliadores || 1} avaliador(es)` : '',
+                    a.criteriosAvaliacao?.length ? `${a.criteriosAvaliacao.length} critérios` : ''
+                ].filter(Boolean);
+                return `<li><strong>${escapeHtml(labelDoAnexo(a))}</strong><span>${dados.join(', ')}</span></li>`;
+            }).join('');
 
             const tags = [
                 m.requerAvaliacao ? '<span class="ev-tag ev-tag-primary">⭐ Requer avaliação</span>' : '',
@@ -1397,7 +1450,7 @@ async function carregarModelos() {
                     <div class="ev-flex-1-min">
                         <h4>${escapeHtml(m.nomeModelo)}</h4>
                         <p>${escapeHtml(m.descricao || 'Sem descrição')}</p>
-                        <p class="ev-anexos-resumo">${escapeHtml(anexosResumo || 'sem anexos')}</p>
+                        ${anexosResumo ? `<ul class="ev-resumo">${anexosResumo}</ul>` : '<p class="ev-hint">Sem anexos</p>'}
                         ${tags ? `<div class="ev-anexo-tags">${tags}</div>` : ''}
                     </div>
                     <div class="ev-actions">
@@ -1406,6 +1459,9 @@ async function carregarModelos() {
                         </button>
                         <button class="ev-btn ev-btn-primary ev-btn-sm" onclick="editarModelo('${m._id}')" title="Editar">
                             <i class="fas fa-edit"></i> Editar
+                        </button>
+                        <button class="ev-btn ev-btn-secondary ev-btn-sm" onclick="duplicarModelo('${m._id}')" title="Duplicar">
+                            <i class="fas fa-copy"></i> Duplicar
                         </button>
                         <button class="ev-btn ev-btn-danger ev-btn-sm" onclick="removerModelo('${m._id}')" title="Remover">
                             <i class="fas fa-trash"></i>
@@ -1543,6 +1599,7 @@ async function editarModelo(id) {
         document.getElementById('modelo-requer-avaliacao').checked = !!m.requerAvaliacao;
         const chkMultiplas = document.getElementById('modelo-permite-multiplas');
         if (chkMultiplas) chkMultiplas.checked = !!m.permiteMultiplasInscricoes;
+        document.getElementById('modelo-confirmacao-automatica').checked = m.confirmacaoAutomatica !== false;
 
         const chkUsarCotas = document.getElementById('modelo-usar-cotas');
         if (chkUsarCotas) {
@@ -1576,6 +1633,7 @@ async function editarModelo(id) {
 
                 categoriasState = (m.categorias || []).map(c => ({ label: c.label }));
                 renderCategoriasState();
+                renderAnexosState();
             }, 50);
         } else {
             categoriasState = [];
@@ -1615,8 +1673,11 @@ async function editarModelo(id) {
                 descricao: c.descricao || '',
                 notaMaxima: c.notaMaxima || 5,
                 obrigatorio: c.obrigatorio !== false,
+                peso: c.peso || 1,
+                categorias: c.categorias || [],
                 origemIA: !!c.origemIA
             })),
+            avaliacaoCega: !!a.avaliacaoCega,
             informacoesDocumento: a.informacoesDocumento || '',
             legendasNotas: a.legendasNotas || []
         }));
@@ -1634,6 +1695,16 @@ async function editarModelo(id) {
         toast('Modelo carregado para edição.', 'info');
     } catch (err) {
         toast('Erro ao carregar modelo: ' + err.message, 'error');
+    }
+}
+
+async function duplicarModelo(id) {
+    try {
+        await api(`${EV_API.modelos}/${id}/duplicar`, { method: 'POST' });
+        toast('Modelo duplicado. Edite a cópia como quiser.', 'success');
+        carregarModelos();
+    } catch (err) {
+        toast('Erro ao duplicar: ' + err.message, 'error');
     }
 }
 
@@ -1830,6 +1901,7 @@ async function carregarEventos() {
                         →
                         ${new Date(ev.dataFimInscricao).toLocaleString('pt-BR')}
                     </p>
+                    ${ev.vagas ? `<div class="ev-vagas" title="Vagas preenchidas"><i style="width:${Math.min(100, (ev.totalParticipantes || 0) / ev.vagas * 100)}%"></i></div>` : ''}
                 </div>
                 <span class="ev-badge ev-badge-${(ev.status || '').toLowerCase()}">${escapeHtml(ev.status)}</span>
                 <div class="ev-actions">
@@ -1881,22 +1953,10 @@ async function verEvento(id) {
                                 </select>
                             </div>
                         </div>
-                        <div class="ev-grid-2 ev-mt-12">
-                            <div class="ev-form-group ev-mb-0">
-                                <label>Tipo de média</label>
-                                <select id="adm-cfg-tipo-media">
-                                    <option value="aritmetica" ${c.tipoMedia === 'aritmetica' ? 'selected' : ''}>Aritmética</option>
-                                    <option value="ponderada" ${c.tipoMedia === 'ponderada' ? 'selected' : ''}>Ponderada</option>
-                                </select>
-                            </div>
-                            <div class="ev-form-group ev-mb-0">
-                                <label class="ev-label-hidden">&nbsp;</label>
-                                <label class="ev-switch ev-switch-sm ev-m-0">
-                                    <input type="checkbox" id="adm-cfg-media" ${c.calcularMedia ? 'checked' : ''}>
-                                    <span>📊 Calcular média</span>
-                                </label>
-                            </div>
-                        </div>
+                        <label class="ev-switch ev-switch-sm ev-mt-12">
+                            <input type="checkbox" id="adm-cfg-media" ${c.calcularMedia ? 'checked' : ''}>
+                            <span>📊 Calcular média</span>
+                        </label>
                         <label class="ev-switch ev-switch-sm ev-mt-12">
                             <input type="checkbox" id="adm-cfg-assinatura" ${c.exigeAssinaturaAvaliador ? 'checked' : ''}>
                             <span>✍️ Exige assinatura do avaliador</span>
@@ -1981,7 +2041,6 @@ async function salvarConfigAdmin(eventoId) {
             numAvaliadores: parseInt(document.getElementById('adm-cfg-num').value) || 1,
             modoDistribuicao: document.getElementById('adm-cfg-modo').value,
             calcularMedia: document.getElementById('adm-cfg-media').checked,
-            tipoMedia: document.getElementById('adm-cfg-tipo-media').value,
             exigeAssinaturaAvaliador: document.getElementById('adm-cfg-assinatura').checked
         };
         await api(`${EV_API.avaliacoes}/configuracao/${eventoId}`, {
@@ -2152,8 +2211,8 @@ async function carregarInscricoes() {
         c.innerHTML = lista.map(i => {
             const dados = i.dadosPreenchidos || {};
             const linhas = Object.entries(dados)
-                .filter(([k]) => k !== '__assinaturas')
-                .map(([k, v]) => `<strong>${escapeHtml(k.replace(/\[(\d+)\]/g, ' [$1]'))}:</strong> ${escapeHtml(v)}`)
+                .filter(([k, v]) => k !== '__assinaturas' && String(v ?? '').trim() !== '')
+                .map(([k, v]) => `<strong>${escapeHtml(rotuloCampo(k))}:</strong> ${escapeHtml(v)}`)
                 .join(' • ');
 
             return `
@@ -2191,14 +2250,14 @@ async function verInscricaoDetalhe(id) {
 
         const dadosHtml = Object.entries(i.dadosPreenchidos || {})
             .filter(([k]) => k !== '__assinaturas')
-            .map(([k, v]) => `<tr><td>${escapeHtml(k)}</td><td>${escapeHtml(v)}</td></tr>`)
+            .map(([k, v]) => `<tr><td>${escapeHtml(rotuloCampo(k))}</td><td>${escapeHtml(v)}</td></tr>`)
             .join('') || '<tr><td colspan="2" class="ev-hint">Sem dados</td></tr>';
 
         const assinaturaHtml = i.assinaturaBase64
             ? `<div class="ev-modal-sec ev-mt-16">
                    <strong><i class="fas fa-signature"></i> Assinatura</strong>
                    <div class="ev-signature-box">
-                       <img src="${i.assinaturaBase64}" alt="Assinatura">
+                       <img src="${escapeHtml(i.assinaturaBase64)}" alt="Assinatura">
                    </div>
                </div>`
             : '';
@@ -2210,8 +2269,8 @@ async function verInscricaoDetalhe(id) {
                    <ul class="ev-anexos-list">
                        ${anexosArr.map(([chave, url]) => `
                            <li>
-                               <strong>${escapeHtml(chave)}:</strong>
-                               <a href="${escapeHtml(url)}" target="_blank">
+                               <strong>${escapeHtml(rotuloCampo(chave))}:</strong>
+                               <a href="${escapeHtml(String(url).startsWith('/uploads/') ? url : '#')}" target="_blank" rel="noopener">
                                    <i class="fas fa-external-link-alt"></i> Abrir arquivo
                                </a>
                            </li>
@@ -2261,7 +2320,7 @@ async function editarInscricao(id) {
             .filter(([k]) => k !== '__assinaturas')
             .map(([k, v]) => `
                 <div class="ev-form-group">
-                    <label>${escapeHtml(k)}</label>
+                    <label>${escapeHtml(rotuloCampo(k))}</label>
                     <input type="text" class="edit-insc-campo" data-key="${escapeHtml(k)}" value="${escapeHtml(v)}">
                 </div>
             `).join('');
@@ -2347,7 +2406,9 @@ async function removerInscricao(id) {
    ============================================================================ */
 const usuariosState = {
     lista: [],
-    filtro: { busca: '', status: '', tipo: '' }
+    filtro: { busca: '', status: '', tipo: '', evento: '' },
+    pagina: 1,
+    porPagina: 10
 };
 
 async function criarUsuarioAdmin() {
@@ -2381,12 +2442,14 @@ async function criarUsuarioAdmin() {
 
 const debounceUsuarios = debounce(() => {
     usuariosState.filtro.busca = document.getElementById('filtro-usuarios-busca')?.value || '';
+    usuariosState.pagina = 1;
     carregarTodosUsuarios();
 }, 320);
 
 function aplicarFiltrosUsuarios() {
     usuariosState.filtro.status = document.getElementById('filtro-usuarios-status')?.value || '';
     usuariosState.filtro.tipo = document.getElementById('filtro-usuarios-tipo')?.value || '';
+    usuariosState.pagina = 1;
     carregarTodosUsuarios();
 }
 
@@ -2397,7 +2460,10 @@ function limparFiltrosUsuarios() {
     if (busca) busca.value = '';
     if (status) status.value = '';
     if (tipo) tipo.value = '';
-    usuariosState.filtro = { busca: '', status: '', tipo: '' };
+    const evento = document.getElementById('filtro-usuarios-evento');
+    if (evento) evento.value = '';
+    usuariosState.filtro = { busca: '', status: '', tipo: '', evento: '' };
+    usuariosState.pagina = 1;
     carregarTodosUsuarios();
 }
 
@@ -2421,20 +2487,26 @@ async function carregarTodosUsuarios() {
         try {
             const evData = await api(EV_API.eventos);
             _eventosCacheUsr = evData.eventos || [];
-            setTimeout(() => { _eventosCacheUsr = null; }, 30000);
         } catch (_) {
             _eventosCacheUsr = _eventosCacheUsr || [];
         }
 
-        const params = new URLSearchParams();
+        const params = new URLSearchParams({
+            pagina: usuariosState.pagina,
+            porPagina: usuariosState.porPagina
+        });
+        if (usuariosState.filtro.evento) params.set('evento', usuariosState.filtro.evento);
         if (usuariosState.filtro.busca) params.set('busca', usuariosState.filtro.busca);
         if (usuariosState.filtro.status) params.set('status', usuariosState.filtro.status);
         if (usuariosState.filtro.tipo) params.set('tipo', usuariosState.filtro.tipo);
 
-        const url = `${EV_API.eventos}/admin/usuarios${params.toString() ? '?' + params.toString() : ''}`;
+        const url = `${EV_API.eventos}/admin/usuarios?${params}`;
         const data = await api(url);
         const usuarios = data.usuarios || [];
         usuariosState.lista = usuarios;
+        usuariosState.pagina = data.pagina || 1;
+        usuariosState.totalPaginas = data.totalPaginas || 1;
+        usuariosState.totalFiltrado = data.totalFiltrado ?? usuarios.length;
 
         const stats = data.estatisticas || {};
         const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v ?? 0; };
@@ -2442,7 +2514,45 @@ async function carregarTodosUsuarios() {
         setTxt('usr-pendentes', stats.pendentes);
         setTxt('usr-ativos', stats.ativos);
         setTxt('usr-coords', stats.coordenadores);
-        setTxt('usr-filtrados', usuarios.length);
+        preencherFiltroEventos();
+        renderizarUsuarios();
+    } catch (err) {
+        container.innerHTML = `<div class="ev-alert ev-alert-error">${escapeHtml(err.message)}</div>`;
+        document.getElementById('usr-paginacao').innerHTML = '';
+    }
+}
+
+function preencherFiltroEventos() {
+    const select = document.getElementById('filtro-usuarios-evento');
+    if (!select) return;
+    select.innerHTML = '<option value="">Todos os eventos</option>'
+        + '<option value="nenhum">Sem evento vinculado</option>'
+        + montarOpcoesEventosDisponiveis([]);
+    select.value = usuariosState.filtro.evento;
+    if (select.selectedIndex < 0) {
+        select.value = '';
+        usuariosState.filtro.evento = '';
+    }
+}
+
+function mudarPaginaUsuarios(pagina) {
+    usuariosState.pagina = pagina;
+    carregarTodosUsuarios();
+}
+
+function renderizarUsuarios() {
+        const container = document.getElementById('lista-todos-avaliadores');
+        const nav = document.getElementById('usr-paginacao');
+        const usuarios = usuariosState.lista;
+        const totalPaginas = usuariosState.totalPaginas;
+
+        const contador = document.getElementById('usr-filtrados');
+        if (contador) contador.textContent = usuariosState.totalFiltrado;
+
+        nav.innerHTML = totalPaginas < 2 ? '' : `
+            <button type="button" class="ev-btn ev-btn-secondary ev-btn-sm" onclick="mudarPaginaUsuarios(${usuariosState.pagina - 1})" ${usuariosState.pagina === 1 ? 'disabled' : ''}>Anterior</button>
+            <span class="ev-hint">Página ${usuariosState.pagina} de ${totalPaginas}</span>
+            <button type="button" class="ev-btn ev-btn-secondary ev-btn-sm" onclick="mudarPaginaUsuarios(${usuariosState.pagina + 1})" ${usuariosState.pagina === totalPaginas ? 'disabled' : ''}>Próxima</button>`;
 
         if (usuarios.length === 0) {
             container.innerHTML = `
@@ -2530,9 +2640,6 @@ async function carregarTodosUsuarios() {
                 </div>
             `;
         }).join('');
-    } catch (err) {
-        container.innerHTML = `<div class="ev-alert ev-alert-error">${escapeHtml(err.message)}</div>`;
-    }
 }
 
 async function verUsuarioAdmin(id) {
@@ -2792,6 +2899,7 @@ async function desvincularAvaliadorAdmin(avaliadorId, eventoId) {
         removerUsuarioAdmin,
         aprovarUsuarioAdmin,
         limparFiltrosUsuarios,
+        mudarPaginaUsuarios,
         aplicarFiltrosUsuarios,
         vincularAvaliadorAdmin,
         desvincularAvaliadorAdmin,
@@ -2799,6 +2907,7 @@ async function desvincularAvaliadorAdmin(avaliadorId, eventoId) {
         removerCoordenador,
         verModelo,
         editarModelo,
+        duplicarModelo,
         removerModelo,
         verEvento,
         editarEvento,
@@ -2835,6 +2944,12 @@ document.addEventListener('DOMContentLoaded', () => {
     renderAnexosExtrasState();
     renderCategoriasState();
 
+    document.getElementById('filtro-usuarios-evento')?.addEventListener('change', e => {
+        usuariosState.filtro.evento = e.target.value;
+        usuariosState.pagina = 1;
+        carregarTodosUsuarios();
+    });
+
     const buscaUsr = document.getElementById('filtro-usuarios-busca');
     if (buscaUsr) buscaUsr.addEventListener('input', debounceUsuarios);
 
@@ -2845,3 +2960,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
     carregarDashboard();
 });
+/* Sub-abas "Cadastrados / Novo" e atalhos dos passos */
+(function () {
+    function modo(painel, valor) {
+        const p = document.getElementById(`panel-${painel}`);
+        if (!p) return;
+        p.dataset.modo = valor;
+        p.querySelectorAll('.ev-sub button').forEach(b => b.classList.toggle('on', b.dataset.modo === valor));
+    }
+    document.addEventListener('click', e => {
+        const sub = e.target.closest('.ev-sub button');
+        if (sub) return modo(sub.parentElement.dataset.painel, sub.dataset.modo);
+        const passo = e.target.closest('.ev-steps button');
+        if (passo) {
+            const cards = document.querySelectorAll('#panel-modelos .ev-card[data-v="novo"]');
+            return cards[passo.dataset.passo]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        const acao = e.target.closest('[onclick]')?.getAttribute('onclick') || '';
+        if (acao.startsWith('editarModelo(')) modo('modelos', 'novo');
+        if (acao.startsWith('editarEvento(')) modo('eventos', 'novo');
+    }, true);
+})();

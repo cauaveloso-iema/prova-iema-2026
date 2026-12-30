@@ -99,9 +99,14 @@ function renderizarLista() {
                     <button type="button" class="coord-btn coord-btn-primary coord-btn-sm btn-ver-detalhes">
                         <i class="fas fa-clipboard-list"></i> Ver detalhes
                     </button>
+                    ${i.temCertificado ? `
+                    <a href="/eventos/premiacao.html?inscricao=${encodeURIComponent(i._id)}" class="coord-btn coord-btn-primary coord-btn-sm">
+                        <i class="fas fa-award"></i> Certificado
+                    </a>` : ''}
+                    ${i.podeInscreverNovamente ? `
                     <a href="/eventos/inscricao.html?slug=${encodeURIComponent(ev.slug)}" class="coord-btn coord-btn-secondary coord-btn-sm">
-                        <i class="fas fa-external-link-alt"></i> Ir para o evento
-                    </a>
+                        <i class="fas fa-plus"></i> Fazer outra inscrição
+                    </a>` : ''}
                 </div>
             </div>
         `;
@@ -172,7 +177,7 @@ function renderizarModalDetalhes(inscricao) {
             return;
         }
 
-        if (/_aluno_\d+$/.test(kn) || /^estudante\[\d+\]\./.test(kn)) {
+        if (/_aluno_\d+$/.test(kn) || /^estudante\[\d+\]\./.test(kn) || /^(estudante|aluno|integrante)_\d+_/.test(kn)) {
             grupos.aluno.push({ label: k, valor: v });
             return;
         }
@@ -193,7 +198,7 @@ function renderizarModalDetalhes(inscricao) {
                 <table class="detalhes-tabela">
                     ${itens.map(it => `
                         <tr>
-                            <td>${escapeHtml(it.label)}</td>
+                            <td>${escapeHtml(rotuloCampo(it.label))}</td>
                             <td>${escapeHtml(String(it.valor))}</td>
                         </tr>
                     `).join('')}
@@ -207,7 +212,7 @@ function renderizarModalDetalhes(inscricao) {
             <div class="detalhes-section">
                 <h6><i class="fas fa-signature"></i> Assinatura</h6>
                 <div class="detalhes-assinatura">
-                    <img src="${assinatura}" alt="Assinatura">
+                    <img src="${escapeHtml(assinatura)}" alt="Assinatura">
                 </div>
             </div>
         `
@@ -221,8 +226,8 @@ function renderizarModalDetalhes(inscricao) {
                 <ul class="detalhes-anexos">
                     ${anexosArr.map(([chave, url]) => `
                         <li>
-                            <span>${escapeHtml(chave)}</span>
-                            <a href="${escapeHtml(url)}" target="_blank" rel="noopener">
+                            <span>${escapeHtml(rotuloCampo(chave))}</span>
+                            <a href="${escapeHtml(String(url).startsWith('/uploads/') ? url : '#')}" target="_blank" rel="noopener">
                                 <i class="fas fa-external-link-alt"></i> Abrir
                             </a>
                         </li>
@@ -355,3 +360,7 @@ document.getElementById('btn-sair').addEventListener('click', () => {
 });
 
 document.addEventListener('DOMContentLoaded', carregar);
+// Voltou para a aba: busca as inscrições de novo (sem fechar o que está aberto)
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !document.querySelector('.modal.show')) carregar();
+});

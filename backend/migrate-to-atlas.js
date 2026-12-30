@@ -8,7 +8,8 @@ async function migrateToAtlas() {
     
     // URLs de conexão
     const localURI = process.env.MONGODB_LOCAL_URI || 'mongodb://localhost:27017/provas_online';
-    const atlasURI = process.env.MONGODB_ATLAS_URI || 'mongodb+srv://cauaveloso_db_server:SaxSophone155!@provaonlinenew.3pwi6zm.mongodb.net/provas_online';
+    const atlasURI = process.env.MONGODB_ATLAS_URI;
+    if (!atlasURI) throw new Error('Defina MONGODB_ATLAS_URI no arquivo .env');
     
     console.log('📡 Conexão local:', localURI);
     console.log('🌐 Conexão Atlas:', atlasURI.replace(/\/\/[^@]+@/, '//***@')); // Esconde senha
@@ -135,7 +136,7 @@ async function migrateToAtlas() {
         
         console.log('\n⚠️  Próximos passos:');
         console.log('   1. Atualize o arquivo .env do backend:');
-        console.log('      MONGODB_URI=mongodb+srv://cauaveloso_db_server:SaxSophone155!@provaonlinenew.3pwi6zm.mongodb.net/provas_online');
+        console.log('      MONGODB_URI=<sua URI do Atlas>');
         console.log('   2. Reinicie o servidor:');
         console.log('      npm start');
         console.log('   3. Teste a aplicação em: http://localhost:3000');
@@ -147,16 +148,7 @@ async function migrateToAtlas() {
     }
 }
 
-// Criar arquivo .env temporário se não existir
-const envPath = path.join(__dirname, '.env');
-if (!fs.existsSync(envPath)) {
-    console.log('📝 Criando arquivo .env temporário...');
-    const envContent = `MONGODB_LOCAL_URI=mongodb://localhost:27017/provas_online
-MONGODB_ATLAS_URI=mongodb+srv://cauaveloso_db_server:SaxSophone155!@provaonlinenew.3pwi6zm.mongodb.net/provas_online`;
-    
-    fs.writeFileSync(envPath, envContent);
-    console.log('✅ .env criado com URIs de conexão');
-}
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 // Executar migração
 migrateToAtlas().catch(console.error);

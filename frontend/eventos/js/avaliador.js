@@ -252,15 +252,110 @@
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Erro ao carregar avaliações');
 
-            const pendentes = data.pendentes || [];
-            if (pendentes.length === 0) {
-                container.innerHTML = '<div class="coord-empty"><i class="fas fa-check-circle" style="color:#10b981;"></i> Você não tem nenhuma avaliação pendente. Bom trabalho!</div>';
-                return;
-            }
+            ultimaLista = data.pendentes || [];
+            concluidas = data.concluidas || [];
+            montarPainel(container);
+        } catch (err) {
+            container.innerHTML = `<div class="alert alert-danger">Erro: ${escapeHtml(err.message)}</div>`;
+        }
+    }
+    window.carregarAvaliacoes = carregarAvaliacoes;
 
-            ultimaLista = pendentes;
+    // ============================================================
+    // PAINEL: resumo, abas e filtros
+    // ============================================================
+    let concluidas = [];
+    const visao = { aba: 'pendentes', busca: '', evento: '' };
 
-            container.innerHTML = pendentes.map((p, idx) => {
+    function montarPainel(container) {
+        const total = ultimaLista.length + concluidas.length;
+        const pct = total ? Math.round(concluidas.length * 100 / total) : 0;
+        const eventos = new Map([...ultimaLista, ...concluidas].map(i => [String(i.eventoId), i.eventoNome]));
+        if (!eventos.has(visao.evento)) visao.evento = '';
+
+        const aba = (id, icone, texto, qtd) => `
+            <button type="button" class="av-aba" data-aba="${id}">
+                <i class="fas ${icone}"></i> ${texto} <span>${qtd}</span>
+            </button>`;
+
+        container.innerHTML = `
+            <div class="av-progresso">
+                <div><strong>${concluidas.length} de ${total}</strong> avaliações concluídas <b>${pct}%</b></div>
+                <div class="av-barra"><div style="width:${pct}%"></div></div>
+            </div>
+            <div class="av-abas">
+                ${aba('pendentes', 'fa-hourglass-half', 'Pendentes', ultimaLista.length)}
+                ${aba('concluidas', 'fa-check-circle', 'Avaliadas', concluidas.length)}
+            </div>
+            <div class="av-filtros">
+                <input type="search" id="av-busca" placeholder="Buscar participante ou protocolo..." value="${escapeHtml(visao.busca)}">
+                <select id="av-evento" aria-label="Evento">
+                    <option value="">Todos os eventos</option>
+                    ${[...eventos].map(([id, nome]) => `<option value="${escapeHtml(id)}">${escapeHtml(nome)}</option>`).join('')}
+                </select>
+            </div>
+            <div id="av-lista"></div>`;
+
+        container.querySelector('#av-evento').value = visao.evento;
+        container.querySelector('#av-evento').addEventListener('change', e => { visao.evento = e.target.value; renderLista(); });
+        container.querySelector('#av-busca').addEventListener('input', e => { visao.busca = e.target.value; renderLista(); });
+        container.querySelectorAll('.av-aba').forEach(btn => {
+            btn.addEventListener('click', () => { visao.aba = btn.dataset.aba; renderLista(); });
+        });
+        renderLista();
+    }
+
+    function filtrar(lista) {
+        const termo = visao.busca.trim().toLowerCase();
+        return lista.filter(p =>
+            (!visao.evento || String(p.eventoId) === visao.evento) &&
+            (!termo || `${p.participante} ${p.protocolo}`.toLowerCase().includes(termo)));
+    }
+
+    function cardConcluida(p) {
+        const data = p.dataConclusao ? new Date(p.dataConclusao).toLocaleDateString('pt-BR') : '—';
+        return `
+            <div class="inscricao-card av-feita">
+                <div class="av-topo">
+                    <div>
+                        <h4><i class="fas fa-calendar-alt"></i> ${escapeHtml(p.eventoNome)}</h4>
+                        ${p.categoria ? `<div class="meta"><i class="fas fa-tags"></i> ${escapeHtml(p.categoria)}</div>` : ''}
+                        <div class="meta"><i class="fas fa-user"></i> <strong>${escapeHtml(p.participante)}</strong> (Protocolo: ${escapeHtml(p.protocolo)})</div>
+                        <div class="meta"><i class="fas fa-check"></i> Avaliada em ${data}</div>
+                    </div>
+                    <div class="av-nota">${escapeHtml(p.notaFinal ?? '—')}<small>sua nota</small></div>
+                </div>
+                <details>
+                    <summary>Ver notas e parecer</summary>
+                    <table class="tabela-detalhes">
+                        ${p.notas.map(n => `<tr><td>${escapeHtml(n.label)}</td><td>${escapeHtml(n.nota ?? '—')} / ${escapeHtml(n.maxima)}</td></tr>`).join('')}
+                        <tr><td>Parecer</td><td>${escapeHtml(p.parecer || 'Sem parecer')}</td></tr>
+                    </table>
+                </details>
+            </div>`;
+    }
+
+    function renderLista() {
+        const container = document.getElementById('av-lista');
+        document.querySelectorAll('.av-aba').forEach(b => b.classList.toggle('ativa', b.dataset.aba === visao.aba));
+
+        const feitas = visao.aba === 'concluidas';
+        const pendentes = filtrar(feitas ? concluidas : ultimaLista);
+
+        if (!pendentes.length) {
+            const msg = (visao.busca || visao.evento) ? 'Nada encontrado com esses filtros.'
+                : feitas ? 'Você ainda não concluiu nenhuma avaliação.'
+                : 'Você não tem nenhuma avaliação pendente. Bom trabalho!';
+            container.innerHTML = `<div class="coord-empty"><i class="fas fa-clipboard-check"></i> ${msg}</div>`;
+            return;
+        }
+        if (feitas) {
+            container.innerHTML = pendentes.map(cardConcluida).join('');
+            return;
+        }
+
+            container.innerHTML = pendentes.map(p => {
+                const idx = ultimaLista.indexOf(p);
                 const qtd = (p.criteriosAvaliacao || []).length || (p.camposAvaliativos || []).length;
                 const qtdAnexos = Object.keys(p.anexosParticipante || {}).length;
                 const anexosInfo = qtdAnexos > 0
@@ -284,6 +379,7 @@
                                     <i class="fas fa-calendar-alt" style="color:#0f766e;"></i> ${escapeHtml(p.eventoNome)}
                                     ${modoBadge}
                                 </h4>
+                                ${p.categoria ? `<div class="meta" style="margin-bottom:6px;"><i class="fas fa-tags"></i> ${escapeHtml(p.categoria)}</div>` : ''}
                                 <div class="meta" style="margin-bottom:6px;">
                                     <i class="fas fa-user"></i> Participante: <strong>${escapeHtml(p.participante)}</strong> (Protocolo: ${escapeHtml(p.protocolo)})
                                 </div>
@@ -305,12 +401,7 @@
                     if (p) abrirModalAvaliacao(p);
                 });
             });
-
-        } catch (err) {
-            container.innerHTML = `<div class="alert alert-danger">Erro: ${escapeHtml(err.message)}</div>`;
-        }
     }
-    window.carregarAvaliacoes = carregarAvaliacoes;
 
     // ============================================================
     // MODAL DE AVALIAÇÃO
@@ -337,7 +428,7 @@
                     <div class="bloco-dados-body" style="display:flex; flex-direction:column; gap:8px;">
                         ${chavesAnexos.map(k => `
                             <div style="display:flex; justify-content:space-between; align-items:center; background:white; padding:8px 12px; border-radius:8px; border:1px solid #ccfbf1;">
-                                <strong style="font-size:13px; color:#1e293b;">${escapeHtml(k)}</strong>
+                                <strong style="font-size:13px; color:#1e293b;">${escapeHtml(rotuloCampo(k))}</strong>
                                 <a href="${escapeHtml(anexos[k])}" target="_blank" rel="noopener" class="coord-btn coord-btn-secondary coord-btn-sm" style="border-color:#ccfbf1; color:#0f766e;">
                                     <i class="fas fa-external-link-alt"></i> Abrir
                                 </a>
@@ -389,7 +480,7 @@
                         <table class="tabela-detalhes">
                             ${campos.map(c => `
                                 <tr>
-                                    <td>${escapeHtml(c.label)}</td>
+                                    <td>${escapeHtml(rotuloCampo(c.label))}</td>
                                     <td>${escapeHtml(String(c.valor))}</td>
                                 </tr>
                             `).join('')}
@@ -463,7 +554,7 @@
                     <div class="drag-drop-area" id="dragDropAvaliador">
                         <i class="fas fa-file-upload"></i>
                         <p style="margin:0; font-size:14px; color:var(--coord-text);"><strong>Clique aqui</strong> ou arraste um arquivo</p>
-                        <p style="margin:4px 0 0; font-size:12px; color:var(--coord-muted);">PDF, Imagem ou Word (Max 5MB)</p>
+                        <p style="margin:4px 0 0; font-size:12px; color:var(--coord-muted);">PDF ou Word até 2 MB. Fotos são reduzidas automaticamente.</p>
                         <input type="file" id="inputAnexoAvaliador" style="display:none;">
                     </div>
                     <div id="previewAnexoAvaliador" style="display:none; margin-top:10px; padding:10px; background:#f1f5f9; border-radius:8px; font-size:13px; display:flex; align-items:center; justify-content:space-between;">
@@ -478,40 +569,22 @@
         let camposHtml = '';
         let somaMaxima = 0;
 
-        if (criterios.length > 0) {
-            criterios.forEach(c => somaMaxima += parseFloat(c.notaMaxima) || 5);
-            camposHtml = criterios.map((c, idx) => {
-                const notaMax = parseFloat(c.notaMaxima) || 5;
-                const descricaoHtml = c.descricao ? `<div style="font-size:12px; color:#64748b; margin-bottom:8px;">${escapeHtml(c.descricao)}</div>` : '';
-                return `
-                    <div class="criterio-item">
-                        <label>
-                            <span>${idx + 1}. ${escapeHtml(c.label)}</span>
-                            <small style="color:#64748b; font-weight:400;">Máx: ${notaMax}</small>
-                        </label>
-                        ${descricaoHtml}
-                        <input type="number" class="form-control nota-input" data-label="${escapeHtml(c.label)}" data-max="${notaMax}" min="0" max="${notaMax}" step="0.1" placeholder="0 a ${notaMax}">
-                    </div>
-                `;
-            }).join('');
-        } else {
-            camposAvaliativos.forEach((c, idx) => {
-                somaMaxima += 10;
-                const valorPreenchido = dados[c.label] || '(Não preenchido)';
-                camposHtml += `
-                    <div class="criterio-item">
-                        <label>
-                            <span>${idx + 1}. ${escapeHtml(c.label)}</span>
-                            <small style="color:#64748b; font-weight:400;">Máx: 10</small>
-                        </label>
-                        <div style="background:#f1f5f9; padding:8px 12px; border-radius:6px; margin-bottom:8px; font-size:13px; color:#334155;">
-                            <strong>Resposta:</strong> ${escapeHtml(String(valorPreenchido))}
-                        </div>
-                        <input type="number" class="form-control nota-input" data-label="${escapeHtml(c.label)}" data-max="10" min="0" max="10" step="0.5" placeholder="0 a 10">
-                    </div>
-                `;
-            });
-        }
+        const anteriores = p.notasAnteriores || {};
+        criterios.forEach(c => somaMaxima += c.notaMaxima * (c.peso || 1));
+        camposHtml = criterios.map((c, idx) => {
+            const peso = c.peso || 1;
+            const descricaoHtml = c.descricao ? `<div style="font-size:12px; color:#64748b; margin-bottom:8px;">${escapeHtml(c.descricao)}</div>` : '';
+            return `
+                <div class="criterio-item">
+                    <label>
+                        <span>${idx + 1}. ${escapeHtml(c.label)}${c.obrigatorio === false ? ' (opcional)' : ''}</span>
+                        <small style="color:#64748b; font-weight:400;">Máx: ${c.notaMaxima}${peso !== 1 ? ` • peso ${peso}` : ''}</small>
+                    </label>
+                    ${descricaoHtml}
+                    <input type="number" inputmode="decimal" class="form-control nota-input" data-label="${escapeHtml(c.label)}" data-max="${c.notaMaxima}" data-peso="${peso}" data-obrigatorio="${c.obrigatorio === false ? '0' : '1'}" min="0" max="${c.notaMaxima}" step="0.1" placeholder="0 a ${c.notaMaxima}" value="${escapeHtml(anteriores[c.label] ?? '')}">
+                </div>
+            `;
+        }).join('');
 
         // Info Distribuição
         const infoDistribuicao = `
@@ -557,19 +630,19 @@
 
                             <h6 class="mb-3" style="font-weight:800; color:var(--coord-text); border-bottom:2px solid var(--coord-border); padding-bottom:8px;">
                                 <i class="fas fa-star" style="color:#f59e0b;"></i> Critérios de Avaliação (${criterios.length || camposAvaliativos.length})
-                                <small style="font-weight:400; color:#64748b; float:right;">Máx: ${somaMaxima} pts</small>
+                                <small style="font-weight:400; color:#64748b; float:right;">Nota final de 0 a 100</small>
                             </h6>
                             ${camposHtml}
 
                             <div class="mt-4 mb-3">
                                 <label class="form-label fw-bold">Parecer / Observações (Opcional)</label>
-                                <textarea id="aval-parecer" class="form-control" rows="3" placeholder="Descreva sua avaliação..."></textarea>
+                                <textarea id="aval-parecer" class="form-control" rows="3" placeholder="Descreva sua avaliação...">${escapeHtml(p.parecerAnterior || '')}</textarea>
                             </div>
 
                             <div class="mb-3">
                                 <label class="form-label fw-bold">Nota Final (0 a 100) *</label>
                                 <div style="display:flex; align-items:center; gap:12px;">
-                                    <input type="number" id="aval-nota-final" class="form-control" readonly placeholder="Soma automática" style="background:#f8fafc; font-weight:800; font-size:20px; color:#0f172a; max-width:150px;">
+                                    <input type="number" id="aval-nota-final" class="form-control" readonly placeholder="Automática" style="background:#f8fafc; font-weight:800; font-size:20px; color:#0f172a; max-width:150px;">
                                     <span id="aval-nota-final-info" class="text-muted small" style="font-weight:600;"></span>
                                 </div>
                             </div>
@@ -618,7 +691,7 @@
             function handleFile() {
                 if(fileInput.files.length) {
                     arquivoAvaliador = fileInput.files[0];
-                    nomeAnexo.innerHTML = `<i class="fas fa-check-circle" style="color:#10b981;"></i> ${arquivoAvaliador.name}`;
+                    nomeAnexo.innerHTML = `<i class="fas fa-check-circle" style="color:#10b981;"></i> ${escapeHtml(arquivoAvaliador.name)}`;
                     preview.style.display = 'flex';
                 }
             }
@@ -630,28 +703,25 @@
         }
 
         // Soma automática
+        // Mesma conta do servidor: soma(nota x peso) / soma(máxima x peso) x 100
         const atualizarSoma = () => {
-            let soma = 0;
+            let soma = 0, preenchidos = 0;
             document.querySelectorAll('#modalAvaliacao .nota-input').forEach(inp => {
                 const v = parseFloat(inp.value);
-                if (!isNaN(v)) {
-                    const max = parseFloat(inp.dataset.max) || 5;
-                    soma += Math.min(v, max);
-                }
+                if (isNaN(v)) return;
+                preenchidos++;
+                soma += Math.min(Math.max(v, 0), parseFloat(inp.dataset.max)) * parseFloat(inp.dataset.peso);
             });
             const campoFinal = document.getElementById('aval-nota-final');
-            if (campoFinal) campoFinal.value = soma > 0 ? soma.toFixed(1) : '';
-
+            if (campoFinal) campoFinal.value = preenchidos ? (Math.round(soma / somaMaxima * 10000) / 100) : '';
             const info = document.getElementById('aval-nota-final-info');
-            if (info) {
-                info.textContent = soma > 0 ? `(${soma.toFixed(1)} de ${somaMaxima})` : '';
-                info.style.color = soma > somaMaxima ? '#dc2626' : '#64748b';
-            }
+            if (info) info.textContent = preenchidos ? `(${soma.toFixed(1)} de ${somaMaxima} pontos)` : '';
         };
         document.querySelectorAll('#modalAvaliacao .nota-input').forEach(inp => {
             inp.addEventListener('input', atualizarSoma);
             inp.addEventListener('change', atualizarSoma);
         });
+        atualizarSoma();
 
         // Canvas
         if (exigeAssinaturaAvaliador) {
@@ -663,7 +733,14 @@
 
         // Salvar
         const btnSalvar = document.querySelector('#modalAvaliacao .btn-salvar-avaliacao');
-        btnSalvar.addEventListener('click', () => {
+        btnSalvar.addEventListener('click', async () => {
+            for (const inp of document.querySelectorAll('#modalAvaliacao .nota-input')) {
+                const v = parseFloat(inp.value);
+                if (inp.value === '' && inp.dataset.obrigatorio === '1') return alert(`⚠️ Preencha o critério: ${inp.dataset.label}`);
+                if (inp.value !== '' && (isNaN(v) || v < 0 || v > parseFloat(inp.dataset.max))) {
+                    return alert(`⚠️ "${inp.dataset.label}": use de 0 a ${inp.dataset.max}.`);
+                }
+            }
             const notaFinal = parseFloat(document.getElementById('aval-nota-final').value);
             if (isNaN(notaFinal)) return alert('⚠️ Preencha os critérios para calcular a nota.');
             const parecer = (document.getElementById('aval-parecer')?.value || '').trim();
@@ -685,10 +762,26 @@
                 catch (e) { return alert('❌ Erro ao capturar assinatura.'); }
             }
 
-            // Aqui você pode adicionar o arquivoAvaliador no FormData se o backend aceitar
-            // Ex: const formData = new FormData(); formData.append('file', arquivoAvaliador);
+            let anexoAvaliador = null;
+            if (arquivoAvaliador) {
+                btnSalvar.disabled = true;
+                try {
+                    const fd = new FormData();
+                    fd.append('anexo', await prepararAnexo(arquivoAvaliador));
+                    const r = await fetch('/api/eventos/avaliacoes/anexo', {
+                        method: 'POST', headers: { 'Authorization': `Bearer ${token}` }, body: fd
+                    });
+                    const d = await r.json();
+                    if (!r.ok) throw new Error(d.error || 'Erro no envio do anexo');
+                    anexoAvaliador = { arquivo: d.arquivo, nome: d.nome };
+                } catch (e) {
+                    return alert('❌ ' + e.message);
+                } finally {
+                    btnSalvar.disabled = false;
+                }
+            }
 
-            salvarAvaliacao(btnSalvar.dataset.eventoId, btnSalvar.dataset.inscricaoId, notas, parecer, notaFinal, assinaturaBase64);
+            salvarAvaliacao(btnSalvar.dataset.eventoId, btnSalvar.dataset.inscricaoId, notas, parecer, assinaturaBase64, anexoAvaliador);
         });
     }
 
@@ -769,7 +862,7 @@
     // ============================================================
     // SALVAR AVALIAÇÃO
     // ============================================================
-    async function salvarAvaliacao(eventoId, inscricaoId, notas, parecer, notaFinal, assinaturaAvaliadorBase64) {
+    async function salvarAvaliacao(eventoId, inscricaoId, notas, parecer, assinaturaAvaliadorBase64, anexoAvaliador) {
         const btn = document.querySelector('#modalAvaliacao .btn-salvar-avaliacao');
         if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-circle-notch fa-spin"></i> Salvando...'; }
 
@@ -777,7 +870,7 @@
             const res = await fetch('/api/eventos/avaliacoes', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-                body: JSON.stringify({ eventoId, inscricaoId, notas, parecer, notaFinal, assinaturaAvaliadorBase64 })
+                body: JSON.stringify({ eventoId, inscricaoId, notas, parecer, assinaturaAvaliadorBase64, anexoAvaliador })
             });
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Erro ao salvar avaliação');
@@ -802,6 +895,42 @@
             alert('❌ ' + err.message);
         } finally {
             if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fas fa-save"></i> Salvar Avaliação'; }
+        }
+    }
+
+    // Fotos são reduzidas no próprio aparelho; os demais arquivos têm limite de 2 MB
+    const LIMITE_ANEXO = 2 * 1024 * 1024;
+    async function prepararAnexo(file) {
+        const ehFoto = /\.(jpe?g|png)$/i.test(file.name);
+        if (!ehFoto) {
+            if (file.size > LIMITE_ANEXO) throw new Error('O arquivo passa de 2 MB. Comprima o PDF ou digitalize em qualidade menor e envie de novo.');
+            return file;
+        }
+        if (file.size <= 500 * 1024) return file;
+        const url = URL.createObjectURL(file);
+        try {
+            const img = new Image();
+            img.src = url;
+            await img.decode().catch(() => { throw new Error('Não foi possível abrir a imagem. Envie outra foto em JPG ou PNG.'); });
+            const canvas = document.createElement('canvas');
+            // começa nítida (2000 px, para ler documentos) e só reduz mais se passar do limite
+            for (const [lado, qualidade] of [[2000, 0.8], [1600, 0.75], [1200, 0.7]]) {
+                const escala = Math.min(1, lado / Math.max(img.naturalWidth, img.naturalHeight));
+                canvas.width = Math.round(img.naturalWidth * escala);
+                canvas.height = Math.round(img.naturalHeight * escala);
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                const blob = await new Promise(ok => canvas.toBlob(ok, 'image/jpeg', qualidade));
+                if (blob && blob.size <= LIMITE_ANEXO) {
+                    if (blob.size >= file.size && file.size <= LIMITE_ANEXO) return file;
+                    return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+                }
+            }
+            throw new Error('A foto continua maior que 2 MB. Tire outra em resolução menor.');
+        } finally {
+            URL.revokeObjectURL(url);
         }
     }
 

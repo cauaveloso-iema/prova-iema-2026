@@ -115,7 +115,7 @@ const FORMATO_VERSAO = 2;
 const MAGIC = Buffer.from('EPBK1');
 const CRIPTO_HEADER = MAGIC.length + 16 + 12; // magic + salt + iv
 const CRIPTO_TAG = 16;
-const NOME_REGEX = /^backup_[A-Za-z0-9_-]+\.(?:ndjson\.gz(?:\.enc)?|json\.gz|json)$/;
+const NOME_REGEX = /^backup_[A-Za-z0-9_-]+\.(?:ndjson\.gz(?:\.enc)?|json\.gz(?:\.enc)?|json)$/;
 const COLECAO_REGEX = /^[A-Za-z0-9_.-]{1,120}$/;
 const TIPOS_VALIDOS = ['manual', 'automatico', 'pre-restauracao', 'pre-exclusao'];
 

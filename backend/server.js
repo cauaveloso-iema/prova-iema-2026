@@ -65,6 +65,13 @@ try {
 // ============================================================================
 const logger = require('./utils/logger');
 
+// 🔐 Sem os segredos o servidor não inicia (nada de valor reserva no código)
+const segredosFaltando = ['JWT_SECRET', 'SESSION_SECRET'].filter(n => !process.env[n]);
+if (segredosFaltando.length) {
+  console.error(`❌ Defina no .env ou na hospedagem: ${segredosFaltando.join(', ')}`);
+  process.exit(1);
+}
+
 // ============================================================================
 // SERVIÇOS
 // ============================================================================
@@ -249,7 +256,7 @@ app.use((req, res, next) => {
 // SESSÃO
 // ============================================================================
 app.use(session({
-  secret: process.env.SESSION_SECRET || 'sessao_secreta_provisoria',
+  secret: process.env.SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
   store: MongoStore.create({
@@ -1121,38 +1128,13 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.get('/api/health-check', async (req, res) => {
-  try {
-    const db = mongoose.connection.db;
-    const stats = await db.stats();
-
-    res.json({
-      success: true,
-      status: 'online',
-      timestamp: new Date().toISOString(),
-      database: {
-        name: db.databaseName,
-        type: mongoose.connection.host.includes('mongodb.net') ? 'MongoDB Atlas' : 'MongoDB Local',
-        collections: stats.collections,
-        documents: stats.objects,
-        dataSizeMB: (stats.dataSize / 1024 / 1024).toFixed(2),
-        storageSizeMB: (stats.storageSize / 1024 / 1024).toFixed(2),
-        connected: mongoose.connection.readyState === 1
-      },
-      connection: {
-        host: mongoose.connection.host,
-        port: mongoose.connection.port,
-        atlas: mongoose.connection.host.includes('mongodb.net')
-      },
-      message: '✅ Sistema online'
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      status: 'error',
-      error: error.message
-    });
-  }
+app.get('/api/health-check', (req, res) => {
+  const conectado = mongoose.connection.readyState === 1;
+  res.status(conectado ? 200 : 503).json({
+    success: conectado,
+    status: conectado ? 'online' : 'error',
+    timestamp: new Date().toISOString()
+  });
 });
 
 app.get('/api/test', (req, res) => {
@@ -1164,7 +1146,10 @@ app.get('/api/test', (req, res) => {
   });
 });
 
-app.get('/api/database-info', async (req, res) => {
+app.get('/api/database-info', authenticateToken, async (req, res) => {
+  if (req.tokenTemp || !['admin', 'super_admin'].includes(req.userRole)) {
+    return res.status(403).json({ success: false, error: 'Acesso negado' });
+  }
   try {
     const db = mongoose.connection.db;
     const stats = await db.stats();
@@ -1253,6 +1238,7 @@ app.use('/api/tema-comemorativo', require('./routes/tema-comemorativo'));
 app.use('/api/calendario', require('./routes/calendario-routes'));
 
 // ── Rotas de Coordenação e Cozinha ──
+app.use('/api/armarios', require('./routes/armarios'));
 app.use('/api/coordenacao-patio', require('./routes/coordenacaoPatio'));
 app.use('/api/cozinha', require('./routes/cozinha'));
 
@@ -2686,9 +2672,13 @@ app.get('/api/usuario/qrcode', authenticateToken, async (req, res) => {
 // ============================================================================
 // ROTA PÚBLICA: IDENTIFICAR USUÁRIO PELO QR CODE (sem CPF)
 // ============================================================================
-app.get('/api/identificar-usuario/:id', async (req, res) => {
+app.get('/api/identificar-usuario/:id', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
+    // Só funcionários, ou o próprio usuário
+    if (req.tokenTemp || (req.userRole === 'aluno' && String(req.userId) !== id)) {
+      return res.status(403).json({ success: false, error: 'Acesso negado' });
+    }
 
     const user = await User.findById(id)
       .select('nome email role matricula curso turma eixo departamento')
@@ -3245,6 +3235,9 @@ app.get('/', async (req, res) => {
 // FRONTEND ESTÁTICO
 // ============================================================================
 app.use(express.static(path.join(__dirname, '..', 'frontend')));
+// Documentos de inscritos e jurados do módulo de eventos exigem link assinado
+app.use('/uploads', require('./eventos/services/arquivos').protegerUploads);
+app.use('/uploads', require('./eventos/services/arquivos-banco').servir); // anexos de eventos no banco
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // ============================================================================

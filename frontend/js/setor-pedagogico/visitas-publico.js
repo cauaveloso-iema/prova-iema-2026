@@ -1573,6 +1573,7 @@ class VisitasPublico {
 
                 if (data.success) {
                     this.responsavel = { nome, rg, cpf, telefone, email };
+                    this.tokenTermo = data.tokenTermo;
                     this.mostrarSucesso(data.termo);
                 } else {
                     throw new Error(data.error || 'Erro ao autorizar');
@@ -1703,7 +1704,9 @@ class VisitasPublico {
                     url += `?alunoId=${encodeURIComponent(alunoId)}`;
                 }
 
-                const response = await fetch(url);
+                const response = await fetch(url, {
+                    headers: { 'x-termo-token': this.tokenTermo || '' }
+                });
                 const data = await response.json();
 
                 if (!data.success) {

@@ -755,7 +755,7 @@
         try {
             const response = await fetchComTimeout(
                 `/api/visitas-publico/termo-oficial/${termoId}`,
-                {},
+                { headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` } },
                 20000
             );
             const data = await response.json();

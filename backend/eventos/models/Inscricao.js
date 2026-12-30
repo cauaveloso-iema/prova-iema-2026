@@ -58,6 +58,12 @@ const InscricaoSchema = new mongoose.Schema({
         default: {}
     },
 
+    // Preenchido quando o super admin fez pelo participante ("Ver como")
+    lancadoPorAdmin: {
+        type: String,
+        default: null
+    },
+
     ipInscricao: {
         type: String,
         default: null

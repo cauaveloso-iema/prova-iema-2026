@@ -238,3 +238,21 @@ body.coord-body {
     .coord-hero { padding: 20px; }
     .inscricao-card { padding: 16px; }
 }
+
+/* --- Resumo, abas e filtros do avaliador --- */
+.av-progresso, .av-filtros { margin-bottom: 14px; }
+.av-progresso b { float: right; color: var(--coord-primary); }
+.av-barra { height: 10px; margin-top: 8px; background: var(--coord-border); border-radius: 999px; overflow: hidden; }
+.av-barra div { height: 100%; background: linear-gradient(90deg, #14b8a6, #0f766e); transition: width .4s; }
+.av-abas { display: flex; gap: 8px; margin-bottom: 14px; }
+.av-aba { flex: 1; padding: 12px; border: 1px solid var(--coord-border); border-radius: var(--coord-radius-sm); background: var(--coord-surface); color: var(--coord-muted); font-weight: 700; cursor: pointer; }
+.av-aba.ativa { background: var(--coord-primary); border-color: var(--coord-primary); color: #fff; }
+.av-aba span { margin-left: 4px; padding: 1px 9px; border-radius: 999px; background: rgba(148, 163, 184, .25); }
+.av-filtros { display: flex; gap: 10px; flex-wrap: wrap; }
+.av-filtros input, .av-filtros select { flex: 1; min-width: 200px; padding: 10px 12px; border: 1px solid var(--coord-border); border-radius: var(--coord-radius-sm); background: var(--coord-surface); color: var(--coord-text); }
+.av-topo { display: flex; justify-content: space-between; gap: 12px; }
+.av-feita { border-left: 4px solid var(--coord-success); }
+.av-feita .meta { margin-top: 4px; }
+.av-nota { text-align: center; font-size: 26px; font-weight: 800; color: var(--coord-primary); }
+.av-nota small { display: block; font-size: 11px; color: var(--coord-muted); }
+.av-feita summary { margin-top: 10px; cursor: pointer; font-weight: 700; font-size: 13px; color: var(--coord-primary); }

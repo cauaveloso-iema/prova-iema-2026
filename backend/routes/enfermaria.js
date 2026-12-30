@@ -1,5 +1,6 @@
 // routes/enfermaria.js
 const express = require('express');
+const exigirPerfil = require('../middleware/exigirEquipe');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
@@ -306,7 +307,7 @@ router.get('/health', (req, res) => {
 // ============================================
 // MIGRAÇÃO
 // ============================================
-router.post('/admin/migrar-alertas-24h', async (req, res) => {
+router.post('/admin/migrar-alertas-24h', exigirPerfil('admin', 'super_admin'), async (req, res) => {
   try {
     const resultado = await AtendimentoEnfermaria.updateMany(
       { status: 'em_atendimento', alerta24hReconhecido: { $exists: false } },
@@ -1113,7 +1114,7 @@ router.post('/atendimento/:id/verificar-24h', authenticateToken, verificarEnferm
 // ============================================
 // PROCESSAR ALERTAS MANUALMENTE
 // ============================================
-router.post('/processar-alertas-24h', async (req, res) => {
+router.post('/processar-alertas-24h', exigirPerfil('admin', 'super_admin'), async (req, res) => {
   try {
     const resultado = await processarAlertas24h();
     res.json({ success: true, ...resultado });

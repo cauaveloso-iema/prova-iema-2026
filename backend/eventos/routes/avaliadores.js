@@ -15,6 +15,102 @@ const Evento = require('../models/Evento');
 const { authenticateToken, isSuperAdmin, authenticateAvaliador, isCoordenadorEvento } = require('../middlewares/auth-eventos');
 
 // ============================================================
+// 👁️ VER COMO (somente super admin)
+// ============================================================
+const ParticipanteEvento = require('../models/ParticipanteEvento');
+const EventoAcessoAdmin = require('../models/EventoAcessoAdmin');
+const verComo = require('../services/ver-como');
+
+const semAcento = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+router.get('/ver-como/usuarios', authenticateToken, isSuperAdmin, async (req, res) => {
+    try {
+        const perfil = String(req.query.perfil || '');
+        const busca = semAcento(req.query.busca).trim();
+        const porPagina = 10;
+
+        let Modelo, filtro, resumo;
+        if (perfil === 'participante') {
+            Modelo = ParticipanteEvento;
+            filtro = { ativo: { $ne: false } };
+            resumo = p => ({ _id: p._id, nome: p.nomeCompleto, email: p.getEmail() || '' });
+        } else if (perfil === 'coordenador' || perfil === 'avaliador') {
+            Modelo = Avaliador;
+            // quem é coordenador fica só na aba Coordenador (que também abre o portal de jurado)
+            filtro = { status: 'Ativo', isCoordenador: perfil === 'coordenador' ? true : { $ne: true } };
+            resumo = a => ({ _id: a._id, nome: a.nomeCompleto, email: a.email });
+        } else {
+            return res.status(400).json({ success: false, error: 'Perfil inválido.' });
+        }
+
+        const ordem = { nomeCompleto: 1, _id: 1 };
+        // Com busca é preciso abrir todos (o e-mail do participante é criptografado);
+        // sem busca o banco já entrega só a página.
+        let filtrados = null;
+        if (busca) {
+            filtrados = (await Modelo.find(filtro).sort(ordem)).map(resumo)
+                .filter(u => semAcento(`${u.nome} ${u.email}`).includes(busca));
+        }
+        const total = filtrados ? filtrados.length : await Modelo.countDocuments(filtro);
+        const paginas = Math.max(1, Math.ceil(total / porPagina));
+        const pagina = Math.min(paginas, Math.max(1, parseInt(req.query.pagina, 10) || 1));
+        const inicio = (pagina - 1) * porPagina;
+        const usuarios = filtrados
+            ? filtrados.slice(inicio, inicio + porPagina)
+            : (await Modelo.find(filtro).sort(ordem).skip(inicio).limit(porPagina)).map(resumo);
+
+        res.json({ success: true, total, pagina, paginas, usuarios });
+    } catch (error) { res.status(500).json({ success: false, error: error.message }); }
+});
+
+router.post('/ver-como', authenticateToken, isSuperAdmin, async (req, res) => {
+    try {
+        const { perfil, id } = req.body;
+        if (!/^[a-f\d]{24}$/i.test(String(id))) return res.status(400).json({ success: false, error: 'Usuário inválido.' });
+
+        let alvo, usuario, nome, email;
+        if (perfil === 'participante') {
+            alvo = await ParticipanteEvento.findById(id);
+            if (!alvo || alvo.ativo === false) return res.status(404).json({ success: false, error: 'Participante não encontrado.' });
+            usuario = alvo.toSafeJSON({ incluirSensiveis: true });
+            nome = alvo.nomeCompleto;
+            email = alvo.getEmail();
+        } else if (perfil === 'coordenador' || perfil === 'avaliador') {
+            alvo = await Avaliador.findById(id);
+            if (!alvo || alvo.status !== 'Ativo' || (perfil === 'coordenador' && !alvo.isCoordenador)) {
+                return res.status(404).json({ success: false, error: 'Usuário não encontrado ou ainda não aprovado.' });
+            }
+            usuario = { ...alvo.toSafeJSON(), senhaTemporaria: false };
+            nome = alvo.nomeCompleto;
+            email = alvo.email;
+        } else {
+            return res.status(400).json({ success: false, error: 'Perfil inválido.' });
+        }
+
+        const token = verComo.gerarToken({ adminId: req.userId, tipo: perfil, alvoId: alvo._id, email, nome });
+
+        res.json({ success: true, token, usuario, nome });
+    } catch (error) { res.status(500).json({ success: false, error: error.message }); }
+});
+
+router.get('/ver-como/historico', authenticateToken, isSuperAdmin, async (req, res) => {
+    try {
+        const porPagina = 10;
+        const filtro = { acao: { $ne: 'abriu a conta' } };
+        const total = await EventoAcessoAdmin.countDocuments(filtro);
+        const paginas = Math.max(1, Math.ceil(total / porPagina));
+        const pagina = Math.min(paginas, Math.max(1, parseInt(req.query.pagina, 10) || 1));
+        const itens = await EventoAcessoAdmin.find(filtro).sort({ createdAt: -1, _id: -1 })
+            .skip((pagina - 1) * porPagina).limit(porPagina).lean();
+        // registros antigos sem nome: busca no registro de abertura da mesma conta
+        const nomes = {};
+        const aberturas = await EventoAcessoAdmin.find({ alvoId: { $in: itens.map(i => i.alvoId) }, acao: 'abriu a conta' }).lean();
+        aberturas.forEach(a => { nomes[a.alvoId] = a.alvoNome; });
+        res.json({ success: true, total, pagina, paginas, itens: itens.map(i => ({ ...i, alvoNome: i.alvoNome || nomes[i.alvoId] || '' })) });
+    } catch (error) { res.status(500).json({ success: false, error: error.message }); }
+});
+
+// ============================================================
 // CADASTROS (PÚBLICOS)
 // ============================================================
 router.post('/cadastro', async (req, res) => {
@@ -99,6 +195,9 @@ router.post('/login', async (req, res) => {
 // ============================================================
 router.put('/trocar-senha', authenticateAvaliador, async (req, res) => {
     try {
+        if (req.impersonadoPor) {
+            return res.status(403).json({ success: false, error: 'A senha só pode ser trocada pelo próprio usuário.' });
+        }
         const { senhaAtual, novaSenha } = req.body;
 
         if (!novaSenha || String(novaSenha).length < 6) {
@@ -190,8 +289,8 @@ router.get('/coordenadores-lista', authenticateToken, isSuperAdmin, async (req, 
 router.get('/coordenador-lista', authenticateAvaliador, isCoordenadorEvento, async (req, res) => {
     try {
         const { eventoId } = req.query;
-        let query = { isCoordenador: false };
-        if (eventoId) query.eventos = eventoId;
+        if (!eventoId) return res.status(400).json({ success: false, error: 'eventoId obrigatório.' });
+        const query = { isCoordenador: false, eventos: eventoId };
         const avaliadores = await Avaliador.find(query).sort({ nomeCompleto: 1 });
         res.json({ success: true, avaliadores });
     } catch (error) { res.status(500).json({ success: false, error: error.message }); }
@@ -357,7 +456,13 @@ router.put('/coordenador-aprovar/:id', authenticateAvaliador, async (req, res) =
         // 2. Atualiza o status do avaliador para Ativo
         const avaliador = await Avaliador.findById(req.params.id);
         if (!avaliador) return res.status(404).json({ success: false, error: 'Avaliador não encontrado.' });
-        
+        if (avaliador.isCoordenador) {
+            return res.status(403).json({ success: false, error: 'Contas de coordenador só podem ser aprovadas pelo administrador.' });
+        }
+        if (avaliador.status === 'Bloqueado' || avaliador.status === 'Inativo') {
+            return res.status(403).json({ success: false, error: 'Conta desativada pelo administrador.' });
+        }
+
         avaliador.status = 'Ativo';
 
         // 3. Já vincula o avaliador ao evento automaticamente
@@ -383,12 +488,11 @@ router.put('/coordenador-aprovar/:id', authenticateAvaliador, async (req, res) =
 router.get('/por-evento/:eventoId', authenticateAvaliador, async (req, res) => {
     try {
         const { eventoId } = req.params;
-        const solicitante = await Avaliador.findById(req.avaliadorId).select('isCoordenador');
         const evento = await Evento.findById(eventoId);
         if (!evento) return res.status(404).json({ success: false, error: 'Evento não encontrado' });
 
         const souCoordenador = (evento.coordenadores || []).some(id => String(id) === String(req.avaliadorId));
-        if (!souCoordenador && !solicitante?.isCoordenador) {
+        if (!souCoordenador) {
             return res.status(403).json({ success: false, error: 'Acesso negado' });
         }
 

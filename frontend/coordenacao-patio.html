@@ -125,6 +125,11 @@
                             <div class="item-text">Calendário</div>
                         </a>
 
+                        <div class="dropdown-item-patio" id="arm-atalho" title="Armários" hidden>
+                            <div class="icon-box-patio bg-blue"><i class="fas fa-lock"></i></div>
+                            <div class="item-text">Armários</div>
+                        </div>
+
                         <a href="cardapio.html" class="dropdown-item-patio" title="Cardápio Escolar">
                             <div class="icon-box-patio bg-orange"><i class="fas fa-utensils"></i></div>
                             <div class="item-text">Cardápio</div>
@@ -173,6 +178,7 @@
         </div>
 
         <!-- ============================================= -->
+        <div id="moduloPatio">
         <!-- CARD DE TÍTULO DA PÁGINA                     -->
         <!-- ============================================= -->
         <div class="card">
@@ -181,7 +187,12 @@
                     <i class="fas fa-utensils me-2"></i>
                     Controle de Refeições - Coordenação de Pátio
                 </div>
-                <div>
+                <div class="d-flex align-items-center flex-wrap gap-2">
+                    <button type="button" id="arm-atalho-topo" class="arm-atalho" title="Registrar ou consultar armários" hidden>
+                        <span class="arm-atalho-icone"><i class="fas fa-lock"></i></span>
+                        Armários
+                        <span class="arm-atalho-num"><b id="arm-contagem">0</b> em uso</span>
+                    </button>
                     <span id="dataAtual" class="badge bg-light text-dark"></span>
                 </div>
             </div>
@@ -327,6 +338,93 @@
                 </div>
             </div>
         </div>
+    </div><!-- /moduloPatio -->
+
+        <div id="arm-cabecalho" class="card" hidden>
+            <div class="card-header"><i class="fas fa-lock me-2"></i> Armários - Coordenação de Pátio</div>
+        </div>
+        <nav id="arm-menu" class="arm-menu" hidden>
+            <button type="button" data-v="patio"><i class="fas fa-arrow-left"></i> Refeições</button>
+            <button type="button" data-v="novo"><i class="fas fa-plus"></i> Registrar</button>
+            <button type="button" data-v="lista"><i class="fas fa-list"></i> Registros</button>
+            <button type="button" data-v="painel"><i class="fas fa-chart-pie"></i> Dashboard</button>
+            <button type="button" data-v="rel"><i class="fas fa-file-alt"></i> Relatórios</button>
+        </nav>
+        <section id="arm-painel" class="arm" hidden></section>
+
+        <section id="arm-novo" class="arm" hidden>
+            <div class="card"><div class="card-body">
+                <div class="modo-selector">
+                    <button type="button" class="modo-btn active" id="arm-modoAuto"><i class="fas fa-qrcode"></i> Automático (QR Code)</button>
+                    <button type="button" class="modo-btn" id="arm-modoManual"><i class="fas fa-users"></i> Manual (Selecionar Aluno)</button>
+                </div>
+            </div></div>
+
+            <div id="arm-auto" class="card"><div class="card-body">
+                <h5 class="card-title"><i class="fas fa-qrcode me-2"></i> Escanear QR Code do Aluno</h5>
+                <div id="arm-leitor" class="qr-scanner-container"></div>
+                <div id="arm-erroCamera" class="text-danger text-center"></div>
+                <div class="text-center mt-2"><small class="text-muted">Aponte a câmera para o QR Code do aluno</small></div>
+            </div></div>
+
+            <div id="arm-manual" class="card" hidden><div class="card-body">
+                <h5 class="card-title"><i class="fas fa-users me-2"></i> Procurar Aluno</h5>
+                <div class="row g-3">
+                    <div class="col-md-6"><label class="form-label" for="arm-turma">Turma</label><select id="arm-turma"></select></div>
+                    <div class="col-md-6"><label class="form-label" for="arm-busca">Buscar Aluno</label><input id="arm-busca" placeholder="Nome ou matrícula..."></div>
+                </div>
+                <div id="arm-listaAlunos" class="mt-3"></div>
+            </div></div>
+
+            <div id="arm-dados" hidden>
+                <div class="aluno-card">
+                    <div class="d-flex flex-wrap align-items-center">
+                        <img id="arm-foto" class="aluno-foto" alt="Foto do Aluno">
+                        <div class="info-aluno">
+                            <h3 id="arm-nome" class="mb-1">-</h3>
+                            <p class="mb-1 text-muted">Matrícula: <span id="arm-matricula">-</span></p>
+                            <p class="mb-1 text-muted">Turma: <span id="arm-turmaAluno">-</span></p>
+                            <p class="mb-0 text-muted">Curso: <span id="arm-curso">-</span></p>
+                        </div>
+                    </div>
+                </div>
+                <div class="card"><div class="card-body">
+                    <h5 class="card-title" id="arm-titulo">Registrar armário</h5>
+                    <label class="form-label" for="arm-numero">Número do armário *</label><input id="arm-numero">
+                    <label class="form-label" for="arm-obs">Observações</label><textarea id="arm-obs" rows="3"></textarea>
+                    <button type="button" id="arm-assinarBtn"><i class="fas fa-pen-fancy"></i> Colher assinatura do aluno</button>
+                    <div id="arm-situacao"></div>
+                    <div class="d-flex flex-wrap gap-2 mt-3">
+                        <button type="button" id="arm-salvar" class="principal">Registrar armário</button>
+                        <button type="button" id="arm-cancelar">Cancelar</button>
+                    </div>
+                </div></div>
+            </div>
+        </section>
+
+        <section id="arm-lista" class="arm" hidden>
+            <div class="card">
+                <input id="arm-filtro" placeholder="Filtrar por armário, estudante ou turma" aria-label="Filtrar registros">
+                <div id="arm-tabela"></div>
+            </div>
+        </section>
+
+        <section id="arm-rel" class="arm" hidden>
+            <div class="card">
+                <label for="arm-relTipo">Tipo de relatório</label>
+                <select id="arm-relTipo"><option value="geral">Geral</option><option value="turma">Por turma</option><option value="aluno">Por aluno</option></select>
+                <div id="arm-campoTurma" hidden><label for="arm-relTurma">Turma</label><select id="arm-relTurma"></select></div>
+                <div id="arm-campoAluno" hidden><label for="arm-relAluno">Aluno</label><select id="arm-relAluno"></select></div>
+                <div class="row g-3">
+                    <div class="col-md-6"><label for="arm-relDe">Data inicial</label><input type="date" id="arm-relDe"></div>
+                    <div class="col-md-6"><label for="arm-relAte">Data final</label><input type="date" id="arm-relAte"></div>
+                </div>
+                <div class="d-flex flex-wrap gap-2 mt-3">
+                    <button type="button" id="arm-relatorio" class="principal"><i class="fas fa-print"></i> Imprimir / PDF</button>
+                    <button type="button" id="arm-csv"><i class="fas fa-file-csv"></i> Exportar CSV</button>
+                </div>
+            </div>
+        </section>
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
@@ -334,6 +432,12 @@
     <!-- SCRIPT PRINCIPAL -->
     <script src="/js/onesignal-vinculo.js" defer></script>
     <script src="js/coordenacao-patio/coordenacao-patio.js"></script>
+    <script src="js/coordenacao-patio/armarios-base.js"></script>
+    <script src="js/gestao-geral/assinatura-aluno.js"></script>
+    <script src="js/gestao-geral/modulos-impressao.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <script src="js/gestao-geral/exportacao.js"></script>
+    <script src="js/coordenacao-patio/armarios-patio.js"></script>
 
     <!-- ============================================ -->
     <!-- 🕐 RELÓGIO EM TEMPO REAL + BOAS-VINDAS        -->

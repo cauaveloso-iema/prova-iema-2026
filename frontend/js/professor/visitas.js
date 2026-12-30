@@ -398,7 +398,7 @@ async function imprimirVisitaProfessor(termoId) {
     try {
         mostrarAlertaGeralProfessor('📄 Gerando termo oficial...', 'info');
 
-        const response = await fetch(`/api/visitas-publico/termo-oficial/${termoId}`);
+        const response = await fetch(`/api/visitas-publico/termo-oficial/${termoId}`, { headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}` } });
         const data = await response.json();
 
         if (!data.success) throw new Error(data.error || 'Erro ao gerar termo');

@@ -1,3 +1,6 @@
+// Escapa texto antes de colocar no HTML (nomes digitados por usuários)
+window.escHtml = window.escHtml || (v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])));
+
 // ============================================================================
 // MÓDULO USUARIOS ADMIN
 // Arquivo: frontend/js/admin/usuarios-admin.js
@@ -242,7 +245,8 @@
         const opcoesStatus = [
             { value: 'todos',   label: 'Todos' },
             { value: 'ativo',   label: '✅ Ativos' },
-            { value: 'inativo', label: '⏸️ Inativos' }
+            { value: 'inativo', label: '⏸️ Inativos' },
+            { value: 'pendente', label: '🕒 Aguardando aprovação' }
         ].map(o => `<option value="${o.value}" ${status === o.value ? 'selected' : ''}>${o.label}</option>`).join('');
 
         // ============ HTML ============
@@ -929,7 +933,7 @@
                                 <div class="aluno-item-vincular">
                                     <div class="aluno-avatar-vincular">${iniciais}</div>
                                     <div class="aluno-info-vincular">
-                                        <div class="aluno-nome-vincular">${aluno.nome}</div>
+                                        <div class="aluno-nome-vincular">${window.escHtml(aluno.nome)}</div>
                                         <div class="aluno-email-vincular">
                                             <i class="fas fa-envelope"></i> ${aluno.email || 'Sem email'}
                                         </div>
@@ -1090,7 +1094,7 @@
         
         previewData.forEach(item => {
             html += '<tr>';
-            html += `<td style="padding: 6px; border-bottom: 1px solid #f0f0f0;">${item.nome}</td>`;
+            html += `<td style="padding: 6px; border-bottom: 1px solid #f0f0f0;">${window.escHtml(item.nome)}</td>`;
             html += `<td style="padding: 6px; border-bottom: 1px solid #f0f0f0;">${item.email}</td>`;
             html += '</tr>';
         });
@@ -1278,7 +1282,7 @@
                         <div style="max-height: 150px; overflow-y: auto; font-size: 13px;">
                             ${sucessosLista.map(s => `
                                 <div style="padding: 6px; border-bottom: 1px solid #a7f3d0;">
-                                    <strong>${s.nome}</strong> → ${s.email}
+                                    <strong>${window.escHtml(s.nome)}</strong> → ${s.email}
                                 </div>
                             `).join('')}
                         </div>
@@ -1297,7 +1301,7 @@
                         <div style="max-height: 150px; overflow-y: auto; font-size: 13px;">
                             ${naoEncontradosLista.map(e => `
                                 <div style="padding: 6px; border-bottom: 1px solid #fde68a;">
-                                    <strong>Linha ${e.linha}:</strong> ${e.nome} - ${e.erro}
+                                    <strong>Linha ${e.linha}:</strong> ${window.escHtml(e.nome)} - ${e.erro}
                                 </div>
                             `).join('')}
                         </div>
@@ -1316,7 +1320,7 @@
                         <div style="max-height: 150px; overflow-y: auto; font-size: 13px;">
                             ${errosLista.map(e => `
                                 <div style="padding: 6px; border-bottom: 1px solid #fecaca;">
-                                    <strong>Linha ${e.linha}:</strong> ${e.nome || '-'} - ${e.erro}
+                                    <strong>Linha ${e.linha}:</strong> ${window.escHtml(e.nome || '-')} - ${e.erro}
                                 </div>
                             `).join('')}
                         </div>
@@ -1885,7 +1889,7 @@
                         <div style="max-height: 150px; overflow-y: auto; font-size: 13px;">
                             ${existentesLista.map(e => `
                                 <div style="padding: 6px; border-bottom: 1px solid #fde68a;">
-                                    <strong>Linha ${e.linha}:</strong> ${e.nome} - ${e.motivo || e.erro}
+                                    <strong>Linha ${e.linha}:</strong> ${window.escHtml(e.nome)} - ${e.motivo || e.erro}
                                 </div>
                             `).join('')}
                         </div>
@@ -1904,7 +1908,7 @@
                         <div style="max-height: 150px; overflow-y: auto; font-size: 13px;">
                             ${errosLista.map(e => `
                                 <div style="padding: 6px; border-bottom: 1px solid #fecaca;">
-                                    <strong>Linha ${e.linha}:</strong> ${e.nome || '-'} - ${e.erro}
+                                    <strong>Linha ${e.linha}:</strong> ${window.escHtml(e.nome || '-')} - ${e.erro}
                                 </div>
                             `).join('')}
                         </div>
@@ -3051,7 +3055,7 @@
                         <div style="max-height: 150px; overflow-y: auto; font-size: 13px;">
                             ${naoEncontradosLista.map(e => `
                                 <div style="padding: 6px; border-bottom: 1px solid #fde68a;">
-                                    <strong>Linha ${e.linha}:</strong> ${e.nome}
+                                    <strong>Linha ${e.linha}:</strong> ${window.escHtml(e.nome)}
                                 </div>
                             `).join('')}
                         </div>
@@ -3074,7 +3078,7 @@
                         <div style="max-height: 150px; overflow-y: auto; font-size: 13px;">
                             ${errosLista.map(e => `
                                 <div style="padding: 6px; border-bottom: 1px solid #fecaca;">
-                                    <strong>Linha ${e.linha}:</strong> ${e.nome || '-'} - ${e.erro}
+                                    <strong>Linha ${e.linha}:</strong> ${window.escHtml(e.nome || '-')} - ${e.erro}
                                 </div>
                             `).join('')}
                         </div>
@@ -3509,7 +3513,7 @@
         
         previewData.forEach(item => {
             html += '<tr>';
-            html += `<td style="padding: 6px; border-bottom: 1px solid #f0f0f0;">${item.nome}</td>`;
+            html += `<td style="padding: 6px; border-bottom: 1px solid #f0f0f0;">${window.escHtml(item.nome)}</td>`;
             html += `<td style="padding: 6px; border-bottom: 1px solid #f0f0f0;">${item.email}</td>`;
             html += '</tr>';
         });
@@ -3741,7 +3745,7 @@
                         <div style="max-height: 150px; overflow-y: auto; font-size: 13px;">
                             ${naoEncontradosLista.map(e => `
                                 <div style="padding: 6px; border-bottom: 1px solid #fde68a;">
-                                    <strong>Linha ${e.linha}:</strong> ${e.nome}
+                                    <strong>Linha ${e.linha}:</strong> ${window.escHtml(e.nome)}
                                 </div>
                             `).join('')}
                         </div>
@@ -3760,7 +3764,7 @@
                         <div style="max-height: 150px; overflow-y: auto; font-size: 13px;">
                             ${errosLista.map(e => `
                                 <div style="padding: 6px; border-bottom: 1px solid #fecaca;">
-                                    <strong>Linha ${e.linha}:</strong> ${e.nome || '-'} - ${e.erro}
+                                    <strong>Linha ${e.linha}:</strong> ${window.escHtml(e.nome || '-')} - ${e.erro}
                                 </div>
                             `).join('')}
                         </div>
@@ -4305,7 +4309,7 @@
                     <input type="checkbox" class="checkbox-aluno" ${selecionado ? 'checked' : ''} onclick="event.stopPropagation(); admin.toggleSelecionarAluno('${aluno._id}')">
                     <div class="aluno-avatar">${iniciais}</div>
                     <div class="aluno-info">
-                        <div class="aluno-nome">${aluno.nome}</div>
+                        <div class="aluno-nome">${window.escHtml(aluno.nome)}</div>
                         <div class="aluno-detalhes">
                             <i class="fas fa-id-card"></i> ${aluno.matricula || 'Sem matrícula'} &nbsp;|&nbsp;
                             <i class="fas fa-envelope"></i> ${aluno.email || 'Sem email'}
@@ -5638,7 +5642,12 @@
             if (user.role === 'setor_pedagogico') roleBadge = '<span class="role-badge setor_pedagogico"><i class="fas fa-chalkboard-user"></i> Pedagógico</span>';
             if (user.role === 'coordenacao_patio') roleBadge = '<span class="role-badge coordenacao_patio"><i class="fas fa-utensils"></i> Pátio</span>';
             
-            const statusBadge = user.ativo 
+            const pendente = user.statusCadastro === 'aguardando_aprovacao';
+            const statusBadge = pendente
+                ? '<span class="status-badge inactive" style="background:#fef3c7;color:#92400e;"><i class="fas fa-clock"></i> Aguardando aprovação</span>'
+                : user.statusCadastro === 'aguardando_email'
+                ? '<span class="status-badge inactive"><i class="fas fa-envelope"></i> E-mail não confirmado</span>'
+                : user.ativo 
                 ? '<span class="status-badge active"><i class="fas fa-check-circle"></i> Ativo</span>'
                 : '<span class="status-badge inactive"><i class="fas fa-ban"></i> Inativo</span>';
                 
@@ -5652,7 +5661,7 @@
                         <div style="display: flex; align-items: center; gap: 12px;">
                             ${gerarAvatar(user)}
                             <div style="display: flex; flex-direction: column; justify-content: center;">
-                                <strong>${user.nome || 'N/A'}</strong>
+                                <strong>${window.escHtml(user.nome || 'N/A')}</strong>
                                 ${user.role === 'aluno' && user.turma ? `<div style="font-size: 11px; color: #6b7280; margin-top: 4px;">Turma: ${user.turma}</div>` : ''}
                             </div>
                         </div>
@@ -5666,6 +5675,13 @@
                     <td class="col-data">${dataCadastro}</td>
                     <td class="col-acoes">
                         <div class="action-buttons">
+                            ${pendente ? `
+                            <button class="btn-icon success" onclick="admin.decidirCadastro('${user._id}', true)" title="Aprovar cadastro">
+                                <i class="fas fa-check"></i>
+                            </button>
+                            <button class="btn-icon danger" onclick="admin.decidirCadastro('${user._id}', false)" title="Recusar cadastro">
+                                <i class="fas fa-times"></i>
+                            </button>` : ''}
                             <button class="btn-icon" onclick="admin.visualizarPerfilUsuario('${user._id}')" title="Visualizar Perfil">
                                 <i class="fas fa-eye"></i>
                             </button>
@@ -5850,7 +5866,7 @@
                                 <i class="fas fa-check-circle"></i> QR Code ${qrCodeGeradoEm ? `gerado em ${new Date(qrCodeGeradoEm).toLocaleDateString('pt-BR')} às ${new Date(qrCodeGeradoEm).toLocaleTimeString('pt-BR')}` : 'disponível'}
                             </p>
                             <p style="font-size: 0.8rem; color: #6b7280;">
-                                <i class="fas fa-user"></i> <strong>${usuario.nome}</strong>
+                                <i class="fas fa-user"></i> <strong>${window.escHtml(usuario.nome)}</strong>
                             </p>
                             <p style="font-size: 0.75rem; color: #8b5cf6;">
                                 <i class="fas fa-arrow-right"></i> <strong>Destino:</strong> ${this.getRoleLabel(usuario.role)}
@@ -5896,7 +5912,7 @@
                         </div>
                         <h2 style="margin: 0; color: #1f2937; font-size: 1.5rem;">QR Code de Identificação</h2>
                         <p style="color: #6b7280; margin: 5px 0;">
-                            <strong>${usuario.nome}</strong> • ${usuario.email}
+                            <strong>${window.escHtml(usuario.nome)}</strong> • ${usuario.email}
                         </p>
                     </div>
 
@@ -5936,7 +5952,7 @@
                     <!-- Botões de ação -->
                     <div style="display: flex; gap: 10px; margin-top: 20px;">
                         ${qrCodeDataUrl ? `
-                            <button onclick="admin.baixarQRCodeImagem('${qrCodeDataUrl}', '${usuario.nome}')" 
+                            <button onclick="admin.baixarQRCodeImagem('${qrCodeDataUrl}', '${window.escHtml(String(usuario.nome || '').replace(/['\\]/g, ''))}')" 
                                 style="flex: 1; padding: 12px; background: #8b5cf6; color: white; border: none; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px;">
                                 <i class="fas fa-download"></i> Baixar QR Code
                             </button>
@@ -6244,7 +6260,7 @@
                         ">
                             ${avatarHtml}
                         </div>
-                        <h2 style="margin: 0 0 5px; font-size: 24px;">${user.nome || 'Usuário'}</h2>
+                        <h2 style="margin: 0 0 5px; font-size: 24px;">${window.escHtml(user.nome || 'Usuário')}</h2>
                         <div style="display: inline-flex; align-items: center; gap: 8px; background: rgba(255,255,255,0.2); padding: 6px 16px; border-radius: 30px; margin-top: 8px;">
                             <span style="font-size: 18px;">${roleIcon}</span>
                             <span style="font-weight: 600;">${this.getRoleLabel(user.role)}</span>
@@ -6272,7 +6288,7 @@
                             <div class="perfil-view-grid" style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px;">
                                 <div>
                                     <div style="font-size: 0.7rem; color: #64748b; margin-bottom: 2px;">Nome Completo</div>
-                                    <div style="font-weight: 600; color: #0f172a;">${user.nome || '—'}</div>
+                                    <div style="font-weight: 600; color: #0f172a;">${window.escHtml(user.nome || '—')}</div>
                                 </div>
                                 <div>
                                     <div style="font-size: 0.7rem; color: #64748b; margin-bottom: 2px;">Email</div>
@@ -6520,7 +6536,7 @@
                 </div>
             `;
             
-            document.getElementById('modalTitle').innerHTML = `<i class="fas fa-user-circle" style="color: ${roleColor};"></i> Perfil de ${user.nome || 'Usuário'}`;
+            document.getElementById('modalTitle').innerHTML = `<i class="fas fa-user-circle" style="color: ${roleColor};"></i> Perfil de ${window.escHtml(user.nome || 'Usuário')}`;
             this.configurarModal({ hideSave: true });
             
             this.openModal();
@@ -7354,6 +7370,34 @@
         document.getElementById('userPassword').value = this.gerarSenha();
     },
 
+    // ============ APROVAR/RECUSAR CADASTRO DE PROFESSOR ============
+    async decidirCadastro(usuarioId, aprovar) {
+        const usuario = this.usuarios.find(u => u._id === usuarioId || u.id === usuarioId);
+        const ok = await this.confirmar(
+            aprovar ? '✅ Aprovar cadastro' : '❌ Recusar cadastro',
+            `<strong>${window.escHtml(usuario?.nome || '')}</strong><br>${usuario?.email || ''}<br><br>` +
+            (aprovar ? 'Essa pessoa terá acesso como <strong>professor</strong>.' : 'O acesso será negado.')
+        );
+        if (!ok) return;
+        try {
+            const r = await fetch(`${this.apiBase}/usuarios/${usuarioId}/cadastro`, {
+                method: 'PUT',
+                headers: {
+                    'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ aprovar })
+            });
+            const d = await r.json();
+            if (!d.success) throw new Error(d.error);
+            this.showToast('✅ ' + d.message, 'success');
+            await this.loadUsuarios();
+            window.atualizarContadorPendentes?.();
+        } catch (e) {
+            this.showToast('❌ ' + e.message, 'error');
+        }
+    },
+
     // ============ ATIVAR/INATIVAR USUÁRIO ============
     async toggleStatusUsuario(usuarioId, ativoAtual) {
         console.log(`🔄 Toggle status do usuário ${usuarioId}. Ativo atual: ${ativoAtual}`);
@@ -7370,7 +7414,7 @@
         // Confirmação
         const confirmar = await this.confirmar(
             `${novoStatus ? '✅' : '⏸️'} ${novoStatus ? 'Ativar' : 'Inativar'} Usuário`,
-            `<strong>${usuario.nome}</strong><br><br>
+            `<strong>${window.escHtml(usuario.nome)}</strong><br><br>
             Tem certeza que deseja <strong>${acao}</strong> este usuário?<br><br>
             ${!novoStatus ? 
                 '⚠️ O usuário não poderá mais acessar o sistema até ser reativado.' : 
@@ -7628,7 +7672,7 @@
         const novaSenha = this.gerarSenha();
 
         const confirmar = await this.confirmar(
-            `Resetar senha de ${usuario.nome}?`,
+            `Resetar senha de ${window.escHtml(usuario.nome)}?`,
             `A nova senha será: <strong>${novaSenha}</strong><br><br>O usuário deverá alterar no próximo login.`
         );
 
@@ -7671,7 +7715,7 @@
         }
 
         const confirmar = await this.confirmar(
-            `Excluir usuário ${usuario.nome}?`,
+            `Excluir usuário ${window.escHtml(usuario.nome)}?`,
             `Esta ação não pode ser desfeita. Todos os dados do usuário serão removidos permanentemente.`
         );
 
@@ -7833,7 +7877,7 @@
                         </div>
                         <div style="flex: 1; min-width: 0;">
                             <div style="font-weight: 600; color: #1f2937; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                                ${usuario.nome || 'Sem nome'}
+                                ${window.escHtml(usuario.nome || 'Sem nome')}
                             </div>
                             <div style="font-size: 12px; color: #6b7280; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                                 ${usuario.email || 'Sem email'}
@@ -7895,7 +7939,7 @@
                 infoDestinatarios.innerHTML = `
                     <i class="fas fa-check-circle" style="font-size: 1.2rem; color: #10b981;"></i>
                     <span style="font-size: 0.9rem; color: #065f46;">
-                        <strong>1 usuário selecionado:</strong> ${usuario.nome}
+                        <strong>1 usuário selecionado:</strong> ${window.escHtml(usuario.nome)}
                     </span>
                 `;
             }
@@ -7944,3 +7988,38 @@
         }, 100);
     })();
 })();
+
+// ============================================================================
+// CONTADOR DE CADASTROS DE PROFESSOR AGUARDANDO APROVAÇÃO
+// ============================================================================
+window.atualizarContadorPendentes = async function () {
+    const token = localStorage.getItem('auth_token');
+    if (!token || document.hidden) return;
+    try {
+        const r = await fetch('/api/admin/usuarios?status=pendente&limit=1&leve=1', {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (!r.ok) return;
+        const d = await r.json();
+        const total = d.pagination?.total || 0;
+
+        document.querySelectorAll('.nav-link[data-section="usuarios"], .bottom-nav-item[data-section="usuarios"]').forEach(item => {
+            let selo = item.querySelector('.selo-pendentes');
+            if (!selo) {
+                selo = document.createElement('b');
+                selo.className = 'selo-pendentes';
+                selo.style.cssText = 'margin-left:auto;background:#ef4444;color:#fff;border-radius:999px;min-width:18px;padding:0 5px;font-size:11px;line-height:18px;text-align:center';
+                item.appendChild(selo);
+            }
+            selo.textContent = total > 99 ? '99+' : total;
+            selo.title = `${total} cadastro(s) aguardando aprovação`;
+            selo.style.display = total ? 'inline-block' : 'none';
+        });
+    } catch (e) {
+        console.warn('Contador de pendentes indisponível:', e.message);
+    }
+};
+document.addEventListener('DOMContentLoaded', () => {
+    window.atualizarContadorPendentes();
+    setInterval(window.atualizarContadorPendentes, 60000);
+});

@@ -64,7 +64,18 @@ const AvaliacaoSchema = new mongoose.Schema({
         default: null
     },
 
+    anexoAvaliador: {
+        type: mongoose.Schema.Types.Mixed,
+        default: null
+    },
+
     assinaturaAvaliadorBase64: {
+        type: String,
+        default: null
+    },
+
+    // Preenchido quando o super admin lançou em nome do jurado ("Ver como")
+    lancadoPorAdmin: {
         type: String,
         default: null
     },

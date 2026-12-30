@@ -13,7 +13,12 @@ try { logger = require('../../../utils/logger'); } catch (_) {}
 
 const Inscricao = require('../models/Inscricao');
 const Evento = require('../models/Evento');
-const { authenticateToken, isSuperAdmin } = require('../middlewares/auth-eventos');
+const Avaliacao = require('../models/Avaliacao');
+const arquivos = require('../services/arquivos');
+const arquivosBanco = require('../services/arquivos-banco');
+const { atualizarTotalDoEvento } = require('../services/contagem');
+const regras = require('../services/regras');
+const { authenticateToken, isSuperAdmin, authenticateAvaliador } = require('../middlewares/auth-eventos');
 
 // ---- /minhas — participante autenticado vê suas inscrições ----
 router.get('/minhas', async (req, res) => {
@@ -60,7 +65,7 @@ router.get('/minhas', async (req, res) => {
                     dadosPreenchidos: Object.fromEntries(
                         Object.entries(i.dadosPreenchidos || {}).filter(([k]) => k !== '__assinaturas')
                     ),
-                    anexosParticipante: i.anexosParticipante || {},
+                    anexosParticipante: arquivos.assinarMapa(i.anexosParticipante),
                     temAssinatura: !!i.assinaturaBase64,
                     categoria,
                     evento: {
@@ -80,6 +85,67 @@ router.get('/minhas', async (req, res) => {
         res.json({ success: true, inscricoes: resultado });
     } catch (error) {
         logger.error('❌ [EVENTOS] Erro em /minhas:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+// ---- Coordenador: conferência das inscrições do próprio evento ----
+async function coordena(req, eventoId) {
+    if (!mongoose.Types.ObjectId.isValid(eventoId)) return false;
+    const evento = await Evento.findById(eventoId).select('coordenadores criadoPor').lean();
+    return !!evento && regras.coordenaEvento(req.avaliadorId, evento);
+}
+
+router.get('/coordenador/:eventoId', authenticateAvaliador, async (req, res) => {
+    try {
+        if (!await coordena(req, req.params.eventoId)) {
+            return res.status(403).json({ success: false, error: 'Você não coordena este evento' });
+        }
+        const lista = await Inscricao.find({ eventoId: req.params.eventoId })
+            .sort({ createdAt: -1 })
+            .populate('participanteId', 'nomeCompleto')
+            .lean();
+
+        res.json({
+            success: true,
+            inscricoes: lista.map(i => {
+                const { __laudo_cota: laudo, ...anexos } = i.anexosParticipante || {};
+                return {
+                    _id: i._id,
+                    protocolo: i.protocolo,
+                    status: i.status,
+                    participante: i.participanteId?.nomeCompleto || '—',
+                    categoria: i.dadosPreenchidos?.__categoria || '',
+                    dados: regras.dadosParaJurado(i.dadosPreenchidos, false), // sem CPF, endereço etc.
+                    anexos: arquivos.assinarMapa(anexos),
+                    temLaudo: !!laudo,
+                    temAssinatura: !!i.assinaturaBase64
+                };
+            })
+        });
+    } catch (error) {
+        logger.error('❌ [EVENTOS] Erro ao listar para o coordenador:', error);
+        res.status(500).json({ success: false, error: error.message });
+    }
+});
+
+router.put('/coordenador/:id/status', authenticateAvaliador, async (req, res) => {
+    try {
+        const { status } = req.body;
+        if (!['Confirmada', 'Cancelada'].includes(status) || !mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, error: 'Pedido inválido' });
+        }
+        const inscricao = await Inscricao.findById(req.params.id).select('eventoId status').lean();
+        if (!inscricao) return res.status(404).json({ success: false, error: 'Inscrição não encontrada' });
+        if (!await coordena(req, inscricao.eventoId)) {
+            return res.status(403).json({ success: false, error: 'Você não coordena este evento' });
+        }
+        // só decide o que ainda está pendente
+        const r = await Inscricao.updateOne({ _id: inscricao._id, status: 'Pendente' }, { status });
+        if (!r.modifiedCount) return res.status(409).json({ success: false, error: 'Esta inscrição já foi conferida' });
+        await atualizarTotalDoEvento(inscricao.eventoId);
+        res.json({ success: true });
+    } catch (error) {
         res.status(500).json({ success: false, error: error.message });
     }
 });
@@ -107,7 +173,7 @@ router.get('/', authenticateToken, isSuperAdmin, async (req, res) => {
                 protocolo: i.protocolo,
                 status: i.status,
                 dadosPreenchidos: i.dadosPreenchidos,
-                anexosParticipante: i.anexosParticipante || {},
+                anexosParticipante: arquivos.assinarMapa(i.anexosParticipante),
                 observacoesAdmin: i.observacoesAdmin,
                 createdAt: i.createdAt,
                 temAssinatura: !!i.assinaturaBase64,
@@ -142,7 +208,7 @@ router.get('/:id', authenticateToken, isSuperAdmin, async (req, res) => {
             protocolo: i.protocolo,
             status: i.status,
             dadosPreenchidos: i.dadosPreenchidos,
-            anexosParticipante: i.anexosParticipante || {},
+            anexosParticipante: arquivos.assinarMapa(i.anexosParticipante),
             observacoesAdmin: i.observacoesAdmin,
             createdAt: i.createdAt,
             temAssinatura: !!i.assinaturaBase64,
@@ -180,6 +246,7 @@ router.put('/:id', authenticateToken, isSuperAdmin, async (req, res) => {
         const inscricao = await Inscricao.findByIdAndUpdate(req.params.id, update, { new: true })
             .populate('participanteId', 'nomeCompleto');
         if (!inscricao) return res.status(404).json({ success: false, error: 'Inscrição não encontrada' });
+        await atualizarTotalDoEvento(inscricao.eventoId);
         res.json({ success: true, inscricao });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
@@ -199,6 +266,7 @@ router.put('/:id/status', authenticateToken, isSuperAdmin, async (req, res) => {
             { new: true }
         ).populate('participanteId', 'nomeCompleto');
         if (!inscricao) return res.status(404).json({ success: false, error: 'Inscrição não encontrada' });
+        await atualizarTotalDoEvento(inscricao.eventoId);
         res.json({ success: true, inscricao });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
@@ -209,7 +277,11 @@ router.delete('/:id', authenticateToken, isSuperAdmin, async (req, res) => {
     try {
         const inscricao = await Inscricao.findByIdAndDelete(req.params.id);
         if (!inscricao) return res.status(404).json({ success: false, error: 'Inscrição não encontrada' });
-        await Evento.findByIdAndUpdate(inscricao.eventoId, { $inc: { totalParticipantes: -1 } });
+        const avaliacoes = await Avaliacao.find({ inscricaoId: inscricao._id }).select('anexoAvaliador').lean();
+        await arquivosBanco.apagar(inscricao.anexosParticipante);
+        await arquivosBanco.apagar(avaliacoes.map(a => a.anexoAvaliador));
+        await Avaliacao.deleteMany({ inscricaoId: inscricao._id });
+        await atualizarTotalDoEvento(inscricao.eventoId);
         res.json({ success: true, mensagem: 'Inscrição removida' });
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });

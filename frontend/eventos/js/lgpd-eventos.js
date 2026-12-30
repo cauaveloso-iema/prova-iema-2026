@@ -145,4 +145,4 @@
         fecharJanela,
         jaLiberou: () => jaLiberou
     };
-})();
+})();

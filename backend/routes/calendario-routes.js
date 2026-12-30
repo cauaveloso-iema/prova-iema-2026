@@ -3,6 +3,7 @@
 // ============================================================================
 
 const express = require('express');
+const exigirPerfil = require('../middleware/exigirEquipe');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 
@@ -788,7 +789,7 @@ router.post('/eventos/:id/forcar-notificacao', authenticateToken, async (req, re
 // ============================================================================
 // VERIFICAR NOTIFICAÇÕES (CRON)
 // ============================================================================
-router.post('/notificacoes/verificar', async (req, res) => {
+router.post('/notificacoes/verificar', exigirPerfil('admin', 'super_admin'), async (req, res) => {
     try {
         const r = await calendarioNotificacaoService.verificarNotificacoesCalendario();
         res.json(r);
