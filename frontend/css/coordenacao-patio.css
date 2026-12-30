@@ -924,3 +924,63 @@ body {
 .arm button:disabled { opacity: .65; cursor: wait; }
 .arm-chave { margin-top: 12px; }
 .arm-chave > div { margin-bottom: 8px; color: #b45309; font-weight: 600; }
+.arm-dialogo { margin: auto; width: min(400px, calc(100vw - 32px)); padding: 22px; border: 0; border-radius: 14px; box-shadow: 0 16px 48px rgba(15,23,42,.3); }
+.arm-dialogo::backdrop { background: rgba(15,23,42,.55); }
+#arm-chaveErro { min-height: 20px; margin: 6px 0; color: #dc2626; font-size: .85rem; }
+.arm-dialogo-botoes { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ============================================================================
+   MODO MOBILE (celular)
+   ============================================================================ */
+@media (max-width: 576px) {
+    body { padding: 8px; }
+    .card, .card-boas-vindas, .header-top-novo { margin-bottom: 10px; }
+    .card-body, .arm .card { padding: 14px; }
+    .card-title { font-size: 1rem; }
+
+    /* Topo mais baixo */
+    .header-top-novo { gap: 8px; }
+    .relogio-card { min-width: 0; padding: 7px 12px; gap: 8px; }
+    .card-boas-vindas { padding: 10px 12px; gap: 8px; }
+    .card-boas-vindas .boas-vindas-texto { font-size: .85rem; }
+    .card-boas-vindas .turno-badge { padding: 4px 10px; }
+
+    /* Título em uma linha própria; Armários e data logo abaixo */
+    .card-header { padding: 12px 14px; font-size: 1rem; }
+    #moduloPatio .card-header { flex-direction: column; align-items: stretch !important; gap: 10px; }
+    #moduloPatio .card-header > div:last-child { flex-wrap: nowrap !important; }
+    .arm-atalho { flex: 1; min-height: 44px; white-space: nowrap; }
+    .arm-atalho-num { margin-left: auto; }
+    #dataAtual { align-self: center; padding: 8px 10px; }
+
+    /* Automático / Manual lado a lado */
+    .card:has(.modo-selector) { background: transparent; border: 0; box-shadow: none; padding: 0; }
+    .card:has(.modo-selector) > .card-body { padding: 0; }
+    .modo-selector { flex-direction: row; gap: 4px; padding: 4px; border-radius: 16px; }
+    .modo-btn { flex-direction: column; gap: 4px; min-height: 58px; padding: 8px 4px; border-radius: 12px; font-size: .78rem; line-height: 1.2; }
+    .modo-btn i { font-size: 1.1rem; }
+
+    /* Câmera inteira visível sem rolar */
+    #qr-reader-auto, #arm-leitor { width: 100%; max-width: min(100%, 52vh); margin: 0 auto; }
+
+    /* Registros de hoje: três contadores na mesma linha */
+    #moduloPatio .card-body > .row > .col-md-4 { width: 33.333%; padding: 0 4px; }
+    .contador-card { height: 100%; padding: 10px 4px; font-size: .72rem; }
+    .contador-card i { font-size: 1.3rem; }
+    .contador-card .contador-numero { font-size: 1.5rem; }
+
+    /* Toque confortável e sem zoom automático ao digitar */
+    .form-select, .form-control, .arm input, .arm select, .arm textarea { min-height: 44px; font-size: 16px; }
+    .btn-registrar { width: 100%; min-height: 52px; }
+
+    /* Armários */
+    .arm-menu { display: grid; grid-template-columns: 1fr 1fr; }
+    .arm-menu button { min-height: 44px; }
+    .arm .card > button { width: 100%; min-height: 44px; }
+    #arm-salvar, #arm-cancelar { width: 100%; min-height: 46px; margin-top: 8px; }
+    #arm-painel .row > .col-6:last-child:nth-child(odd) { width: 100%; }
+    .arm-kpi b { font-size: 1.6rem; }
+    .arm-grafico { height: 220px; }
+    #arm-tabela th, #arm-tabela td { white-space: nowrap; font-size: .85rem; }
+    #arm-tabela button { min-width: 40px; min-height: 40px; }
+}

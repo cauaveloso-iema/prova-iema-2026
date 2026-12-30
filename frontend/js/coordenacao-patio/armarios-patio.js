@@ -9,7 +9,10 @@ let alunos = [], regs = [], aluno = null, editando = null;
 let tela = 'patio', modo = 'auto', scanner = null, lendo = false, salvando = false;
 const SPINNER = '<i class="fas fa-spinner fa-spin"></i>';
 const trocas = r => r?.trocasChave || [];
-const datasTrocas = r => trocas(r).map(t => dataBR(t.data)).join(', ');
+const textoTroca = t => `${t.numeroChave || 'sem número'} (${dataBR(t.data)})`;
+const textoTrocas = r => trocas(r).map(textoTroca).join(', ');
+// Uma linha por chave entregue, da mais recente para a mais antiga
+const entregas = lista => lista.flatMap(r => trocas(r).map(t => ({ ...t, r }))).sort((x, y) => new Date(y.data) - new Date(x.data));
 
 async function api(rota = '', method = 'GET', body) {
   const r = await fetch('/api/armarios' + rota, { method, body: body && JSON.stringify(body),
@@ -205,22 +208,40 @@ async function salvar() {
 // ---------- Chave perdida ----------
 function mostrarChave(r) {
   $('campoChave').hidden = !r;
-  $('chaves').textContent = trocas(r).length ? `Chaves novas entregues: ${trocas(r).length} (${datasTrocas(r)})` : '';
+  $('chaves').textContent = trocas(r).length ? `Chaves novas entregues: ${textoTrocas(r)}` : '';
 }
 
-async function trocarChave(r, botao) {
-  if (botao.disabled) return;
-  const conteudo = botao.innerHTML;
-  botao.disabled = true;
+let registroChave = null, enviandoChave = false;
+
+function trocarChave(r) {
+  registroChave = r;
+  $('chaveTexto').textContent = `${r.alunoNome} perdeu a chave do armário ${r.numero}.`;
+  $('chaveNumero').value = $('chaveErro').textContent = '';
+  $('dialogoChave').showModal();
+  $('chaveNumero').focus();
+}
+
+async function salvarChave() {
+  if (enviandoChave) return;
+  const r = registroChave, numeroChave = $('chaveNumero').value.trim();
+  if (!numeroChave) return $('chaveErro').textContent = 'Preencha a chave nova.';
+  const botoes = [$('chaveSalvar'), $('chaveCancelar')];
+  enviandoChave = true;
+  botoes.forEach(b => b.disabled = true);
+  $('chaveSalvar').innerHTML = SPINNER + ' Registrando...';
+  $('chaveErro').textContent = '';
   try {
-    if (!await confirm(`${r.alunoNome} perdeu a chave do armário ${r.numero}? Confirme para registrar a entrega de uma chave nova.`)) return;
-    botao.innerHTML = SPINNER;
-    await api(`/${r._id}/chave`, 'POST');
+    await api(`/${r._id}/chave`, 'POST', { numeroChave });
     await carregar();
     if (editando === r._id) mostrarChave(regs.find(x => x._id === r._id));
-    notificar(`Chave nova registrada para o armário ${r.numero}`);
-  } catch (e) { notificar(e.message); }
-  finally { botao.innerHTML = conteudo; botao.disabled = false; }
+    $('dialogoChave').close();
+    notificar(`Chave ${numeroChave} registrada para o armário ${r.numero}`);
+  } catch (e) { $('chaveErro').textContent = e.message; }
+  finally {
+    enviandoChave = false;
+    botoes.forEach(b => b.disabled = false);
+    $('chaveSalvar').textContent = 'Registrar entrega';
+  }
 }
 
 // ---------- Dashboard e registros ----------
@@ -244,17 +265,20 @@ function desenharPainel() {
   }).length);
 
   const kpis = [['fa-lock', 'Armários em uso', regs.length, '#4f46e5'], ['fa-check-circle', 'Assinados', ass, '#15803d'],
-    ['fa-clock', 'Sem assinatura', pendentes.length, '#b45309'], ['fa-calendar-alt', 'Registrados no mês', porMes[5], '#0369a1']];
+    ['fa-clock', 'Sem assinatura', pendentes.length, '#b45309'], ['fa-calendar-alt', 'Registrados no mês', porMes[5], '#0369a1'], ['fa-key', 'Chaves perdidas', entregas(regs).length, '#b91c1c']];
   const bloco = (titulo, id, col) => `<div class="${col}"><div class="card h-100"><div class="card-body">
     <h5 class="card-title">${titulo}</h5><div class="arm-grafico"><canvas id="arm-${id}" role="img" aria-label="${titulo}"></canvas></div></div></div></div>`;
 
-  $('painel').innerHTML = `<div class="row g-3 mb-3">${kpis.map(([i, n, v, c]) => `<div class="col-6 col-lg-3">
+  $('painel').innerHTML = `<div class="row g-3 mb-3">${kpis.map(([i, n, v, c]) => `<div class="col-6 col-lg">
       <div class="arm-kpi" style="--cor:${c}"><i class="fas ${i}"></i><b>${v}</b><span>${n}</span></div></div>`).join('')}</div>
     <div class="row g-3 mb-3">${bloco('Situação das assinaturas', 'gAssinaturas', 'col-lg-4')}${bloco('Armários por turma', 'gTurmas', 'col-lg-8')}</div>
     <div class="row g-3">${bloco('Registros nos últimos 6 meses', 'gMeses', 'col-lg-7')}
       <div class="col-lg-5"><div class="card h-100"><div class="card-body"><h5 class="card-title">Aguardando assinatura</h5>
       <div class="arm-pendentes">${pendentes.map(r => `<div><span>${esc(r.alunoNome)} <small class="text-muted">${esc(r.turma)}</small></span><b>Nº ${esc(r.numero)}</b></div>`).join('') || '<p class="text-muted">Nenhuma assinatura pendente.</p>'}</div>
-      </div></div></div></div>`;
+      </div></div></div></div>
+    <div class="card mt-3"><div class="card-body"><h5 class="card-title">Chaves novas entregues</h5>
+      <div class="arm-pendentes">${entregas(regs).map(t => `<div><span>${esc(t.r.alunoNome)} <small class="text-muted">Armário ${esc(t.r.numero)}, ${dataBR(t.data)}</small></span><b>Chave ${esc(t.numeroChave || 'sem número')}</b></div>`).join('') || '<p class="text-muted">Nenhuma chave perdida até agora.</p>'}</div>
+    </div></div>`;
 
   grafico('gAssinaturas', { type: 'doughnut', data: { labels: ['Assinados', 'Sem assinatura'],
     datasets: [{ data: [ass, pendentes.length], backgroundColor: ['#15803d', '#f59e0b'] }] },
@@ -269,7 +293,7 @@ function desenharPainel() {
 function desenhar() {
   const f = $('filtro').value.toLowerCase();
   $('tabela').innerHTML = `<table><tr><th>Data</th><th>Armário</th><th>Estudante</th><th>Turma</th><th>Assinado</th><th>Chaves novas</th><th>Ações</th></tr>${regs.filter(r => `${r.numero} ${r.alunoNome} ${r.turma}`.toLowerCase().includes(f))
-    .map(r => `<tr><td>${dataBR(r.createdAt)}</td><td>${esc(r.numero)}</td><td>${esc(r.alunoNome)}</td><td>${esc(r.turma)}</td><td>${r.assinatura ? '✅' : '⏳'}</td><td title="${datasTrocas(r)}">${trocas(r).length || '-'}</td><td>${[['ver', 'fa-print', 'Imprimir'], ['chave', 'fa-key', 'Perdeu a chave: entregar nova'], ['editar', 'fa-edit', 'Editar'], ['excluir', 'fa-trash', 'Excluir']].map(([k, i, n]) => `<button type="button" data-a="${k}" data-id="${r._id}" title="${n}"><i class="fas ${i}"></i></button>`).join(' ')}</td></tr>`).join('')}</table>`;
+    .map(r => `<tr><td>${dataBR(r.createdAt)}</td><td>${esc(r.numero)}</td><td>${esc(r.alunoNome)}</td><td>${esc(r.turma)}</td><td>${r.assinatura ? '✅' : '⏳'}</td><td>${esc(textoTrocas(r)) || '-'}</td><td>${[['ver', 'fa-print', 'Imprimir'], ['chave', 'fa-key', 'Perdeu a chave: entregar nova'], ['editar', 'fa-edit', 'Editar'], ['excluir', 'fa-trash', 'Excluir']].map(([k, i, n]) => `<button type="button" data-a="${k}" data-id="${r._id}" title="${n}"><i class="fas ${i}"></i></button>`).join(' ')}</td></tr>`).join('')}</table>`;
 }
 async function carregar() {
   try { regs = (await api()).registros; $('contagem').textContent = regs.length; desenhar(); desenharPainel(); }
@@ -286,7 +310,7 @@ async function imprimirArmario(r, curso) {
   } catch (e) { /* imprime sem o que faltar */ }
   abrirImpressao(gerarHTMLImpressao('armario', {
     data: r.createdAt, alunoId: r.alunoId, alunoNome: r.alunoNome, alunoMatricula: r.matricula, alunoTurma: r.turma, alunoCurso: curso,
-    registradoPorNome: r.registradoPor, motivoLabel: `Armário nº ${r.numero}`, observacoes: [r.observacoes, trocas(r).length && `Chave nova entregue por perda em: ${datasTrocas(r)}`].filter(Boolean).join(' | '), assinaturaBase64: r.assinatura
+    registradoPorNome: r.registradoPor, motivoLabel: `Armário nº ${r.numero}`, observacoes: [r.observacoes, trocas(r).length && `Chave nova entregue por perda: ${textoTrocas(r)}`].filter(Boolean).join(' | '), assinaturaBase64: r.assinatura
   }, qr).replace('Assinatura do Responsável', 'Assinatura do Estudante')
     .replace('Sistema de Atendimentos — Gestão Geral', 'Coordenação de Pátio')
     .replace('Coordenação / Gestão Geral', 'Coordenação de Pátio')
@@ -299,25 +323,30 @@ function filtrarRelatorio() {
   const tipo = $('relTipo').value, tu = $('relTurma').value, al = $('relAluno').value, de = $('relDe').value, ate = $('relAte').value;
   if (tipo === 'turma' && !tu) return notificar('Selecione uma turma');
   if (tipo === 'aluno' && !al) return notificar('Selecione um aluno');
-  const lista = regs.filter(r => {
-    const dia = new Date(r.createdAt).toLocaleDateString('en-CA');
-    return (tipo !== 'turma' || String(r.turma) === tu) && (tipo !== 'aluno' || r.alunoId === al) && (!de || dia >= de) && (!ate || dia <= ate);
-  }).sort((a, b) => String(a.numero).localeCompare(String(b.numero), 'pt', { numeric: true }));
-  if (!lista.length) return notificar('Nenhum registro para esses filtros');
+  const noPeriodo = data => {
+    const dia = new Date(data).toLocaleDateString('en-CA');
+    return (!de || dia >= de) && (!ate || dia <= ate);
+  };
+  const doFiltro = regs.filter(r => (tipo !== 'turma' || String(r.turma) === tu) && (tipo !== 'aluno' || r.alunoId === al));
+  // Chaves contam pela data da entrega, mesmo que o armário seja de antes do período
+  const chaves = entregas(doFiltro).filter(t => noPeriodo(t.data));
+  const lista = doFiltro.filter(r => noPeriodo(r.createdAt)).sort((a, b) => String(a.numero).localeCompare(String(b.numero), 'pt', { numeric: true }));
+  if (!lista.length && !chaves.length) return notificar('Nenhum registro para esses filtros');
   const nome = tipo === 'aluno' ? $('relAluno').selectedOptions[0].textContent : '';
-  return { lista, subtitulo: tipo === 'turma' ? `Turma: ${tu}` : tipo === 'aluno' ? nome : 'Relatório Geral' };
+  return { lista, chaves, subtitulo: tipo === 'turma' ? `Turma: ${tu}` : tipo === 'aluno' ? nome : 'Relatório Geral' };
 }
 
 function imprimirRelatorio() {
   const f = filtrarRelatorio();
   if (!f) return;
-  const { lista, subtitulo } = f;
+  const { lista, chaves, subtitulo } = f;
   const assinados = lista.filter(r => r.assinatura).length;
-  const stats = [['Total de Registros', lista.length], ['Assinados', assinados], ['Sem assinatura', lista.length - assinados]];
+  const stats = [['Total de Registros', lista.length], ['Assinados', assinados], ['Sem assinatura', lista.length - assinados], ['Chaves perdidas', chaves.length]];
   const dados = {
     titulo: 'Relatório de Armários - Coordenação de Pátio', subtitulo,
     statsHTML: `<div class="stats">${stats.map(([n, v]) => `<div class="stat"><div class="stat-value">${v}</div><div class="stat-label">${n}</div></div>`).join('')}</div>`,
-    tabelaHTML: `<div class="section-title">📋 Registros</div><table><thead><tr><th>Data do Registro</th><th>Armário</th><th>Aluno</th><th>Turma</th><th>Assinado</th><th>Chaves novas</th></tr></thead><tbody>${lista.map(r => `<tr><td>${dataBR(r.createdAt)}</td><td>${esc(r.numero)}</td><td><strong>${esc(r.alunoNome)}</strong></td><td>${esc(r.turma)}</td><td>${r.assinatura ? 'Sim' : 'Não'}</td><td>${datasTrocas(r) || '-'}</td></tr>`).join('')}</tbody></table>`,
+    tabelaHTML: `<div class="section-title">📋 Registros</div><table><thead><tr><th>Data do Registro</th><th>Armário</th><th>Aluno</th><th>Turma</th><th>Assinado</th></tr></thead><tbody>${lista.map(r => `<tr><td>${dataBR(r.createdAt)}</td><td>${esc(r.numero)}</td><td><strong>${esc(r.alunoNome)}</strong></td><td>${esc(r.turma)}</td><td>${r.assinatura ? 'Sim' : 'Não'}</td></tr>`).join('')}</tbody></table>
+      <div class="section-title">🔑 Chaves novas entregues por perda</div>${chaves.length ? `<table><thead><tr><th>Data da entrega</th><th>Armário</th><th>Aluno</th><th>Turma</th><th>Chave nova</th><th>Registrado por</th></tr></thead><tbody>${chaves.map(t => `<tr><td>${dataBR(t.data)}</td><td>${esc(t.r.numero)}</td><td><strong>${esc(t.r.alunoNome)}</strong></td><td>${esc(t.r.turma)}</td><td>${esc(t.numeroChave || 'sem número')}</td><td>${esc(t.registradoPor)}</td></tr>`).join('')}</tbody></table>` : '<p>Nenhuma no período.</p>'}`,
     assinaturaDigital: null, logo: '/uploads/logo-iema.png', carimbo: '/icons/assinatura_gestao.ico',
     dataGeracao: new Date().toLocaleString('pt-BR'), nomeSetor: 'Coordenação de Pátio'
   };
@@ -346,22 +375,23 @@ function exportarCSV() {
   const f = filtrarRelatorio();
   if (!f) return;
   const colunas = [['Data do Registro', r => dataBR(r.createdAt)], ['Armário', r => r.numero], ['Aluno', r => r.alunoNome],
-    ['Matrícula', r => r.matricula], ['Turma', r => r.turma], ['Observações', r => r.observacoes], ['Chaves novas (datas)', datasTrocas],
+    ['Matrícula', r => r.matricula], ['Turma', r => r.turma], ['Observações', r => r.observacoes], ['Chaves novas (perda)', textoTrocas],
     ['Registrado por', r => r.registradoPor], ['Assinatura', r => r.assinatura ? 'Sim' : 'Não']]
     .map(([label, format]) => ({ label, format: r => format(r) || '' }));
+  const linhasCSV = [...new Set([...f.lista, ...f.chaves.map(t => t.r)])];
 
   if (typeof gerarBaixarCSV === 'function') {
     const filtros = [['Data inicial', 'relDe'], ['Data final', 'relAte']]
       .filter(([, id]) => $(id).value).map(([label, id]) => ({ label, valor: $(id).value }));
     const ok = gerarBaixarCSV({ titulo: 'Relatório de Armários', subtitulo: f.subtitulo, setor: 'Coordenação de Pátio',
-      colunas, registros: f.lista, filtros, nomeArquivo: 'relatorio-armarios', observacoes: `${f.lista.length} armário(s) listado(s)` });
-    if (ok) notificar(`Relatório exportado (${f.lista.length} registro(s))`);
+      colunas, registros: linhasCSV, filtros, nomeArquivo: 'relatorio-armarios', observacoes: `${linhasCSV.length} armário(s) listado(s)` });
+    if (ok) notificar(`Relatório exportado (${linhasCSV.length} registro(s))`);
     return;
   }
 
   // Reserva, caso o gerador compartilhado não esteja carregado nesta página
   const celula = v => `"${String(v).replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`;
-  const linhas = [colunas.map(c => c.label), ...f.lista.map(r => colunas.map(c => c.format(r)))];
+  const linhas = [colunas.map(c => c.label), ...linhasCSV.map(r => colunas.map(c => c.format(r)))];
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob(['\uFEFF' + linhas.map(l => l.map(celula).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
   link.download = 'relatorio-armarios.csv';
@@ -405,7 +435,11 @@ async function principal() {
   $('numero').oninput = () => { if (sessao.sessaoId) limparAssinaturaArm(); };
   $('assinarBtn').onclick = colherAssinatura;
   $('salvar').onclick = salvar;
-  $('chave').onclick = () => { const r = regs.find(x => x._id === editando); if (r) trocarChave(r, $('chave')); };
+  $('chave').onclick = () => { const r = regs.find(x => x._id === editando); if (r) trocarChave(r); };
+  $('chaveSalvar').onclick = salvarChave;
+  $('chaveCancelar').onclick = () => $('dialogoChave').close();
+  $('chaveNumero').onkeydown = e => { if (e.key === 'Enter') salvarChave(); };
+  $('dialogoChave').oncancel = e => { if (enviandoChave) e.preventDefault(); };
   $('cancelar').onclick = () => { limpar(); setModoArm(modo); };
   $('filtro').oninput = desenhar;
   $('relTipo').onchange = () => { $('campoTurma').hidden = $('relTipo').value !== 'turma'; $('campoAluno').hidden = $('relTipo').value !== 'aluno'; };
@@ -417,7 +451,7 @@ async function principal() {
     if (!r) return;
     const a = b.dataset.a;
     if (a === 'ver') travar(b, () => imprimirArmario(r), 3000);
-    if (a === 'chave') trocarChave(r, b);
+    if (a === 'chave') trocarChave(r);
     if (a === 'editar') { ver('novo'); limpar(); setModoArm('manual'); selecionar(r.alunoId, r); }
     if (a === 'excluir' && await confirm(`Excluir o armário ${r.numero}?`)) {
       try { await api('/' + r._id, 'DELETE'); await carregar(); } catch (err) { notificar(err.message); }

@@ -199,9 +199,12 @@ router.put('/:id', protegido, async (req, res) => {
 // A condição na busca ignora um segundo envio feito em menos de 1 minuto.
 router.post('/:id/chave', protegido, async (req, res) => {
   try {
+    const numeroChave = String(req.body?.numeroChave || '').trim().slice(0, 30);
+    if (!numeroChave) return res.status(400).json({ success: false, error: 'Informe a chave nova' });
+
     const registro = await Armario.findOneAndUpdate(
       { _id: req.params.id, 'trocasChave.data': { $not: { $gt: new Date(Date.now() - 60 * 1000) } } },
-      { $push: { trocasChave: { data: new Date(), registradoPor: req.userNome } } },
+      { $push: { trocasChave: { numeroChave, data: new Date(), registradoPor: req.userNome } } },
       { new: true }
     );
     if (!registro) {

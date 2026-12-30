@@ -352,6 +352,18 @@
         </nav>
         <section id="arm-painel" class="arm" hidden></section>
 
+        <dialog id="arm-dialogoChave" class="arm arm-dialogo" aria-labelledby="arm-chaveTitulo">
+            <h5 id="arm-chaveTitulo">Entregar chave nova</h5>
+            <p id="arm-chaveTexto"></p>
+            <label for="arm-chaveNumero">Número ou código da chave nova *</label>
+            <input id="arm-chaveNumero" maxlength="30" autocomplete="off">
+            <div id="arm-chaveErro" role="alert"></div>
+            <div class="arm-dialogo-botoes">
+                <button type="button" id="arm-chaveCancelar">Cancelar</button>
+                <button type="button" id="arm-chaveSalvar" class="principal">Registrar entrega</button>
+            </div>
+        </dialog>
+
         <section id="arm-novo" class="arm" hidden>
             <div class="card"><div class="card-body">
                 <div class="modo-selector">

@@ -11,7 +11,7 @@ const ArmarioSchema = new mongoose.Schema({
   assinatura: { type: String, default: '' },
   registradoPor: String,
   // Uma entrada para cada chave nova entregue por perda
-  trocasChave: [{ data: { type: Date, default: Date.now }, registradoPor: String }]
+  trocasChave: [{ numeroChave: { type: String, trim: true }, data: { type: Date, default: Date.now }, registradoPor: String }]
 }, { timestamps: true });
 
 module.exports = mongoose.models.Armario || mongoose.model('Armario', ArmarioSchema);
