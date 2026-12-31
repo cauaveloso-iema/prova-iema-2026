@@ -42,14 +42,14 @@ async function obterConfig() {
     const v = cache.valores;
     const agora = Date.now();
     const inicio = Date.parse(v.manutencaoInicio) || null;
-    const fim = Date.parse(v.manutencaoFim) || null;
     // A caixinha é a chave geral: desmarcada, as datas não têm efeito
     const marcada = v.modoManutencao === true || v.modoManutencao === 'true';
-    const ativo = marcada && (!inicio || agora >= inicio) && (!fim || agora < fim);
+    // O término só alimenta o contador: quem desliga é a caixinha
+    const ativo = marcada && (!inicio || agora >= inicio);
     return {
         ativo,
         mensagem: v.manutencaoMensagem || MENSAGEM_PADRAO,
-        previsao: v.manutencaoFim || v.manutencaoPrevisao || null,
+        previsao: v.manutencaoPrevisao || v.manutencaoFim || null,
         inicio: marcada && inicio && inicio > agora ? v.manutencaoInicio : null
     };
 }
