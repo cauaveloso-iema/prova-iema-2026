@@ -109,6 +109,16 @@ svg{width:100%;max-height:88vh}
         let ajusteRelogio = 0; // diferença entre o relógio do servidor e o do aparelho
         let verificacao = null; // requisição em andamento
 
+        // Para onde voltar: a página de onde a pessoa veio. Páginas públicas ficam
+        // onde estavam; as protegidas pedem o login sozinhas.
+        function destinoDeVolta() {
+            try {
+                const origem = new URL(document.referrer);
+                if (origem.origin === location.origin && origem.pathname !== '/manutencao.html') return origem.href;
+            } catch (e) { /* abriu a manutenção direto */ }
+            return '/login.html';
+        }
+
         // Consulta o servidor: situação, mensagem e previsão de retorno
         function verificarStatus() {
             // se já há uma consulta em andamento, reaproveita a mesma
@@ -123,7 +133,7 @@ svg{width:100%;max-height:88vh}
                 if (!data.success) throw new Error(data.error || 'Resposta inválida');
 
                 if (!data.modoManutencao) {
-                    window.location.replace('/login.html');
+                    window.location.replace(destinoDeVolta());
                     return true;
                 }
 
