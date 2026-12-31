@@ -1064,8 +1064,25 @@
 
                         <div style="${linha}">
                             ${data('config_inicio_manutencao', 'Início', s.manutencaoInicio, 'Vazio: começa ao salvar', trava)}
-                            ${data('config_fim_manutencao', 'Término', s.manutencaoFim, 'Vazio: até você desmarcar', trava)}
-                            ${data('config_previsao_manutencao', 'Previsão de retorno', s.manutencaoPrevisao, 'Só informativa, usada se não houver término')}
+                            <div class="form-group">
+                                <label for="config_horas_manutencao">Previsão de retorno (em horas)</label>
+                                <input type="number" id="config_horas_manutencao" class="form-control" min="0" step="0.5" placeholder="Ex.: 2" oninput="admin.prepararPrevisao()" ${trava}>
+                                <div class="input-hint">Vazio mantém a atual. 0 remove.</div>
+                            </div>
+                        </div>
+
+                        <input type="hidden" id="config_previsao_manutencao" value="${this.paraDataLocal(s.manutencaoPrevisao)}" data-original="${this.paraDataLocal(s.manutencaoPrevisao)}">
+                        <input type="hidden" id="config_fim_manutencao" value="${this.paraDataLocal(s.manutencaoFim)}">
+
+                        <div class="checkbox-group">
+                            <input type="checkbox" id="config_desligar_auto" ${s.manutencaoFim ? 'checked' : ''} ${trava} onchange="admin.prepararPrevisao()">
+                            <label for="config_desligar_auto">Desligar sozinha quando o tempo acabar</label>
+                        </div>
+
+                        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 16px">
+                            <span id="textoPrevisao">${this.textoPrevisao(s.manutencaoPrevisao)}</span>
+                            ${[[30, '+30 min'], [60, '+1 h'], [120, '+2 h']].map(([m, n]) => `<button type="button" class="btn-secondary" onclick="admin.adicionarTempoManutencao(${m})" ${trava}>${n}</button>`).join('')}
+                            <div class="input-hint" style="flex-basis:100%">Os botões somam tempo e salvam na hora.</div>
                         </div>
 
                         <div class="form-group">
@@ -1104,6 +1121,60 @@
                 </div>
             </div>
         `;
+    },
+
+    textoPrevisao(data) {
+        const t = Date.parse(data);
+        if (!t) return 'Sem previsão de retorno.';
+        const min = Math.ceil((t - Date.now()) / 60000);
+        if (min <= 0) return 'O tempo previsto acabou. Adicione mais:';
+        return `Faltam ${Math.floor(min / 60)}h ${min % 60}min.`;
+    },
+
+    // Converte as horas digitadas na data de retorno que é salva
+    prepararPrevisao() {
+        const campo = id => document.getElementById(id);
+        const previsao = campo('config_previsao_manutencao');
+        const horas = campo('config_horas_manutencao').value;
+        if (horas === '') previsao.value = previsao.dataset.original;
+        else if (Number(horas) <= 0) previsao.value = '';
+        else {
+            const base = Math.max(Date.now(), Date.parse(campo('config_inicio_manutencao').value) || 0);
+            previsao.value = this.paraDataLocal(new Date(base + Number(horas) * 3600000).toISOString());
+        }
+        campo('config_fim_manutencao').value = campo('config_desligar_auto').checked ? previsao.value : '';
+        this.atualizarStatusManutencao();
+    },
+
+    async adicionarTempoManutencao(minutos) {
+        const campo = id => document.getElementById(id);
+        const previsao = campo('config_previsao_manutencao');
+        // Se o tempo já estourou, conta a partir de agora
+        const base = Math.max(Date.now(),
+            Date.parse(campo('config_inicio_manutencao').value) || 0,
+            Date.parse(previsao.value) || 0);
+        const nova = new Date(base + minutos * 60000).toISOString();
+        const chaves = ['manutencaoPrevisao'];
+        if (campo('config_desligar_auto').checked) chaves.push('manutencaoFim');
+
+        try {
+            for (const chave of chaves) {
+                const r = await fetch(`/api/admin/configuracoes/sistema.${chave}`, {
+                    method: 'PUT',
+                    headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ valor: nova, categoria: 'sistema' })
+                });
+                const resposta = await r.json();
+                if (!r.ok || !resposta.success) throw new Error(resposta.error || 'Falha ao salvar');
+            }
+            previsao.value = previsao.dataset.original = this.paraDataLocal(nova);
+            campo('config_fim_manutencao').value = chaves.length > 1 ? previsao.value : '';
+            campo('config_horas_manutencao').value = '';
+            campo('textoPrevisao').textContent = this.textoPrevisao(nova);
+            this.showToast('Tempo adicionado à manutenção', 'success');
+        } catch (e) {
+            this.showToast('Não foi possível adicionar o tempo: ' + e.message, 'error');
+        }
     },
 
     // Explica em uma frase o que vai acontecer com as opções escolhidas
