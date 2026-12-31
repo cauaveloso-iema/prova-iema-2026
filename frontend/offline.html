@@ -41,7 +41,13 @@ main{z-index:1}
 dialog{width:min(520px,94vw,calc((100vh - 90px)*.667));max-height:98vh;user-select:none;-webkit-user-select:none}
 canvas#gameCanvas{aspect-ratio:2/3}
 @media(max-width:600px){dialog{width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100dvh;border-radius:0;padding:8px}.game-frame{width:min(100%,calc((100dvh - 72px)*.667));margin:auto}}
-</style></head>
+</style><style>
+.carregando{cursor:wait!important;opacity:.75}
+.carregando::before{content:"";display:inline-block;width:16px;height:16px;margin-right:10px;vertical-align:-3px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:rodar .7s linear infinite}
+@keyframes rodar{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.carregando::before{animation:rodar 1.5s linear infinite!important}}
+</style>
+</head>
 <body>
 <canvas id="placa" aria-hidden="true" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none"></canvas>
 <main>
@@ -51,7 +57,7 @@ canvas#gameCanvas{aspect-ratio:2/3}
  <p id="statusMessage">A conexão se rompeu. Quando a internet voltar, a energia religa tudo.</p>
  <div class="progress-bar" id="progressBar"><div class="progress-fill" id="progressFill"></div></div>
  <button class="btn jogar" onclick="document.getElementById('jogo').showModal()">Jogar enquanto espera</button>
- <button class="btn" id="reloadBtn" onclick="window.location.reload()">Tentar novamente</button>
+ <button class="btn" id="reloadBtn" onclick="tentarNovamente(this)">Tentar novamente</button>
  <button class="btn" id="backBtn" onclick="voltarParaLogin()" style="display:none">Ir para o login</button>
  <ul class="dicas"><li>Confira se o Wi-Fi está ligado</li><li>Verifique se o modo avião está desativado</li></ul>
 </section>
@@ -67,17 +73,20 @@ canvas#gameCanvas{aspect-ratio:2/3}
         // ================== LÓGICA DE CONEXÃO BLINDADA ==================
         let intervalo;
         let tempoRestante = 5;
-        let verificandoConexao = false;
+        let verificacao = null; // requisição em andamento
 
         function voltarParaLogin() {
             window.location.href = '/login.html';
         }
 
         // Função que testa a internet de verdade
-        async function verificarInternetReal() {
-            if (verificandoConexao) return;
-            verificandoConexao = true;
-            
+        function verificarInternetReal() {
+            // se já há um teste em andamento, reaproveita o mesmo
+            verificacao ??= testarConexao().finally(() => verificacao = null);
+            return verificacao;
+        }
+
+        async function testarConexao() {
             try {
                 // Tenta buscar um arquivo pequeno no seu próprio servidor (Render)
                 // Usamos o cache-buster '?t=' para não pegar do cache do navegador
@@ -96,9 +105,26 @@ canvas#gameCanvas{aspect-ratio:2/3}
             } catch (error) {
                 // Se der erro (Failed to fetch, timeout, etc), estamos offline
                 quandoOffline();
-            } finally {
-                verificandoConexao = false;
             }
+        }
+
+        function tentarNovamente(botao) {
+            comBotaoTravado(botao, verificarInternetReal);
+        }
+
+        // Um clique = uma requisição: trava o botão e gira até terminar
+        async function comBotaoTravado(botao, tarefa) {
+            if (botao.disabled) return;
+            const texto = botao.textContent;
+            botao.disabled = true;
+            botao.classList.add('carregando');
+            botao.textContent = 'Verificando...';
+            // gira por pelo menos 800 ms, para o usuário perceber
+            const [redirecionando] = await Promise.all([tarefa(), new Promise(r => setTimeout(r, 800))]);
+            if (redirecionando) return; // continua travado até a página trocar
+            botao.disabled = false;
+            botao.classList.remove('carregando');
+            botao.textContent = texto;
         }
 
         function quandoOnline() {

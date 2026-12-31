@@ -66,8 +66,14 @@ svg{width:100%;max-height:88vh}
 .chapeu{animation:flutua 4s ease-in-out infinite}
 .onda{transform-box:fill-box;transform-origin:center;animation:gira 6s linear infinite}
 @keyframes fio{to{stroke-dashoffset:-80}}@keyframes flutua{50%{transform:translateY(10px)}}@keyframes gira{to{transform:rotate(360deg)}}
-@media(max-width:800px){main{grid-template-columns:1fr}svg{order:-1;max-height:44vh}h1{margin-top:20px}}
+@media(max-width:800px){main{grid-template-columns:1fr}svg{order:-1;max-height:44vh}h1{margin-top:20px}section{text-align:center}.marca,.timer{justify-content:center}svg{margin:0 auto}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<style>
+.carregando{cursor:wait!important;opacity:.75}
+.carregando::before{content:"";display:inline-block;width:16px;height:16px;margin-right:10px;vertical-align:-3px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:rodar .7s linear infinite}
+@keyframes rodar{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.carregando::before{animation:rodar 1.5s linear infinite!important}}
 </style>
 </head>
 <body>
@@ -77,7 +83,7 @@ svg{width:100%;max-height:88vh}
  <h1>Recarregando o sistema</h1>
  <p id="mensagemManutencao">Sistema em manutenção. Volte mais tarde.</p>
  <div class="timer" role="timer"><div><b id="hh">--</b>horas</div><div><b id="mm">--</b>minutos</div><div><b id="ss">--</b>segundos</div></div>
- <div class="acoes"><button onclick="verificarNovamente()">Verificar novamente</button>
+ <div class="acoes"><button onclick="verificarNovamente(this)">Verificar novamente</button>
  <a href="https://drive.google.com/file/d/1RWEg05opHYEwmftxX8P0EkEBaEr-VcIk/view?usp=sharing" target="_blank" rel="noopener">Baixar aplicativo oficial</a></div>
  <p class="rodape">Última verificação: <span id="ultimaVerificacao">agora</span></p>
 </section>
@@ -101,20 +107,24 @@ svg{width:100%;max-height:88vh}
         let previsao = null;
         let iniciadaEm = null;
         let ajusteRelogio = 0; // diferença entre o relógio do servidor e o do aparelho
-        let verificando = false;
+        let verificacao = null; // requisição em andamento
 
         // Consulta o servidor: situação, mensagem e previsão de retorno
-        async function verificarStatus() {
-            if (verificando) return;
-            verificando = true;
+        function verificarStatus() {
+            // se já há uma consulta em andamento, reaproveita a mesma
+            verificacao ??= consultarStatus().finally(() => verificacao = null);
+            return verificacao;
+        }
+
+        async function consultarStatus() {
             try {
-                const response = await fetch('/api/sistema/status', { cache: 'no-store' });
+                const response = await fetch('/api/sistema/status', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
                 const data = await response.json();
                 if (!data.success) throw new Error(data.error || 'Resposta inválida');
 
                 if (!data.modoManutencao) {
                     window.location.replace('/login.html');
-                    return;
+                    return true;
                 }
 
                 document.getElementById('mensagemManutencao').textContent = data.mensagem;
@@ -128,8 +138,6 @@ svg{width:100%;max-height:88vh}
                 console.error('Erro ao verificar status:', error);
                 document.getElementById('mensagemManutencao').textContent =
                     'Não foi possível verificar o status do sistema. Tentaremos novamente.';
-            } finally {
-                verificando = false;
             }
         }
 
@@ -154,8 +162,23 @@ svg{width:100%;max-height:88vh}
             document.getElementById('nivel').setAttribute('transform', `translate(0 ${612 - 2.08 * (carga ?? 35)})`);
         }
 
-        function verificarNovamente() {
-            verificarStatus();
+        function verificarNovamente(botao) {
+            comBotaoTravado(botao, verificarStatus);
+        }
+
+        // Um clique = uma requisição: trava o botão e gira até terminar
+        async function comBotaoTravado(botao, tarefa) {
+            if (botao.disabled) return;
+            const texto = botao.textContent;
+            botao.disabled = true;
+            botao.classList.add('carregando');
+            botao.textContent = 'Verificando...';
+            // gira por pelo menos 800 ms, para o usuário perceber
+            const [redirecionando] = await Promise.all([tarefa(), new Promise(r => setTimeout(r, 800))]);
+            if (redirecionando) return; // continua travado até a página trocar
+            botao.disabled = false;
+            botao.classList.remove('carregando');
+            botao.textContent = texto;
         }
 
         function sair() {
