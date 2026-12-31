@@ -506,14 +506,40 @@
     if (window.top !== window) return;
     let faixa, saindo = false;
 
-    function mostrar(texto) {
+    let dispensado = '', espacoOriginal = '';
+
+    function remover() {
+        if (!faixa) return;
+        faixa.remove();
+        faixa = null;
+        document.body.style.paddingBottom = espacoOriginal;
+    }
+
+    // Aviso flutuante embaixo, para não cobrir o cabeçalho.
+    // "chave" permite fechar; sem chave, o aviso é obrigatório.
+    function mostrar(texto, chave) {
+        if (chave && dispensado === chave) return remover();
         if (!faixa) {
+            espacoOriginal = document.body.style.paddingBottom;
             faixa = document.createElement('div');
             faixa.setAttribute('role', 'alert');
-            faixa.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:100000;background:#b45309;color:#fff;padding:calc(10px + env(safe-area-inset-top,0px)) 16px 10px;text-align:center;font-weight:600';
+            faixa.style.cssText = 'position:fixed;left:12px;right:12px;margin:0 auto;max-width:440px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:100000;display:flex;align-items:center;gap:12px;box-sizing:border-box;background:#92400e;color:#fff;padding:12px 12px 12px 16px;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.35);font:600 14px/1.4 system-ui,sans-serif';
+            const msg = document.createElement('span');
+            msg.style.flex = '1';
+            const fechar = document.createElement('button');
+            fechar.type = 'button';
+            fechar.textContent = '✕';
+            fechar.setAttribute('aria-label', 'Fechar aviso');
+            fechar.style.cssText = 'flex:none;width:40px;height:40px;margin:0;padding:0;border:0;border-radius:8px;background:rgba(255,255,255,.18);color:#fff;font-size:16px;cursor:pointer';
+            faixa.append(msg, fechar);
             document.body.appendChild(faixa);
         }
-        faixa.textContent = texto;
+        const [msg, fechar] = faixa.children;
+        if (msg.textContent !== texto) msg.textContent = texto;
+        fechar.style.display = chave ? '' : 'none';
+        fechar.onclick = () => { dispensado = chave; remover(); };
+        // Espaço no fim da página para o aviso não esconder o último conteúdo
+        document.body.style.paddingBottom = (faixa.offsetHeight + 24) + 'px';
     }
 
     async function conferir() {
@@ -534,10 +560,9 @@
                 contar();
             } else if (falta <= 30 * 60 * 1000) {
                 const hora = new Date(s.inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-                mostrar('Manutenção programada para ' + hora + '. Salve seu trabalho.');
-            } else if (faixa) {
-                faixa.remove();
-                faixa = null;
+                mostrar('Manutenção programada para ' + hora + '. Salve seu trabalho.', s.inicio + (falta <= 5 * 60 * 1000 ? '-fim' : ''));
+            } else {
+                remover();
             }
         } catch (e) { /* tenta de novo no próximo ciclo */ }
     }
