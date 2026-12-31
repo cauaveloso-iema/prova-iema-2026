@@ -28,14 +28,14 @@
     </script>
 
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
     <title>Sistema em Manutenção</title>
 
     <!-- Font Awesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
 
     <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet" />
 
     <!-- CSS EXTERNO -->
     <link rel="stylesheet" href="css/manutencao.css">
@@ -135,79 +135,89 @@
     JAVASCRIPT - TODAS AS FUNÇÕES ORIGINAIS MANTIDAS
     ================================================================ -->
     <script>
-        // Função para buscar status do sistema
+        let previsao = null;
+        let verificando = false;
+
+        // Consulta o servidor: situação, mensagem e previsão de retorno
         async function verificarStatus() {
+            if (verificando) return;
+            verificando = true;
             try {
-                const response = await fetch('/api/sistema/status');
+                const response = await fetch('/api/sistema/status', { cache: 'no-store' });
                 const data = await response.json();
-                
-                if (data.modoManutencao) {
-                    // Ainda em manutenção, atualizar contador
-                    atualizarContador();
-                } else {
-                    // Manutenção encerrada, redirecionar para login
-                    window.location.href = '/login.html';
+                if (!data.success) throw new Error(data.error || 'Resposta inválida');
+
+                if (!data.modoManutencao) {
+                    window.location.replace('/login.html');
+                    return;
                 }
+
+                document.getElementById('mensagemManutencao').textContent = data.mensagem;
+                previsao = data.previsao ? new Date(data.previsao) : null;
+                atualizarContador();
+                document.getElementById('ultimaVerificacao').textContent =
+                    new Date().toLocaleTimeString('pt-BR');
             } catch (error) {
                 console.error('Erro ao verificar status:', error);
-                document.getElementById('mensagemManutencao').innerHTML = 
-                    'Não foi possível verificar o status do sistema. Tente novamente mais tarde.';
+                document.getElementById('mensagemManutencao').textContent =
+                    'Não foi possível verificar o status do sistema. Tentaremos novamente.';
+            } finally {
+                verificando = false;
             }
         }
 
-        // Função para atualizar contador
+        // Contagem regressiva até a previsão cadastrada nas Configurações
         function atualizarContador() {
             const contador = document.getElementById('contador');
-            const dataLimite = new Date();
-            dataLimite.setHours(dataLimite.getHours() + 2);
-            
-            const agora = new Date();
-            const diff = dataLimite - agora;
-            
-            if (diff > 0) {
-                const horas = Math.floor(diff / (1000 * 60 * 60));
-                const minutos = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-                
-                if (horas > 0) {
-                    contador.innerHTML = `Previsão de retorno: ${horas}h ${minutos}min`;
-                } else {
-                    contador.innerHTML = `Previsão de retorno: ${minutos} minutos`;
-                }
-            } else {
-                contador.innerHTML = 'Previsão de retorno: em breve';
+            const temPrevisao = previsao && !isNaN(previsao);
+            contador.closest('.timer').style.display = temPrevisao ? '' : 'none';
+            if (!temPrevisao) return;
+
+            const segundos = Math.floor((previsao - Date.now()) / 1000);
+            if (segundos <= 0) {
+                contador.textContent = 'Retorno previsto para breve';
+                return;
             }
+
+            const dias = Math.floor(segundos / 86400);
+            const horas = Math.floor(segundos % 86400 / 3600);
+            const minutos = Math.floor(segundos % 3600 / 60);
+            const dois = n => String(n).padStart(2, '0');
+            contador.textContent = 'Retorno em ' + (dias ? dias + 'd ' : '') +
+                dois(horas) + 'h ' + dois(minutos) + 'min ' + dois(segundos % 60) + 's';
         }
 
-        // Função para verificar novamente
         function verificarNovamente() {
-            document.getElementById('ultimaVerificacao').innerHTML = 'agora';
             verificarStatus();
         }
 
-        // Função para sair
         function sair() {
             localStorage.removeItem('auth_token');
             localStorage.removeItem('user_data');
             window.location.href = '/login.html';
         }
 
-        // Atualizar contador a cada minuto
-        setInterval(atualizarContador, 60000);
-        
-        // Verificar status ao carregar a página
+        // Se quem caiu aqui for o super_admin, volta para o painel
+        async function liberarSuperAdmin() {
+            const token = localStorage.getItem('auth_token');
+            if (!token || window.top !== window) return;
+            try {
+                const r = await fetch('/api/sistema/liberar-manutencao', {
+                    method: 'POST', headers: { Authorization: 'Bearer ' + token }
+                });
+                if (r.ok) window.location.replace('/admin.html');
+            } catch (error) { /* continua na tela de manutenção */ }
+        }
+
+        setInterval(atualizarContador, 1000);
+        setInterval(verificarStatus, 30000);
         verificarStatus();
-        
-        // Atualizar timestamp
-        setInterval(() => {
-            document.getElementById('ultimaVerificacao').innerHTML = 
-                new Date().toLocaleTimeString();
-        }, 1000);
+        liberarSuperAdmin();
     </script>
 
     <!-- VLibras Oficial -->
     <script src="js/vlibras-oficial.js"></script>
     <script src="js/acessibilidade.js"></script>
-    <script src="js/chatbot-frontend.js"></script>
     <script src="js/toggle-buttons.js"></script>
     <script src="js/draggable.js"></script>
     <script src="js/dialog-helper.js"></script>
@@ -238,6 +248,7 @@
             }
             if (pullDistance > PULL_THRESHOLD) {
                 e.preventDefault();
+                isPulling = false;
                 atualizarPagina();
             }
         }, { passive: false });

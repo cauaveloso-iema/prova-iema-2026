@@ -219,6 +219,7 @@ class ConfigService {
                     ambiente: process.env.NODE_ENV || 'development',
                     urlBase: process.env.BASE_URL || 'http://localhost:3000',
                     modoManutencao: false,
+                    manutencaoPrevisao: '',
                     modoDebug: process.env.NODE_ENV !== 'production',
                     timeoutSessao: 60,
                     manutencaoMensagem: 'Sistema em manutenção. Volte mais tarde.'

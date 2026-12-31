@@ -625,6 +625,9 @@
                 const nomeSistema = document.getElementById('config_nome_sistema');
                 if (nomeSistema) nomeSistema.value = config.sistema.nome || 'EducaPleno';
                 
+                const versao = document.getElementById('config_versao');
+                if (versao) versao.value = config.sistema.versao || '1.0.0';
+
                 const ambiente = document.getElementById('config_ambiente');
                 if (ambiente) ambiente.value = config.sistema.ambiente || 'production';
                 
@@ -633,6 +636,9 @@
                 
                 const manutencao = document.getElementById('config_manutencao');
                 if (manutencao) manutencao.checked = config.sistema.modoManutencao || false;
+                
+                const previsao = document.getElementById('config_previsao_manutencao');
+                if (previsao) previsao.value = this.paraDataLocal(config.sistema.manutencaoPrevisao);
                 
                 const debug = document.getElementById('config_debug');
                 if (debug) debug.checked = config.sistema.modoDebug || false;
@@ -1007,6 +1013,23 @@
         `;
     },
 
+    // Data salva (ISO) para o formato do campo datetime-local
+    paraDataLocal(iso) {
+        const data = new Date(iso || '');
+        if (isNaN(data)) return '';
+        return new Date(data.getTime() - data.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    },
+
+    // Perfil lido do token de login (o servidor também confere)
+    ehSuperAdmin() {
+        try {
+            const parte = localStorage.getItem('auth_token').split('.')[1];
+            return JSON.parse(atob(parte.replace(/-/g, '+').replace(/_/g, '/'))).role === 'super_admin';
+        } catch (e) {
+            return false;
+        }
+    },
+
     // ============ RENDERIZAR CONFIGURAÇÕES DO SISTEMA ============
     renderConfigSistema(config) {
         return `
@@ -1021,7 +1044,7 @@
                         
                         <div class="form-group">
                             <label>Versão do Sistema</label>
-                            <input type="text" class="form-control" value="${config.sistema?.versao || '1.0.0'}" readonly disabled>
+                            <input type="text" id="config_versao" class="form-control" value="${config.sistema?.versao || '1.0.0'}" maxlength="20">
                             <div class="input-hint">Versão atual do sistema</div>
                         </div>
                         
@@ -1053,13 +1076,19 @@
                         <h4><i class="fas fa-tools"></i> Modos de Operação</h4>
                         
                         <div class="checkbox-group">
-                            <input type="checkbox" id="config_manutencao" ${config.sistema?.modoManutencao ? 'checked' : ''}>
+                            <input type="checkbox" id="config_manutencao" ${config.sistema?.modoManutencao ? 'checked' : ''} ${this.ehSuperAdmin() ? '' : 'disabled title="Apenas o Super Administrador"'}>
                             <label for="config_manutencao"><i class="fas fa-tools"></i> Modo de Manutenção</label>
                         </div>
                         
                         <div class="form-group">
                             <label>Mensagem de Manutenção</label>
                             <textarea id="config_mensagem_manutencao" class="form-control" rows="3">${config.sistema?.manutencaoMensagem || 'Sistema em manutenção. Volte mais tarde.'}</textarea>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label>Previsão de Retorno</label>
+                            <input type="datetime-local" id="config_previsao_manutencao" class="form-control" value="${this.paraDataLocal(config.sistema?.manutencaoPrevisao)}">
+                            <div class="input-hint">Deixe em branco para não mostrar contagem regressiva</div>
                         </div>
                         
                         <div class="checkbox-group">
@@ -3415,12 +3444,16 @@
                 },
                 sistema: {
                     nome: document.getElementById('config_nome_sistema')?.value,
+                    versao: document.getElementById('config_versao')?.value?.trim() || '1.0.0',
                     ambiente: document.getElementById('config_ambiente')?.value,
                     urlBase: document.getElementById('config_url_base')?.value,
                     modoManutencao: document.getElementById('config_manutencao')?.checked || false,
                     modoDebug: document.getElementById('config_debug')?.checked || false,
                     timeoutSessao: parseInt(document.getElementById('config_timeout_sessao')?.value) || 60,
-                    manutencaoMensagem: document.getElementById('config_mensagem_manutencao')?.value
+                    manutencaoMensagem: document.getElementById('config_mensagem_manutencao')?.value,
+                    manutencaoPrevisao: document.getElementById('config_previsao_manutencao')?.value
+                        ? new Date(document.getElementById('config_previsao_manutencao').value).toISOString()
+                        : ''
                 },
                 seguranca: {
                     jwtExpiracao: parseInt(document.getElementById('config_jwt_expira')?.value) + 'h' || '24h',

@@ -72,6 +72,30 @@ function getConfigModel() {
 }
 
 // ============================================================================
+// 🔒 MODO MANUTENÇÃO: somente o super_admin ativa ou desativa
+// ============================================================================
+const CHAVE_MANUTENCAO = 'sistema.modoManutencao';
+
+// Tira a chave da manutenção do que foi enviado (em objeto ou com ponto no nome)
+function removerManutencao(obj, prefixo = '') {
+    for (const key of Object.keys(obj)) {
+        const chave = prefixo ? `${prefixo}.${key}` : key;
+        if (chave === CHAVE_MANUTENCAO || chave.startsWith(`${CHAVE_MANUTENCAO}.`)) {
+            delete obj[key];
+        } else if (obj[key] && typeof obj[key] === 'object' && !Array.isArray(obj[key])) {
+            removerManutencao(obj[key], chave);
+        }
+    }
+}
+
+const protegerChaveManutencao = (req, res, next) => {
+    if (req.params.chave === CHAVE_MANUTENCAO && req.userRole !== 'super_admin') {
+        return res.status(403).json({ success: false, error: 'Apenas o Super Administrador pode ativar ou desativar o modo de manutenção.' });
+    }
+    next();
+};
+
+// ============================================================================
 // 🔥 ROTAS ESPECÍFICAS PRIMEIRO (ANTES DAS ROTAS GENÉRICAS)
 // ============================================================================
 
@@ -246,6 +270,9 @@ router.post('/configuracoes', authenticateToken, async (req, res) => {
             });
         }
 
+        // O restante das configurações é salvo normalmente
+        if (req.userRole !== 'super_admin') removerManutencao(configuracoes);
+
         // (não imprime os valores: podem conter chaves/tokens de e-mail e outros segredos)
         console.log('📦 Configurações recebidas. Chaves:', Object.keys(configuracoes || {}).join(', '));
         
@@ -286,7 +313,7 @@ router.get('/configuracoes/:chave', authenticateToken, async (req, res) => {
 });
 
 // ===== ATUALIZAR CONFIGURAÇÃO ESPECÍFICA (GENÉRICA) =====
-router.put('/configuracoes/:chave', authenticateToken, async (req, res) => {
+router.put('/configuracoes/:chave', authenticateToken, protegerChaveManutencao, async (req, res) => {
     try {
         const { chave } = req.params;
         const { valor, descricao, categoria, publico } = req.body;
@@ -302,7 +329,7 @@ router.put('/configuracoes/:chave', authenticateToken, async (req, res) => {
 });
 
 // ===== RESETAR CONFIGURAÇÃO =====
-router.delete('/configuracoes/:chave', authenticateToken, async (req, res) => {
+router.delete('/configuracoes/:chave', authenticateToken, protegerChaveManutencao, async (req, res) => {
     try {
         const { chave } = req.params;
 

@@ -271,6 +271,12 @@ app.use(session({
 }));
 
 // ============================================================================
+// MODO MANUTENÇÃO (precisa ficar ANTES de todas as rotas)
+// ============================================================================
+const { manutencaoMiddleware, TTL_MANUTENCAO_MS } = require('./services/manutencao-service');
+app.use(manutencaoMiddleware);
+
+// ============================================================================
 // MULTER — UPLOADS
 // ============================================================================
 const uploadStorage = multer.diskStorage({
@@ -1178,15 +1184,17 @@ app.get('/api/database-info', authenticateToken, async (req, res) => {
 
 app.get('/api/sistema/status', async (req, res) => {
   try {
-    const [configManutencao, configMensagem] = await Promise.all([
+    const [configManutencao, configMensagem, configPrevisao] = await Promise.all([
       Config.findOne({ chave: 'sistema.modoManutencao' }).lean(),
-      Config.findOne({ chave: 'sistema.manutencaoMensagem' }).lean()
+      Config.findOne({ chave: 'sistema.manutencaoMensagem' }).lean(),
+      Config.findOne({ chave: 'sistema.manutencaoPrevisao' }).lean()
     ]);
 
     res.json({
       success: true,
       modoManutencao: configManutencao ? configManutencao.valor : false,
       mensagem: configMensagem ? configMensagem.valor : 'Sistema em manutenção. Volte mais tarde.',
+      previsao: configPrevisao?.valor || null,
       timestamp: new Date().toISOString()
     });
   } catch (error) {
@@ -1444,125 +1452,6 @@ setInterval(() => {
     if (v < limite) _ultimaAtividade.delete(k);
   }
 }, 10 * 60 * 1000);
-
-// ============================================================================
-// ✅ CORREÇÃO #2: MIDDLEWARE DE MODO MANUTENÇÃO COM CACHE (TTL 30s)
-// ============================================================================
-// Antes: fazia 2 findOne em TODA requisição /api
-// Agora: cache de 30s em memória
-const _cacheManutencao = {
-  modoManutencao: false,
-  mensagem: 'Sistema em manutenção. Volte mais tarde.',
-  timestamp: 0
-};
-const TTL_MANUTENCAO_MS = 30 * 1000;
-
-async function _getConfigManutencao() {
-  const agora = Date.now();
-  if (agora - _cacheManutencao.timestamp < TTL_MANUTENCAO_MS) {
-    return _cacheManutencao;
-  }
-  try {
-    const [cfgModo, cfgMsg] = await Promise.all([
-      Config.findOne({ chave: 'sistema.modoManutencao' }).lean(),
-      Config.findOne({ chave: 'sistema.manutencaoMensagem' }).lean()
-    ]);
-    _cacheManutencao.modoManutencao = cfgModo ? cfgModo.valor : false;
-    _cacheManutencao.mensagem = cfgMsg ? cfgMsg.valor : 'Sistema em manutenção. Volte mais tarde.';
-    _cacheManutencao.timestamp = agora;
-    return _cacheManutencao;
-  } catch (error) {
-    logger.warn('⚠️ Erro ao buscar config manutenção:', error.message);
-    return _cacheManutencao;
-  }
-}
-
-const manutencaoMiddleware = async (req, res, next) => {
-  const rotasPublicas = [
-    '/api/auth/login',
-    '/api/auth/register',
-    '/api/auth/reset-password',
-    '/api/health',
-    '/api/test',
-    '/api/health-check',
-    '/api/matriculas-autorizadas/verificar',
-    '/api/sistema/status',
-    '/api/cursos',
-    '/api/eixos',
-    '/login.html',
-    '/register.html',
-    '/recuperar-senha.html',
-    '/trocar-senha.html',
-    '/manutencao.html',
-    '/eventos/',
-    '/css/',
-    '/js/',
-    '/uploads/'
-  ];
-
-  if (rotasPublicas.some(rota => req.path.startsWith(rota))) {
-    return next();
-  }
-
-  try {
-    const cfg = await _getConfigManutencao();
-
-    if (!cfg.modoManutencao) return next();
-
-    const token = req.headers.authorization?.split(' ')[1];
-    if (token) {
-      try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        if (decoded.role === 'admin' || decoded.role === 'super_admin') {
-          req.userId = decoded.id;
-          req.userRole = decoded.role;
-          req.userNome = decoded.nome;
-          return next();
-        }
-      } catch (err) { /* ignora */ }
-    }
-
-    const cookieToken = req.cookies?.auth_token;
-    if (cookieToken) {
-      try {
-        const decoded = jwt.verify(cookieToken, process.env.JWT_SECRET);
-        if (decoded.role === 'admin' || decoded.role === 'super_admin') {
-          req.userId = decoded.id;
-          req.userRole = decoded.role;
-          req.userNome = decoded.nome;
-          return next();
-        }
-      } catch (err) { /* ignora */ }
-    }
-
-    if (req.session?.userId) {
-      try {
-        const user = await User.findById(req.session.userId).select('role nome').lean();
-        if (user && (user.role === 'admin' || user.role === 'super_admin')) {
-          req.userId = user._id;
-          req.userRole = user.role;
-          req.userNome = user.nome;
-          return next();
-        }
-      } catch (err) { /* ignora */ }
-    }
-
-    if (req.path.startsWith('/api/')) {
-      return res.status(503).json({
-        success: false,
-        error: cfg.mensagem,
-        modoManutencao: true
-      });
-    }
-
-    return res.redirect('/manutencao.html');
-  } catch (error) {
-    logger.error('❌ Erro no middleware de manutenção:', error);
-    next();
-  }
-};
-
-app.use(manutencaoMiddleware);
 
 // ============================================================================
 // ✅ CORREÇÃO #3: MIDDLEWARE DE MODO DEBUG COM CACHE (TTL 5 min)
