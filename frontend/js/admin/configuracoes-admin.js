@@ -1036,90 +1036,96 @@
 
     // ============ RENDERIZAR CONFIGURAÇÕES DO SISTEMA ============
     renderConfigSistema(config) {
+        const s = config.sistema || {};
+        const trava = this.ehSuperAdmin() ? '' : 'disabled';
+        const status = this.statusManutencao(s.modoManutencao, s.manutencaoInicio, s.manutencaoFim);
+        const linha = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px';
+        const data = (id, rotulo, valor, dica, extra = '') => `
+            <div class="form-group">
+                <label for="${id}">${rotulo}</label>
+                <input type="datetime-local" id="${id}" class="form-control" value="${this.paraDataLocal(valor)}" oninput="admin.atualizarStatusManutencao()" ${extra}>
+                <div class="input-hint">${dica}</div>
+            </div>`;
+
         return `
             <div class="config-section active" id="config-sistema">
-                <h3 class="section-title">
-                    <i class="fas fa-server"></i> Configurações do Sistema
-                </h3>
-                
+                <h3 class="section-title"><i class="fas fa-server"></i> Configurações do Sistema</h3>
+
                 <div class="config-grid">
-                    <div class="config-card">
-                        <h4><i class="fas fa-info-circle"></i> Informações do Sistema</h4>
-                        
-                        <div class="form-group">
-                            <label>Versão do Sistema</label>
-                            <input type="text" id="config_versao" class="form-control" value="${config.sistema?.versao || '1.0.0'}" maxlength="20">
-                            <div class="input-hint">Versão atual do sistema</div>
+                    <div class="config-card" style="grid-column:1/-1">
+                        <h4><i class="fas fa-tools"></i> Manutenção</h4>
+                        <div id="statusManutencao" role="status" style="padding:12px 16px;border-radius:8px;margin-bottom:16px;border-left:4px solid ${status.cor};background:${status.cor}22;font-weight:600">${status.texto}</div>
+
+                        <div class="checkbox-group">
+                            <input type="checkbox" id="config_manutencao" ${s.modoManutencao ? 'checked' : ''} ${trava} onchange="admin.atualizarStatusManutencao()">
+                            <label for="config_manutencao">Ativar modo de manutenção</label>
                         </div>
-                        
-                        <div class="form-group">
-                            <label>Ambiente</label>
-                            <select id="config_ambiente" class="form-control">
-                                <option value="development" ${config.sistema?.ambiente === 'development' ? 'selected' : ''}>🛠️ Desenvolvimento</option>
-                                <option value="production" ${config.sistema?.ambiente === 'production' ? 'selected' : ''}>🚀 Produção</option>
-                                <option value="homologation" ${config.sistema?.ambiente === 'homologation' ? 'selected' : ''}>🧪 Homologação</option>
-                            </select>
-                            <div class="input-hint">⚠️ Altere apenas se souber o que está fazendo</div>
+                        <div class="input-hint" style="margin-bottom:16px">Só funciona com a caixa marcada. Sem datas, começa ao salvar. Apenas o Super Administrador pode alterar a ativação e o agendamento.</div>
+
+                        <div style="${linha}">
+                            ${data('config_inicio_manutencao', 'Início', s.manutencaoInicio, 'Vazio: começa ao salvar', trava)}
+                            ${data('config_fim_manutencao', 'Término', s.manutencaoFim, 'Vazio: até você desmarcar', trava)}
+                            ${data('config_previsao_manutencao', 'Previsão de retorno', s.manutencaoPrevisao, 'Só informativa, usada se não houver término')}
                         </div>
-                        
+
                         <div class="form-group">
-                            <label>URL Base</label>
-                            <input type="text" id="config_url_base" class="form-control" 
-                                value="${config.sistema?.urlBase || window.location.origin}" 
-                                placeholder="https://seudominio.com">
-                        </div>
-                        
-                        <div class="form-group">
-                            <label>Timeout da Sessão (minutos)</label>
-                            <input type="number" id="config_timeout_sessao" class="form-control" 
-                                value="${config.sistema?.timeoutSessao || 60}" min="5" max="1440">
+                            <label for="config_mensagem_manutencao">Mensagem para os usuários</label>
+                            <textarea id="config_mensagem_manutencao" class="form-control" rows="3">${s.manutencaoMensagem || 'Sistema em manutenção. Volte mais tarde.'}</textarea>
                         </div>
                     </div>
 
-                    <div class="config-card">
-                        <h4><i class="fas fa-tools"></i> Modos de Operação</h4>
-                        
+                    <div class="config-card" style="grid-column:1/-1">
+                        <h4><i class="fas fa-info-circle"></i> Informações do sistema</h4>
+                        <div style="${linha}">
+                            <div class="form-group">
+                                <label for="config_versao">Versão</label>
+                                <input type="text" id="config_versao" class="form-control" value="${s.versao || '1.0.0'}" maxlength="20">
+                            </div>
+                            <div class="form-group">
+                                <label for="config_ambiente">Ambiente</label>
+                                <select id="config_ambiente" class="form-control">
+                                    ${[['production', 'Produção'], ['homologation', 'Homologação'], ['development', 'Desenvolvimento']].map(([v, n]) => `<option value="${v}" ${(s.ambiente || 'production') === v ? 'selected' : ''}>${n}</option>`).join('')}
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="config_url_base">Endereço do sistema (URL base)</label>
+                                <input type="text" id="config_url_base" class="form-control" value="${s.urlBase || window.location.origin}">
+                            </div>
+                            <div class="form-group">
+                                <label for="config_timeout_sessao">Tempo da sessão (minutos)</label>
+                                <input type="number" id="config_timeout_sessao" class="form-control" value="${s.timeoutSessao || 60}" min="5" max="1440">
+                            </div>
+                        </div>
                         <div class="checkbox-group">
-                            <input type="checkbox" id="config_manutencao" ${config.sistema?.modoManutencao ? 'checked' : ''} ${this.ehSuperAdmin() ? '' : 'disabled title="Apenas o Super Administrador"'}>
-                            <label for="config_manutencao"><i class="fas fa-tools"></i> Modo de Manutenção</label>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label>Mensagem de Manutenção</label>
-                            <textarea id="config_mensagem_manutencao" class="form-control" rows="3">${config.sistema?.manutencaoMensagem || 'Sistema em manutenção. Volte mais tarde.'}</textarea>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label>Agendar início</label>
-                            <input type="datetime-local" id="config_inicio_manutencao" class="form-control" value="${this.paraDataLocal(config.sistema?.manutencaoInicio)}" ${this.ehSuperAdmin() ? '' : 'disabled'}>
-                        </div>
-
-                        <div class="form-group">
-                            <label>Agendar término</label>
-                            <input type="datetime-local" id="config_fim_manutencao" class="form-control" value="${this.paraDataLocal(config.sistema?.manutencaoFim)}" ${this.ehSuperAdmin() ? '' : 'disabled'}>
-                        </div>
-
-                        <div class="input-hint">Sem término, fica ativa até você apagar o início. Para cancelar o agendamento, apague as datas e salve.</div>
-
-                        <div class="form-group">
-                            <label>Previsão de Retorno</label>
-                            <input type="datetime-local" id="config_previsao_manutencao" class="form-control" value="${this.paraDataLocal(config.sistema?.manutencaoPrevisao)}">
-                            <div class="input-hint">Deixe em branco para não mostrar contagem regressiva</div>
-                        </div>
-                        
-                        <div class="checkbox-group">
-                            <input type="checkbox" id="config_debug" ${config.sistema?.modoDebug ? 'checked' : ''}>
-                            <label for="config_debug"><i class="fas fa-bug"></i> Modo Debug</label>
-                        </div>
-                        
-                        <div class="info-box">
-                            <i class="fas fa-info-circle"></i>
-                            <span>O modo debug exibe informações técnicas e pode ajudar na resolução de problemas</span>
+                            <input type="checkbox" id="config_debug" ${s.modoDebug ? 'checked' : ''}>
+                            <label for="config_debug">Modo debug (mostra informações técnicas)</label>
                         </div>
                     </div>
                 </div>
             </div>
         `;
+    },
+
+    // Explica em uma frase o que vai acontecer com as opções escolhidas
+    statusManutencao(marcada, inicio, fim) {
+        const i = Date.parse(inicio), f = Date.parse(fim), agora = Date.now();
+        const hora = t => new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+        if (!marcada) return { cor: '#16a34a', texto: 'Desligada. O sistema funciona normalmente.' };
+        if (i && f && f <= i) return { cor: '#dc2626', texto: 'O término precisa ser depois do início.' };
+        if (f && f <= agora) return { cor: '#64748b', texto: 'O período já terminou. Ajuste as datas para usar de novo.' };
+        if (i && i > agora) return { cor: '#d97706', texto: `Agendada para ${hora(i)}${f ? ' até ' + hora(f) : ''}.` };
+        return { cor: '#dc2626', texto: f ? `Ativa até ${hora(f)}.` : 'Ativa até você desmarcar a caixa.' };
+    },
+
+    // Mostra o efeito das opções da tela (passa a valer depois de salvar)
+    atualizarStatusManutencao() {
+        const el = document.getElementById('statusManutencao');
+        const campo = id => document.getElementById(id);
+        const status = this.statusManutencao(campo('config_manutencao').checked,
+            campo('config_inicio_manutencao').value, campo('config_fim_manutencao').value);
+        el.textContent = 'Ao salvar: ' + status.texto;
+        el.style.borderLeftColor = status.cor;
+        el.style.background = status.cor + '22';
     },
 
     // ============ RENDERIZAR CONFIGURAÇÕES DE SEGURANÇA ============

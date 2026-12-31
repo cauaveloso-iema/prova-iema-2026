@@ -43,13 +43,14 @@ async function obterConfig() {
     const agora = Date.now();
     const inicio = Date.parse(v.manutencaoInicio) || null;
     const fim = Date.parse(v.manutencaoFim) || null;
-    const manual = v.modoManutencao === true || v.modoManutencao === 'true';
-    const agendada = !!inicio && agora >= inicio && (!fim || agora < fim);
+    // A caixinha é a chave geral: desmarcada, as datas não têm efeito
+    const marcada = v.modoManutencao === true || v.modoManutencao === 'true';
+    const ativo = marcada && (!inicio || agora >= inicio) && (!fim || agora < fim);
     return {
-        ativo: manual || agendada,
+        ativo,
         mensagem: v.manutencaoMensagem || MENSAGEM_PADRAO,
-        previsao: (agendada && v.manutencaoFim) || v.manutencaoPrevisao || null,
-        inicio: inicio && inicio > agora ? v.manutencaoInicio : null
+        previsao: v.manutencaoFim || v.manutencaoPrevisao || null,
+        inicio: marcada && inicio && inicio > agora ? v.manutencaoInicio : null
     };
 }
 
