@@ -3,7 +3,7 @@
 // Versão: 3.2 (Força offline.html em caso de falha de rede)
 // ============================================================================
 
-const CACHE_NAME = 'educapleno-v4'; // ⚠️ Mudei para v4 para forçar a atualização
+const CACHE_NAME = 'educapleno-v4-circuito'; // ⚠️ Mudei para v4 para forçar a atualização
 const OFFLINE_URL = '/offline.html';
 
 // INSTALAÇÃO

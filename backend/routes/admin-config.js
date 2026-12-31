@@ -74,7 +74,7 @@ function getConfigModel() {
 // ============================================================================
 // 🔒 MODO MANUTENÇÃO: somente o super_admin ativa ou desativa
 // ============================================================================
-const CHAVES_MANUTENCAO = ['sistema.modoManutencao', 'sistema.manutencaoInicio', 'sistema.manutencaoFim'];
+const CHAVES_MANUTENCAO = ['sistema.modoManutencao', 'sistema.manutencaoInicio', 'sistema.manutencaoFim', 'sistema.manutencaoAtivadaEm'];
 
 // Tira a chave da manutenção do que foi enviado (em objeto ou com ponto no nome)
 function removerManutencao(obj, prefixo = '') {

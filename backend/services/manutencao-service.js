@@ -24,7 +24,7 @@ const ROTAS_LIVRES = [
     '/api/biometria/app/registrar', '/api/backup/solicitar'
 ];
 
-const CHAVES = ['modoManutencao', 'manutencaoMensagem', 'manutencaoPrevisao', 'manutencaoInicio', 'manutencaoFim'];
+const CHAVES = ['modoManutencao', 'manutencaoMensagem', 'manutencaoPrevisao', 'manutencaoInicio', 'manutencaoFim', 'manutencaoAtivadaEm'];
 let cache = { valores: {}, em: 0 };
 
 async function obterConfig() {
@@ -32,7 +32,21 @@ async function obterConfig() {
         try {
             const Config = mongoose.model('Config');
             const docs = await Promise.all(CHAVES.map(c => Config.findOne({ chave: `sistema.${c}` }).lean()));
-            cache = { valores: Object.fromEntries(CHAVES.map((c, i) => [c, docs[i]?.valor])), em: Date.now() };
+            const valores = Object.fromEntries(CHAVES.map((c, i) => [c, docs[i]?.valor]));
+
+            // Guarda quando a manutenção começou (para o tablet carregar igual para todos)
+            const chave = 'sistema.manutencaoAtivadaEm';
+            const marcada = String(valores.modoManutencao) === 'true';
+            if (marcada && !valores.manutencaoInicio && !valores.manutencaoAtivadaEm) {
+                await Config.updateOne({ chave },
+                    { $setOnInsert: { valor: new Date().toISOString(), tipo: 'string', categoria: 'sistema' } },
+                    { upsert: true });
+                valores.manutencaoAtivadaEm = (await Config.findOne({ chave }).lean())?.valor;
+            } else if (!marcada && valores.manutencaoAtivadaEm) {
+                await Config.deleteOne({ chave });
+                delete valores.manutencaoAtivadaEm;
+            }
+            cache = { valores, em: Date.now() };
         } catch (error) {
             console.warn('⚠️ Erro ao buscar config de manutenção:', error.message);
         }
@@ -50,6 +64,7 @@ async function obterConfig() {
         ativo,
         mensagem: v.manutencaoMensagem || MENSAGEM_PADRAO,
         previsao: v.manutencaoPrevisao || v.manutencaoFim || null,
+        iniciadaEm: ativo ? (v.manutencaoInicio || v.manutencaoAtivadaEm || null) : null,
         inicio: marcada && inicio && inicio > agora ? v.manutencaoInicio : null
     };
 }
@@ -160,7 +175,7 @@ async function manutencaoMiddleware(req, res, next) {
         if (req.path === '/api/sistema/status' && req.method === 'GET') {
             const c = await obterConfig();
             res.set('Cache-Control', 'no-store');
-            return res.json({ success: true, modoManutencao: c.ativo, mensagem: c.mensagem, previsao: c.previsao, inicio: c.inicio });
+            return res.json({ success: true, modoManutencao: c.ativo, mensagem: c.mensagem, previsao: c.previsao, inicio: c.inicio, iniciadaEm: c.iniciadaEm, agora: Date.now() });
         }
 
         if (req.path === '/api/auth/logout') revogar(res);
