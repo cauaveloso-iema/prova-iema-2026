@@ -1036,6 +1036,7 @@
 
     // ============ RENDERIZAR CONFIGURAÇÕES DO SISTEMA ============
     renderConfigSistema(config) {
+        this.iniciarCronometroManutencao();
         const s = config.sistema || {};
         const trava = this.ehSuperAdmin() ? '' : 'disabled';
         const status = this.statusManutencao(s.modoManutencao, s.manutencaoInicio, s.manutencaoFim);
@@ -1055,6 +1056,11 @@
                     <div class="config-card" style="grid-column:1/-1">
                         <h4><i class="fas fa-tools"></i> Manutenção</h4>
                         <div id="statusManutencao" role="status" style="padding:12px 16px;border-radius:8px;margin-bottom:16px;border-left:4px solid ${status.cor};background:${status.cor}22;font-weight:600">${status.texto}</div>
+
+                        <!-- Mesmo contador da página de manutenção -->
+                        <div id="cronometroManutencao" role="timer" style="display:none;justify-content:center;gap:12px;margin-bottom:16px">
+                            ${['horas', 'minutos', 'segundos'].map(n => `<div style="flex:1;max-width:128px;padding:10px 0;text-align:center;border:1px solid rgba(128,128,128,.35);border-radius:12px;font-size:13px"><b style="display:block;font-size:32px;font-variant-numeric:tabular-nums">--</b>${n}</div>`).join('')}
+                        </div>
 
                         <div class="checkbox-group">
                             <input type="checkbox" id="config_manutencao" ${s.modoManutencao ? 'checked' : ''} ${trava} onchange="admin.atualizarStatusManutencao()">
@@ -1116,6 +1122,40 @@
                 </div>
             </div>
         `;
+    },
+
+    // Acompanha o contador salvo no servidor, o mesmo da página de manutenção
+    iniciarCronometroManutencao() {
+        if (this.relogioManutencao) return; // um relógio só, mesmo se a aba for redesenhada
+        let previsao = 0, ajuste = 0, consultadoEm = 0, consultando = false;
+
+        this.relogioManutencao = setInterval(async () => {
+            const el = document.getElementById('cronometroManutencao');
+            if (!el || !el.closest('#config-sistema')?.getClientRects().length) return; // aba fechada
+
+            // Uma consulta por vez, a cada 10 segundos
+            if (!consultando && Date.now() - consultadoEm >= 10000) {
+                consultando = true;
+                try {
+                    const r = await fetch('/api/sistema/status', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+                    const d = await r.json();
+                    if (d.success) {
+                        previsao = d.modoManutencao && Date.parse(d.previsao) || 0;
+                        ajuste = d.agora ? d.agora - Date.now() : 0;
+                    }
+                } catch (e) {
+                    console.error('Erro ao consultar o contador:', e);
+                } finally {
+                    consultando = false;
+                    consultadoEm = Date.now();
+                }
+            }
+
+            el.style.display = previsao ? 'flex' : 'none';
+            const s = Math.max(0, Math.floor((previsao - Date.now() - ajuste) / 1000));
+            const partes = [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60];
+            el.querySelectorAll('b').forEach((b, i) => b.textContent = String(partes[i]).padStart(2, '0'));
+        }, 1000);
     },
 
     textoPrevisao(data) {
