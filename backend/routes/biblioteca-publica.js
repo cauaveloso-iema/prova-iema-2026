@@ -42,21 +42,103 @@ setInterval(() => {
 
 // ============================================
 // TOTEM AUTORIZADO
-// Defina TOTEM_TOKEN no .env (mín. 16 caracteres).
+// O código é definido no painel (Configurações > Totem Biblioteca).
+// Enquanto não houver um salvo, vale o TOTEM_TOKEN do .env.
 // ============================================
 const crypto = require('crypto');
+const mongoose = require('mongoose');
+const jwt = require('jsonwebtoken');
 const limiteTotem = rateLimit(30, 5);
 const resumo = v => crypto.createHash('sha256').update(String(v || '')).digest();
 
-router.use((req, res, next) => {
-  if (req.path === '/health') return next();
-  const esperado = process.env.TOTEM_TOKEN;
-  if (!esperado || esperado.length < 16) {
-    return res.status(503).json({ success: false, error: 'TOTEM_TOKEN não configurado no servidor' });
+const TotemConfig = mongoose.models.TotemConfig || mongoose.model('TotemConfig', new mongoose.Schema({
+  _id: String,
+  codigo: String, // criptografado
+  atualizadoEm: Date
+}));
+
+// Guarda o código criptografado, mas permite revelar depois
+const chave = () => resumo('totem:' + process.env.JWT_SECRET);
+function cifrar(texto) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', chave(), iv);
+  const dados = Buffer.concat([c.update(texto, 'utf8'), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), dados]).toString('base64');
+}
+function decifrar(valor) {
+  const b = Buffer.from(valor, 'base64');
+  const d = crypto.createDecipheriv('aes-256-gcm', chave(), b.subarray(0, 12));
+  d.setAuthTag(b.subarray(12, 28));
+  return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString('utf8');
+}
+
+async function codigoAtual() {
+  const doc = await TotemConfig.findById('totem').lean();
+  if (doc) {
+    try {
+      return { codigo: decifrar(doc.codigo), origem: 'painel', atualizadoEm: doc.atualizadoEm };
+    } catch (e) {
+      console.error('Código do totem ilegível (o JWT_SECRET mudou?). Gere um novo no painel.');
+      return { codigo: '', origem: 'ilegivel' };
+    }
   }
-  if (crypto.timingSafeEqual(resumo(req.get('x-totem-token')), resumo(esperado))) return next();
-  // limita só quem erra o token
-  limiteTotem(req, res, () => res.status(401).json({ success: false, totem: true, error: 'Aparelho não autorizado' }));
+  const env = process.env.TOTEM_TOKEN || '';
+  return { codigo: env, origem: env ? 'env' : 'nenhum' };
+}
+
+// ----- Rotas do painel: somente Super Administrador -----
+async function soSuperAdmin(req, res, next) {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const token = (req.get('authorization') || '').replace(/^Bearer /, '');
+    const dados = jwt.verify(token, process.env.JWT_SECRET);
+    const id = dados.id || dados.userId || dados._id;
+    const usuario = id ? await User.findById(id).select('role ativo') : null;
+    if (usuario && usuario.role === 'super_admin' && usuario.ativo !== false) return next();
+    res.status(403).json({ success: false, error: 'Apenas o Super Administrador' });
+  } catch (e) {
+    // 403 e não 401, para o painel não confundir com o código do totem
+    res.status(403).json({ success: false, error: 'Sessão inválida. Entre novamente.' });
+  }
+}
+
+router.get('/admin/totem', soSuperAdmin, async (req, res) => {
+  try {
+    res.json({ success: true, ...(await codigoAtual()) });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// Sem "codigo" no corpo: gera um novo. Com "codigo": salva o informado.
+router.put('/admin/totem', soSuperAdmin, async (req, res) => {
+  try {
+    const codigo = String(req.body.codigo || '').trim() || crypto.randomBytes(16).toString('hex');
+    if (!/^[\x21-\x7E]{16,128}$/.test(codigo)) {
+      return res.status(400).json({ success: false, error: 'Use de 16 a 128 caracteres, sem espaços nem acentos' });
+    }
+    const atualizadoEm = new Date();
+    await TotemConfig.findByIdAndUpdate('totem', { codigo: cifrar(codigo), atualizadoEm }, { upsert: true });
+    res.json({ success: true, codigo, origem: 'painel', atualizadoEm });
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+// ----- Daqui para baixo, exige o código do totem -----
+router.use(async (req, res, next) => {
+  if (req.path === '/health') return next();
+  try {
+    const { codigo } = await codigoAtual();
+    if (!codigo || codigo.length < 16) {
+      return res.status(503).json({ success: false, error: 'Código do totem não configurado' });
+    }
+    if (crypto.timingSafeEqual(resumo(req.get('x-totem-token')), resumo(codigo))) return next();
+    // limita só quem erra o código
+    limiteTotem(req, res, () => res.status(401).json({ success: false, totem: true, error: 'Aparelho não autorizado' }));
+  } catch (error) {
+    res.status(500).json({ success: false, error: error.message });
+  }
 });
 
 // ============================================

@@ -132,6 +132,9 @@
                         <button class="tab-btn" onclick="admin.mudarTabConfig('api')">
                             <i class="fas fa-code"></i> API
                         </button>
+                        ${this.ehSuperAdmin() ? `<button class="tab-btn" onclick="admin.mudarTabConfig('totem')">
+                            <i class="fas fa-key"></i> Totem Biblioteca
+                        </button>` : ''}
                     </div>
 
                     <!-- CONTEÚDO DAS TABS -->
@@ -1231,6 +1234,103 @@
         el.textContent = 'Ao salvar: ' + status.texto;
         el.style.borderLeftColor = status.cor;
         el.style.background = status.cor + '22';
+    },
+
+    // ============ CÓDIGO DO TOTEM DA BIBLIOTECA ============
+    renderConfigTotem() {
+        const botao = (acao, icone, texto) => `<button type="button" class="btn-secondary" onclick="admin.${acao}"><i class="fas fa-${icone}"></i> ${texto}</button>`;
+        const linha = 'display:flex;flex-wrap:wrap;gap:8px;margin:12px 0';
+        return `
+            <div class="config-section active" id="config-totem">
+                <h3 class="section-title"><i class="fas fa-key"></i> Totem da Biblioteca</h3>
+                <div class="config-grid">
+                    <div class="config-card" style="grid-column:1/-1">
+                        <h4><i class="fas fa-eye"></i> Código atual</h4>
+                        <input type="password" id="totemCodigo" class="form-control" readonly autocomplete="off">
+                        <div class="input-hint" id="totemInfo" role="status">Carregando...</div>
+                        <div style="${linha}">
+                            ${botao('alternarTotem()', 'eye', 'Mostrar / ocultar')}
+                            ${botao('copiarTotem()', 'copy', 'Copiar')}
+                            ${botao('salvarTotem(true)', 'sync', 'Gerar novo')}
+                        </div>
+                    </div>
+                    <div class="config-card" style="grid-column:1/-1">
+                        <h4><i class="fas fa-pen"></i> Definir meu próprio código</h4>
+                        <input type="text" id="totemNovo" class="form-control" maxlength="128" autocomplete="off" placeholder="Mínimo de 16 caracteres, sem espaços">
+                        <div style="${linha}">${botao('salvarTotem(false)', 'save', 'Salvar código')}</div>
+                        <div class="input-hint">Ao trocar o código, todos os aparelhos precisam ser ativados de novo.</div>
+                    </div>
+                </div>
+            </div>
+        `;
+    },
+
+    async requisitarTotem(corpo) {
+        const r = await fetch('/api/biblioteca-publica/admin/totem', {
+            method: corpo ? 'PUT' : 'GET',
+            cache: 'no-store',
+            headers: { 'Authorization': `Bearer ${localStorage.getItem('auth_token')}`, 'Content-Type': 'application/json' },
+            body: corpo ? JSON.stringify(corpo) : undefined
+        });
+        const d = await r.json();
+        if (!r.ok || !d.success) throw new Error(d.error || 'Falha na requisição');
+        return d;
+    },
+
+    mostrarDadosTotem(d) {
+        const campo = document.getElementById('totemCodigo');
+        if (!campo) return;
+        campo.value = d.codigo;
+        campo.type = 'password';
+        const textos = {
+            painel: 'Definido no painel' + (d.atualizadoEm ? ' em ' + new Date(d.atualizadoEm).toLocaleString('pt-BR') : '') + '.',
+            env: 'Vem da variável TOTEM_TOKEN do servidor.',
+            nenhum: 'Nenhum código configurado. Clique em "Gerar novo".',
+            ilegivel: 'Não foi possível ler o código salvo. Clique em "Gerar novo".'
+        };
+        document.getElementById('totemInfo').textContent = textos[d.origem];
+    },
+
+    async carregarTotem() {
+        try {
+            this.mostrarDadosTotem(await this.requisitarTotem());
+        } catch (e) {
+            const info = document.getElementById('totemInfo');
+            if (info) info.textContent = 'Não foi possível carregar: ' + e.message;
+        }
+    },
+
+    alternarTotem() {
+        const campo = document.getElementById('totemCodigo');
+        campo.type = campo.type === 'password' ? 'text' : 'password';
+    },
+
+    async copiarTotem() {
+        const codigo = document.getElementById('totemCodigo').value;
+        if (!codigo) return;
+        try {
+            await navigator.clipboard.writeText(codigo);
+            this.showToast('Código copiado', 'success');
+        } catch (e) {
+            this.showToast('Não foi possível copiar. Mostre o código e copie manualmente.', 'error');
+        }
+    },
+
+    async salvarTotem(gerar) {
+        if (this.salvandoTotem) return;
+        const codigo = gerar ? '' : document.getElementById('totemNovo').value.trim();
+        if (!gerar && codigo.length < 16) return this.showToast('O código precisa de pelo menos 16 caracteres', 'error');
+        this.salvandoTotem = true;
+        try {
+            if (!await confirm('Trocar o código? Todos os aparelhos precisarão ser ativados de novo.')) return;
+            this.mostrarDadosTotem(await this.requisitarTotem({ codigo }));
+            document.getElementById('totemNovo').value = '';
+            this.showToast('Código do totem atualizado', 'success');
+        } catch (e) {
+            this.showToast('Não foi possível salvar: ' + e.message, 'error');
+        } finally {
+            this.salvandoTotem = false;
+        }
     },
 
     // ============ RENDERIZAR CONFIGURAÇÕES DE SEGURANÇA ============
@@ -3029,7 +3129,8 @@
             'banco-dados': 'config-banco-dados',
             'backups': 'config-backup',
             'desempenho': 'config-desempenho',
-            'api': 'config-api'
+            'api': 'config-api',
+            'totem': 'config-totem'
         };
         
         // Remover active de todas as abas
@@ -3070,6 +3171,11 @@
         // 🔥 NOVA PARTE: Se for a tab de perfis-administrativos, carregar os perfis
         if (tab === 'perfis-administrativos') {
             setTimeout(() => this.carregarPerfisAdministrativos(), 100);
+        }
+
+        // 🔑 Totem: buscar o código salvo
+        if (tab === 'totem') {
+            setTimeout(() => this.carregarTotem(), 100);
         }
 
         // 📅 Ano letivo: carregar a configuração salva
@@ -3122,7 +3228,7 @@
         const tabs = [
             'aparencia', 'sistema', 'seguranca', 'perfis-administrativos', 'ano-letivo', 'temas-comemorativos',
             'provas', 'notificacoes', 'email', 'logs', 'banco-dados',
-            'backups', 'desempenho', 'api'
+            'backups', 'desempenho', 'api', 'totem'
         ];
         
         tabs.forEach(tab => {
@@ -3169,6 +3275,9 @@
                 case 'api':
                     html += this.renderConfigAPI(config);
                     break;
+                case 'totem':
+                    html += this.renderConfigTotem();
+                    break;
             }
         });
         
@@ -3203,6 +3312,11 @@
         // 🔥 NOVO: Se for perfis-administrativos, carregar perfis
         if (tabAtiva === 'perfis-administrativos') {
             setTimeout(() => this.carregarPerfisAdministrativos(), 100);
+        }
+
+        // 🔑 Totem: buscar o código salvo
+        if (tabAtiva === 'totem') {
+            setTimeout(() => this.carregarTotem(), 100);
         }
 
         // 📅 Ano letivo: carregar a configuração salva
