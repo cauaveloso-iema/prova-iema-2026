@@ -639,6 +639,10 @@
                 
                 const previsao = document.getElementById('config_previsao_manutencao');
                 if (previsao) previsao.value = this.paraDataLocal(config.sistema.manutencaoPrevisao);
+                const inicioAg = document.getElementById('config_inicio_manutencao');
+                if (inicioAg) inicioAg.value = this.paraDataLocal(config.sistema.manutencaoInicio);
+                const fimAg = document.getElementById('config_fim_manutencao');
+                if (fimAg) fimAg.value = this.paraDataLocal(config.sistema.manutencaoFim);
                 
                 const debug = document.getElementById('config_debug');
                 if (debug) debug.checked = config.sistema.modoDebug || false;
@@ -1085,6 +1089,18 @@
                             <textarea id="config_mensagem_manutencao" class="form-control" rows="3">${config.sistema?.manutencaoMensagem || 'Sistema em manutenção. Volte mais tarde.'}</textarea>
                         </div>
                         
+                        <div class="form-group">
+                            <label>Agendar início</label>
+                            <input type="datetime-local" id="config_inicio_manutencao" class="form-control" value="${this.paraDataLocal(config.sistema?.manutencaoInicio)}" ${this.ehSuperAdmin() ? '' : 'disabled'}>
+                        </div>
+
+                        <div class="form-group">
+                            <label>Agendar término</label>
+                            <input type="datetime-local" id="config_fim_manutencao" class="form-control" value="${this.paraDataLocal(config.sistema?.manutencaoFim)}" ${this.ehSuperAdmin() ? '' : 'disabled'}>
+                        </div>
+
+                        <div class="input-hint">Sem término, fica ativa até você apagar o início. Para cancelar o agendamento, apague as datas e salve.</div>
+
                         <div class="form-group">
                             <label>Previsão de Retorno</label>
                             <input type="datetime-local" id="config_previsao_manutencao" class="form-control" value="${this.paraDataLocal(config.sistema?.manutencaoPrevisao)}">
@@ -3451,6 +3467,12 @@
                     modoDebug: document.getElementById('config_debug')?.checked || false,
                     timeoutSessao: parseInt(document.getElementById('config_timeout_sessao')?.value) || 60,
                     manutencaoMensagem: document.getElementById('config_mensagem_manutencao')?.value,
+                    manutencaoInicio: document.getElementById('config_inicio_manutencao')?.value
+                        ? new Date(document.getElementById('config_inicio_manutencao').value).toISOString()
+                        : '',
+                    manutencaoFim: document.getElementById('config_fim_manutencao')?.value
+                        ? new Date(document.getElementById('config_fim_manutencao').value).toISOString()
+                        : '',
                     manutencaoPrevisao: document.getElementById('config_previsao_manutencao')?.value
                         ? new Date(document.getElementById('config_previsao_manutencao').value).toISOString()
                         : ''

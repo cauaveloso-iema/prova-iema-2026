@@ -498,3 +498,51 @@
     log('debug', '💡 Use window.CoreSecurity.getToken() para obter o JWT');
 
 })();
+
+// ============================================================================
+// AVISO DE MANUTENÇÃO para quem está com o sistema aberto
+// ============================================================================
+(function () {
+    if (window.top !== window) return;
+    let faixa, saindo = false;
+
+    function mostrar(texto) {
+        if (!faixa) {
+            faixa = document.createElement('div');
+            faixa.setAttribute('role', 'alert');
+            faixa.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:100000;background:#b45309;color:#fff;padding:calc(10px + env(safe-area-inset-top,0px)) 16px 10px;text-align:center;font-weight:600';
+            document.body.appendChild(faixa);
+        }
+        faixa.textContent = texto;
+    }
+
+    async function conferir() {
+        let usuario;
+        try { usuario = JSON.parse(localStorage.getItem('user_data')); } catch (e) { return; }
+        if (saindo || !usuario || usuario.role === 'super_admin') return;
+        try {
+            const s = await (await fetch('/api/sistema/status', { cache: 'no-store' })).json();
+            const falta = s.inicio ? Date.parse(s.inicio) - Date.now() : Infinity;
+            if (s.modoManutencao) {
+                saindo = true;
+                let n = 15;
+                const contar = () => {
+                    if (n <= 0) return location.replace('/manutencao.html');
+                    mostrar('O sistema entrou em manutenção. Saindo em ' + n-- + 's.');
+                    setTimeout(contar, 1000);
+                };
+                contar();
+            } else if (falta <= 30 * 60 * 1000) {
+                const hora = new Date(s.inicio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+                mostrar('Manutenção programada para ' + hora + '. Salve seu trabalho.');
+            } else if (faixa) {
+                faixa.remove();
+                faixa = null;
+            }
+        } catch (e) { /* tenta de novo no próximo ciclo */ }
+    }
+
+    setInterval(conferir, 30000);
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', conferir);
+    else conferir();
+})();

@@ -112,9 +112,6 @@
             <button class="btn" onclick="verificarNovamente()">
                 <i class="fas fa-sync-alt"></i> Verificar novamente
             </button>
-            <button class="btn btn-outline" onclick="sair()">
-                <i class="fas fa-sign-out-alt"></i> Sair
-            </button>
         </div>
 
         <!-- DOWNLOAD APP -->
@@ -197,22 +194,31 @@
             window.location.href = '/login.html';
         }
 
-        // Se quem caiu aqui for o super_admin, volta para o painel
-        async function liberarSuperAdmin() {
+        // super_admin volta para o painel. Os demais veem o aviso e a sessão é encerrada,
+        // para que o link abra no login da próxima vez.
+        async function conferirAcesso() {
+            if (window.top !== window) return;
             const token = localStorage.getItem('auth_token');
-            if (!token || window.top !== window) return;
+            if (!token) return; // visitante: fica no aviso
             try {
                 const r = await fetch('/api/sistema/liberar-manutencao', {
                     method: 'POST', headers: { Authorization: 'Bearer ' + token }
                 });
-                if (r.ok) window.location.replace('/admin.html');
+                if (r.ok) return window.location.replace('/admin.html');
+                if (r.status !== 403) return;
+                ['auth_token', 'user_data'].forEach(chave => {
+                    localStorage.removeItem(chave);
+                    sessionStorage.removeItem(chave);
+                });
+                // sem Authorization: só apaga o cookie, sem derrubar outros aparelhos
+                await fetch('/api/auth/logout', { method: 'POST' });
             } catch (error) { /* continua na tela de manutenção */ }
         }
 
         setInterval(atualizarContador, 1000);
         setInterval(verificarStatus, 30000);
         verificarStatus();
-        liberarSuperAdmin();
+        conferirAcesso();
     </script>
 
     <!-- VLibras Oficial -->

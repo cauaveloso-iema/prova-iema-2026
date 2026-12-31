@@ -438,31 +438,47 @@ function verificarLoginAutomatico() {
         const count = incrementarRedirectCount();
         console.log(`🔄 Tentativa de redirecionamento #${count}`);
 
-        fetch(`${API_BASE_URL}/auth/me`, {
-            headers: { 'Authorization': `Bearer ${token}` }
-        })
-            .then(async response => {
-                if (response.status === 200) {
-                    const destino = obterDestinoFinal(obterDestinoPorPerfil(userData.role), userData.role);
-                    await window.verificacaoApp;
-                    resetarRedirectCount();
-                    window.location.href = destino;
-                } else {
+        // Em manutenção, só o super_admin é levado direto ao painel
+        fetch(`${API_BASE_URL}/sistema/status`, { cache: 'no-store' })
+            .then(r => r.json())
+            .catch(() => ({}))
+            .then(status => {
+                if (status.modoManutencao && userData.role !== 'super_admin') {
                     localStorage.removeItem('auth_token');
                     localStorage.removeItem('user_data');
                     sessionStorage.removeItem('auth_token');
                     sessionStorage.removeItem('user_data');
                     resetarRedirectCount();
                     carregarLembrar();
+                    return;
                 }
-            })
-            .catch(() => {
-                localStorage.removeItem('auth_token');
-                localStorage.removeItem('user_data');
-                sessionStorage.removeItem('auth_token');
-                sessionStorage.removeItem('user_data');
-                resetarRedirectCount();
-                carregarLembrar();
+
+                fetch(`${API_BASE_URL}/auth/me`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                })
+                    .then(async response => {
+                        if (response.status === 200) {
+                            const destino = obterDestinoFinal(obterDestinoPorPerfil(userData.role), userData.role);
+                            await window.verificacaoApp;
+                            resetarRedirectCount();
+                            window.location.href = destino;
+                        } else {
+                            localStorage.removeItem('auth_token');
+                            localStorage.removeItem('user_data');
+                            sessionStorage.removeItem('auth_token');
+                            sessionStorage.removeItem('user_data');
+                            resetarRedirectCount();
+                            carregarLembrar();
+                        }
+                    })
+                    .catch(() => {
+                        localStorage.removeItem('auth_token');
+                        localStorage.removeItem('user_data');
+                        sessionStorage.removeItem('auth_token');
+                        sessionStorage.removeItem('user_data');
+                        resetarRedirectCount();
+                        carregarLembrar();
+                    });
             });
 
     } catch (e) {

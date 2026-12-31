@@ -74,13 +74,13 @@ function getConfigModel() {
 // ============================================================================
 // 🔒 MODO MANUTENÇÃO: somente o super_admin ativa ou desativa
 // ============================================================================
-const CHAVE_MANUTENCAO = 'sistema.modoManutencao';
+const CHAVES_MANUTENCAO = ['sistema.modoManutencao', 'sistema.manutencaoInicio', 'sistema.manutencaoFim'];
 
 // Tira a chave da manutenção do que foi enviado (em objeto ou com ponto no nome)
 function removerManutencao(obj, prefixo = '') {
     for (const key of Object.keys(obj)) {
         const chave = prefixo ? `${prefixo}.${key}` : key;
-        if (chave === CHAVE_MANUTENCAO || chave.startsWith(`${CHAVE_MANUTENCAO}.`)) {
+        if (CHAVES_MANUTENCAO.some(c => chave === c || chave.startsWith(`${c}.`))) {
             delete obj[key];
         } else if (obj[key] && typeof obj[key] === 'object' && !Array.isArray(obj[key])) {
             removerManutencao(obj[key], chave);
@@ -89,7 +89,7 @@ function removerManutencao(obj, prefixo = '') {
 }
 
 const protegerChaveManutencao = (req, res, next) => {
-    if (req.params.chave === CHAVE_MANUTENCAO && req.userRole !== 'super_admin') {
+    if (CHAVES_MANUTENCAO.includes(req.params.chave) && req.userRole !== 'super_admin') {
         return res.status(403).json({ success: false, error: 'Apenas o Super Administrador pode ativar ou desativar o modo de manutenção.' });
     }
     next();

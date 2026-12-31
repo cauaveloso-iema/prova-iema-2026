@@ -12,32 +12,45 @@ const DURACAO_MS = 12 * 60 * 60 * 1000;
 const TTL_MS = 30 * 1000;
 const MENSAGEM_PADRAO = 'Sistema em manutenção. Volte mais tarde.';
 
-// Continuam acessíveis para todos durante a manutenção
+// Só o necessário para fazer login continua aberto. Todo o resto é bloqueado
+// para quem não é super_admin, inclusive as páginas públicas.
 const ROTAS_LIVRES = [
+    '/login.html', '/validar-2fa.html', '/recuperar-senha.html', '/trocar-senha.html',
+    '/manutencao.html', '/offline.html', '/css/', '/js/', '/uploads/',
     '/api/auth/', '/api/login', '/api/webauthn', '/api/health', '/api/test',
-    '/api/sistema/status', '/api/cursos', '/api/eixos', '/api/app/versao',
-    '/api/matriculas-autorizadas/verificar',
-    '/login.html', '/register.html', '/recuperar-senha.html', '/trocar-senha.html',
-    '/manutencao.html', '/eventos/', '/css/', '/js/', '/uploads/'
+    '/api/sistema/status', '/api/app/versao',
+    // usadas pela tela do 2FA
+    '/api/biometria/autenticar/', '/api/biometria/registrar/', '/api/biometria/minhas',
+    '/api/biometria/app/registrar', '/api/backup/solicitar'
 ];
 
-const cache = { ativo: false, mensagem: MENSAGEM_PADRAO, em: 0 };
+const CHAVES = ['modoManutencao', 'manutencaoMensagem', 'manutencaoPrevisao', 'manutencaoInicio', 'manutencaoFim'];
+let cache = { valores: {}, em: 0 };
 
 async function obterConfig() {
-    if (Date.now() - cache.em < TTL_MS) return cache;
-    try {
-        const Config = mongoose.model('Config');
-        const [modo, msg] = await Promise.all([
-            Config.findOne({ chave: 'sistema.modoManutencao' }).lean(),
-            Config.findOne({ chave: 'sistema.manutencaoMensagem' }).lean()
-        ]);
-        cache.ativo = modo?.valor === true || modo?.valor === 'true';
-        cache.mensagem = msg?.valor || MENSAGEM_PADRAO;
-        cache.em = Date.now();
-    } catch (error) {
-        console.warn('⚠️ Erro ao buscar config de manutenção:', error.message);
+    if (Date.now() - cache.em >= TTL_MS) {
+        try {
+            const Config = mongoose.model('Config');
+            const docs = await Promise.all(CHAVES.map(c => Config.findOne({ chave: `sistema.${c}` }).lean()));
+            cache = { valores: Object.fromEntries(CHAVES.map((c, i) => [c, docs[i]?.valor])), em: Date.now() };
+        } catch (error) {
+            console.warn('⚠️ Erro ao buscar config de manutenção:', error.message);
+        }
     }
-    return cache;
+
+    // Calculado a cada requisição, para o agendamento começar e terminar na hora certa
+    const v = cache.valores;
+    const agora = Date.now();
+    const inicio = Date.parse(v.manutencaoInicio) || null;
+    const fim = Date.parse(v.manutencaoFim) || null;
+    const manual = v.modoManutencao === true || v.modoManutencao === 'true';
+    const agendada = !!inicio && agora >= inicio && (!fim || agora < fim);
+    return {
+        ativo: manual || agendada,
+        mensagem: v.manutencaoMensagem || MENSAGEM_PADRAO,
+        previsao: (agendada && v.manutencaoFim) || v.manutencaoPrevisao || null,
+        inicio: inicio && inicio > agora ? v.manutencaoInicio : null
+    };
 }
 
 const segredoCookie = () => `${process.env.JWT_SECRET}:manutencao`;
@@ -142,6 +155,13 @@ async function manutencaoMiddleware(req, res, next) {
             return res.json({ success: true });
         }
 
+        // Responde aqui para considerar também o agendamento
+        if (req.path === '/api/sistema/status' && req.method === 'GET') {
+            const c = await obterConfig();
+            res.set('Cache-Control', 'no-store');
+            return res.json({ success: true, modoManutencao: c.ativo, mensagem: c.mensagem, previsao: c.previsao, inicio: c.inicio });
+        }
+
         if (req.path === '/api/auth/logout') revogar(res);
         if (req.method === 'POST' && /^\/api\/(auth|login|webauthn)/.test(req.path)) observarLogin(req, res);
 
@@ -152,6 +172,7 @@ async function manutencaoMiddleware(req, res, next) {
         }
 
         if (ROTAS_LIVRES.some(rota => req.path.startsWith(rota))) return next();
+        if (req.path === '/') return next(); // a raiz só redireciona (login ou painel)
 
         const cfg = await obterConfig();
         if (!cfg.ativo) return next();
