@@ -70,10 +70,13 @@ router.post('/recuperar', limite, tratar(async (req, res) => {
     );
     if (!rec) return erro(res, 429, 'Recuperação bloqueada ou não cadastrada.');
 
+    // na 3ª tentativa o bloqueio já é gravado antes de conferir: se algo falhar no meio,
+    // ele expira em 24 horas em vez de travar para sempre (acerto limpa o bloqueio)
+    if (rec.erros >= 3) await Recuperacao.updateOne({ _id: rec._id }, { erros: 0, bloqueadoAte: new Date(Date.now() + 86400000) });
+
     const respostas = Array.isArray(req.body?.respostas) ? req.body.respostas : [];
     const certas = await Promise.all(rec.perguntas.map((p, i) => bcrypt.compare(normalizar(respostas[i]), p.respostaHash)));
     if (!rec.perguntas.length || !certas.every(Boolean)) {
-        if (rec.erros >= 3) await Recuperacao.updateOne({ _id: rec._id }, { erros: 0, bloqueadoAte: new Date(Date.now() + 86400000) });
         return erro(res, 400, 'Respostas não conferem.');
     }
     await Recuperacao.updateOne({ _id: rec._id }, { erros: 0, bloqueadoAte: null });

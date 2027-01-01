@@ -453,8 +453,13 @@ body {
     margin: 0 auto 14px;
     padding: 10px;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: 10px;
+    text-align: center;
+    font-size: 14px;
+    line-height: 1.4;
     background: #fff;
     border: 1.5px solid var(--line);
     border-radius: 14px;
@@ -646,6 +651,94 @@ body {
 
 .bio-offer .btn-ativar:focus-visible,
 .bio-offer .btn-pular:focus-visible { outline: 3px solid rgba(37, 99, 235, .35); outline-offset: 2px; }
+
+/* ------------------------------------------------------------
+   RECUPERAÇÃO DE ACESSO
+   ------------------------------------------------------------ */
+.link-perdi {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin: 20px auto 0;
+    padding: 8px 12px;
+    font: inherit;
+    font-size: 14px;
+    color: var(--blue);
+    text-decoration: underline;
+    background: none;
+    border: 0;
+    border-radius: 8px;
+    cursor: pointer;
+}
+.link-perdi:disabled { opacity: .65; cursor: wait; text-decoration: none; }
+
+.rec-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100000;
+    display: flex;
+    padding: 16px;
+    overflow-y: auto;
+    background: rgba(15, 23, 42, .72);
+}
+
+/* margin:auto centraliza sem cortar o topo quando a tela é baixa */
+.rec-box {
+    width: 100%;
+    max-width: 420px;
+    margin: auto;
+    padding: 28px 24px 24px;
+    text-align: center;
+    color: var(--text);
+    background: #fff;
+    border-radius: 18px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .35);
+}
+
+.rec-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 52px;
+    margin-bottom: 14px;
+    font-size: 21px;
+    color: var(--blue);
+    background: var(--blue-tint);
+    border-radius: 50%;
+}
+.rec-icon.is-ok { color: var(--ok); background: #f0fdf4; }
+
+.rec-box h3 { font-size: 19px !important; color: var(--ink); }
+.rec-sub { margin: 6px 0 22px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+
+.rec-campo { display: block; margin-bottom: 16px; text-align: left; font-size: 14px; font-weight: 600; color: var(--ink); }
+.rec-campo input {
+    display: block;
+    width: 100%;
+    height: 48px;
+    margin-top: 8px;
+    padding: 0 14px;
+    font: inherit;
+    font-size: 16px; /* abaixo de 16px o iPhone dá zoom */
+    font-weight: 400;
+    color: var(--ink);
+    background: var(--soft);
+    border: 1.5px solid var(--line);
+    border-radius: 12px;
+}
+.rec-campo input:focus { outline: none; background: #fff; border-color: var(--blue); box-shadow: 0 0 0 4px rgba(37, 99, 235, .14); }
+.rec-campo input:read-only { opacity: .6; }
+
+.rec-erro { margin-bottom: 12px; font-size: 13.5px; color: #991b1b; }
+.rec-erro:empty { display: none; }
+
+.rec-acoes { display: flex; flex-direction: column; gap: 12px; margin-top: 22px; }
+.rec-acoes .action-primary,
+.rec-acoes .action-secondary { margin-top: 0; flex: none; }
+.rec-box a.action-primary { margin-top: 0; text-decoration: none; }
+.rec-box .action-primary[aria-busy="true"] { cursor: wait; }
 
 /* ------------------------------------------------------------
    RODAPÉ

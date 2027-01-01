@@ -835,16 +835,7 @@
             // Envio dos formulários
             on('smsForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('sms'); });
             on('backupForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('backup'); });
-            on('perdiAcessoBtn', 'click', async () => {
-                try {
-                    const r = await fetch('/api/auth/2fa/reset/solicitar', { method: 'POST', headers: { 'Authorization': `Bearer ${this.token}` } });
-                    const d = await r.json();
-                    this.showAlert(d.message || d.error, d.success ? 'success' : 'error');
-                    if (d.perguntas) this.perguntasRecuperacao(d.perguntas);
-                } catch (e) {
-                    this.showAlert('Erro de conexão. Tente novamente.', 'error');
-                }
-            });
+            on('perdiAcessoBtn', 'click', () => this.solicitarRecuperacao());
             on('qrForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('qr'); });
             on('resendBtn', 'click', () => this.enviarSms());
 
@@ -1323,35 +1314,130 @@
             this.showAlert('Download iniciado.', 'success');
         }
 
+        // Trava o botão e mostra o spinner; devolve a função que restaura
+        _ocupar(btn, texto) {
+            const original = btn.innerHTML;
+            btn.disabled = true;
+            btn.setAttribute('aria-busy', 'true');
+            btn.innerHTML = `<i class="fas fa-spinner fa-spin" aria-hidden="true"></i> ${texto}`;
+            return () => {
+                btn.disabled = false;
+                btn.removeAttribute('aria-busy');
+                btn.innerHTML = original;
+            };
+        }
+
+        // "Perdi o acesso": uma única solicitação por vez
+        async solicitarRecuperacao() {
+            const btn = $('perdiAcessoBtn');
+            if (!btn || btn.disabled) return;
+            const liberar = this._ocupar(btn, 'Aguarde...');
+            let espera = 0;
+            try {
+                const r = await fetch('/api/auth/2fa/reset/solicitar', {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${this.token}` }
+                });
+                const d = await r.json();
+                if (d.perguntas) {
+                    this.perguntasRecuperacao(d.perguntas);
+                } else {
+                    this.showAlert(d.message || d.error || 'Não foi possível solicitar.', d.success ? 'success' : 'error');
+                    // pedido enviado: evita repetir logo em seguida
+                    if (d.success) espera = 30000;
+                }
+            } catch (e) {
+                this.showAlert('Erro de conexão. Tente novamente.', 'error');
+            } finally {
+                if (espera) {
+                    btn.innerHTML = '<i class="fas fa-check" aria-hidden="true"></i> Solicitação enviada';
+                    setTimeout(liberar, espera);
+                } else {
+                    liberar();
+                }
+            }
+        }
+
         // super admin: responde as perguntas que cadastrou
         perguntasRecuperacao(perguntas) {
+            if (document.querySelector('.rec-overlay')) return;
+
             const form = document.createElement('form');
-            form.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.7);display:flex;align-items:center;justify-content:center;padding:16px';
-            form.innerHTML = `<div style="background:#fff;color:#1e293b;border-radius:12px;padding:24px;max-width:380px;width:100%;max-height:100%;overflow:auto">
-                <h3 style="margin:0 0 12px">Recuperar meu acesso</h3>
-                ${perguntas.map(p => `<label style="display:block;margin-bottom:12px">${escapeHtml(p)}
-                    <input required autocomplete="off" style="width:100%;padding:8px;margin-top:4px"></label>`).join('')}
-                <p data-erro role="alert" style="color:#b91c1c"></p>
-                <button type="submit" class="action-primary">Confirmar respostas</button>
-                <button type="button" class="qr-retry" data-fechar>Cancelar</button></div>`;
-            form.querySelector('[data-fechar]').onclick = () => form.remove();
+            form.className = 'rec-overlay';
+            form.setAttribute('role', 'dialog');
+            form.setAttribute('aria-modal', 'true');
+            form.setAttribute('aria-labelledby', 'recTitulo');
+            form.innerHTML = `
+                <div class="rec-box">
+                    <span class="rec-icon" aria-hidden="true"><i class="fas fa-shield-halved"></i></span>
+                    <h3 id="recTitulo">Recuperar meu acesso</h3>
+                    <p class="rec-sub">Responda às perguntas de segurança que você cadastrou.</p>
+                    ${perguntas.map(p => `
+                        <label class="rec-campo">
+                            <span>${escapeHtml(p)}</span>
+                            <input type="text" required autocomplete="off" spellcheck="false">
+                        </label>`).join('')}
+                    <p class="rec-erro" data-erro role="alert"></p>
+                    <div class="rec-acoes">
+                        <button type="submit" class="action-primary">
+                            <i class="fas fa-check-circle" aria-hidden="true"></i> Confirmar respostas
+                        </button>
+                        <button type="button" class="action-secondary" data-fechar>Cancelar</button>
+                    </div>
+                </div>`;
+
+            const confirmar = form.querySelector('[type="submit"]');
+            const cancelar = form.querySelector('[data-fechar]');
+            const erro = form.querySelector('[data-erro]');
+            const campos = [...form.querySelectorAll('input')];
+            let enviando = false;
+
+            cancelar.onclick = () => form.remove();
+            form.onkeydown = (e) => {
+                if (e.key === 'Escape' && !enviando) form.remove();
+            };
+
             form.onsubmit = async (e) => {
                 e.preventDefault();
+                if (enviando) return; // Enter repetido ou clique duplo
+                enviando = true;
+                erro.textContent = '';
+                const liberar = this._ocupar(confirmar, 'Confirmando...');
+                cancelar.disabled = true;
+                campos.forEach(i => i.readOnly = true);
+
                 try {
                     const r = await fetch('/api/auth/2fa/reset/recuperar', {
                         method: 'POST',
                         headers: { 'Authorization': `Bearer ${this.token}`, 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ respostas: [...form.querySelectorAll('input')].map(i => i.value) })
+                        body: JSON.stringify({ respostas: campos.map(i => i.value) })
                     });
                     const d = await r.json();
-                    if (!d.success) throw new Error(d.error);
+                    if (!d.success) throw new Error(d.error || 'Não foi possível confirmar as respostas.');
+
                     // mensagem na própria página: alert() trava o WebView
-                    form.firstElementChild.innerHTML = '<p>Autenticador redefinido. Entre de novo para configurar o novo.</p><a href="/" class="action-primary" style="display:block;text-align:center">Fazer login</a>';
+                    form.firstElementChild.innerHTML = `
+                        <span class="rec-icon is-ok" aria-hidden="true"><i class="fas fa-check"></i></span>
+                        <h3 id="recTitulo">Autenticador redefinido</h3>
+                        <p class="rec-sub">Entre de novo para configurar o novo autenticador.</p>
+                        <a href="${urlLogin()}" class="action-primary">
+                            <i class="fas fa-right-to-bracket" aria-hidden="true"></i> Fazer login
+                        </a>`;
+                    const link = form.querySelector('a');
+                    link.onclick = () => limparSessao2fa();
+                    link.focus();
                 } catch (err) {
-                    form.querySelector('[data-erro]').textContent = err.message;
+                    // só destrava quando deu erro; no sucesso a tela é trocada
+                    enviando = false;
+                    liberar();
+                    cancelar.disabled = false;
+                    campos.forEach(i => i.readOnly = false);
+                    erro.textContent = mensagemErro(err, 'Erro de conexão. Tente novamente.');
                 }
             };
+
             document.body.appendChild(form);
+            campos[0]?.focus();
         }
 
         async contactAdmin() {
