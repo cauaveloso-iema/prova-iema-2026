@@ -1068,13 +1068,9 @@
             this.verificando = true;
 
             try {
-                let endpoint = '/api/auth/login';
-                if (type === 'qr') {
-                    const status = await this.get2FAStatus();
-                    endpoint = status.twoFactorEnabled ? '/api/auth/login' : '/api/auth/2fa/verify-totp';
-                }
-
-                const response = await fetch(endpoint, {
+                // /api/auth/login aceita o token temporário no corpo, valida SMS,
+                // aplicativo (inclusive a 1ª ativação) e backup, e devolve o token final
+                const response = await fetch('/api/auth/login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ token: this.token, twoFactorCode: code })
@@ -1106,6 +1102,8 @@
                 }
 
                 limparSessao2fa();
+                // Primeira ativação: os códigos de backup só aparecem agora
+                if (data.backupCodes?.length) await this.mostrarCodigosNovos(data.backupCodes);
                 await this.oferecerCadastroBiometria(data.token, data.user?.role);
             } catch (error) {
                 this.showAlert(mensagemErro(error, 'Erro de conexão. Tente novamente.'), 'error');
@@ -1114,6 +1112,25 @@
                 this.verificando = false;
                 inputEl?.select();
             }
+        }
+
+        // Mostra os códigos recém-gerados e espera a confirmação do usuário
+        mostrarCodigosNovos(codigos) {
+            this.backupCodes = codigos;
+            this.renderBackupCodes();
+            const painel = $('backupCodesPanel');
+            if (!painel) return Promise.resolve();
+            ['stepMethods', 'stepVerify'].forEach(id => $(id)?.classList.add('hidden'));
+
+            return new Promise(resolve => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'action-secondary';
+                btn.textContent = 'Já guardei os códigos, continuar';
+                btn.addEventListener('click', () => { btn.remove(); resolve(); });
+                painel.appendChild(btn);
+                painel.scrollIntoView({ behavior: 'smooth' });
+            });
         }
 
         // =================================================================
