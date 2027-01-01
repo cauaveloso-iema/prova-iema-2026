@@ -120,7 +120,7 @@ function renderizarNotificacoesMobile(notificacoes) {
                         margin-bottom: 4px;
                         font-size: 0.9rem;
                         color: ${!notif.lida ? '#1e40af' : '#1f2937'};
-                    ">${notif.titulo}</div>
+                    ">${String(notif.titulo).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}</div>
                     <div style="
                         font-size: 0.8rem;
                         color: #6b7280;
@@ -130,7 +130,7 @@ function renderizarNotificacoesMobile(notificacoes) {
                         -webkit-line-clamp: 2;
                         -webkit-box-orient: vertical;
                         overflow: hidden;
-                    ">${notif.mensagem}</div>
+                    ">${String(notif.mensagem).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}</div>
                     <div style="
                         font-size: 0.7rem;
                         color: #9ca3af;

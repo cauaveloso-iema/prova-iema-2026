@@ -137,13 +137,13 @@ function renderizarNotificacoes(notificacoes) {
                         margin-bottom: 3px;
                         font-size: 0.9rem;
                         color: #1f2937;
-                    ">${notif.titulo}</div>
+                    ">${String(notif.titulo).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}</div>
                     <div class="notificacao-mensagem" style="
                         font-size: 0.8rem;
                         color: #6b7280;
                         margin-bottom: 4px;
                         line-height: 1.4;
-                    ">${notif.mensagem}</div>
+                    ">${String(notif.mensagem).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}</div>
                     <div class="notificacao-tempo" style="
                         font-size: 0.65rem;
                         color: #9ca3af;

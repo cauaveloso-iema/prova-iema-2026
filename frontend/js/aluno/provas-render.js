@@ -585,7 +585,7 @@ function atualizarListaProvas(elementId, provas, tipo) {
                             <strong>Duração</strong>
                         </div>
                         <div style="font-size: 0.9rem; color: #374151;">
-                            ${prova.duracaoMinutos || 30} minutos
+                            ${tempoLegivel(prova.duracaoMinutos || 60)}
                         </div>
                     </div>
                     

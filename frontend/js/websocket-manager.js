@@ -56,7 +56,7 @@ class WebSocketManager {
         this.isConnecting = true;
         
         try {
-            this.ws = new WebSocket(wsUrl);
+            this.ws = new WebSocket(wsUrl, ['logs', localStorage.getItem('auth_token') || 'sem-token']);
             
             this.connectionTimeout = setTimeout(() => {
                 if (this.ws && this.ws.readyState !== WebSocket.OPEN) {

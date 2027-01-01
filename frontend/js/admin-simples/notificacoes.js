@@ -84,9 +84,9 @@ window.__adminSimplesMixins['notificacoes'] = {
                         <span class="notificacao-icone" style="background: ${notif.cor || '#3498db'}20; color: ${notif.cor || '#3498db'};">
                             <i class="fas ${notif.icone || 'fa-bell'}"></i>
                         </span>
-                        ${notif.titulo || 'Notificação'}
+                        ${String(notif.titulo || 'Notificação').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}
                     </div>
-                    <div class="notificacao-mensagem">${notif.mensagem || ''}</div>
+                    <div class="notificacao-mensagem">${String(notif.mensagem || '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}</div>
                     <div class="notificacao-tempo">
                         <i class="far fa-clock"></i> ${tempoTexto}
                     </div>

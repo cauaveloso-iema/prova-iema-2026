@@ -37,6 +37,16 @@
         return data;
     }
 
+    // só esconde o botão; quem protege os dados é o servidor
+    function ehSuperAdmin() {
+        try {
+            const parte = localStorage.getItem('auth_token').split('.')[1];
+            return JSON.parse(atob(parte.replace(/-/g, '+').replace(/_/g, '/'))).role === 'super_admin';
+        } catch (e) {
+            return false;
+        }
+    }
+
     // =====================================================================
     // RENDERIZAÇÃO PRINCIPAL
     // =====================================================================
@@ -55,6 +65,9 @@
                         </div>
                     </div>
                     <div class="bd-header-actions">
+                        ${ehSuperAdmin() ? `<button class="bd-btn bd-btn-secondary" onclick="Auditoria.abrir()">
+                            <i class="fas fa-clipboard-list"></i> Auditoria
+                        </button>` : ''}
                         <button class="bd-btn bd-btn-secondary" onclick="BancoDados.abrirModalGerenciarModulos()">
                             <i class="fas fa-cubes"></i> Módulos
                         </button>

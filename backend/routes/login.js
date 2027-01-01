@@ -487,7 +487,7 @@ router.post('/auth/login', limiterLogin, async (req, res) => {
           // 1. Código SMS temporário (campo novo twoFactorSecretSms tem prioridade;
           //    twoFactorTempSecret mantido para compatibilidade com usuários existentes)
           const smsCodigo = user.twoFactorSecretSms || user.twoFactorTempSecret;
-          if (smsCodigo && safeCompare(smsCodigo, twoFactorCode)) {
+          if (smsCodigo && /^\d{6}$/.test(smsCodigo) && safeCompare(smsCodigo, twoFactorCode)) {
             isValid = true;
             motivo = 'SMS';
             user.twoFactorTempSecret = null;
@@ -500,7 +500,7 @@ router.post('/auth/login', limiterLogin, async (req, res) => {
           if (!isValid && (user.twoFactorSecret || user.twoFactorTempSecret)) {
             try {
               // Tenta TOTP contra o secret temporário (quando ativando)
-              if (user.twoFactorTempSecret && user.twoFactorTempSecret.length > 6) {
+              if (!user.twoFactorEnabled && user.twoFactorTempSecret && user.twoFactorTempSecret.length > 6) {
                 // Só tenta TOTP se o temp secret parece base32 (não código SMS de 6 dígitos)
                 const verified = speakeasy.totp.verify({
                   secret: user.twoFactorTempSecret,
@@ -583,6 +583,7 @@ router.post('/auth/login', limiterLogin, async (req, res) => {
 
           const jwtExpiracao = await obterJwtExpiracao();
 
+          req.usuarioAuditoria = user;
           ConexaoLog.registrar(user._id, 'login'); // sem await: não atrasa o login
           const authToken = jwt.sign(
             {
@@ -773,6 +774,7 @@ router.post('/auth/login', limiterLogin, async (req, res) => {
     // ===== USUÁRIOS SEM 2FA =====
     logger.info(`✅ Login bem-sucedido para usuário ${user.email} (${user.role})`);
 
+    req.usuarioAuditoria = user;
     ConexaoLog.registrar(user._id, 'login'); // sem await: não atrasa o login
     const authToken = jwt.sign(
       {
@@ -1073,10 +1075,15 @@ router.post('/auth/2fa/resend', limiterResend, authenticateTokenLocal, async (re
 // ============================================================================
 router.post('/auth/2fa/generate-qr', authenticateTokenLocal, async (req, res) => {
   try {
-    const user = await User.findById(req.userId).select('+twoFactorTempSecret +email');
+    const user = await User.findById(req.userId).select('+twoFactorTempSecret +twoFactorEnabled +email');
 
     if (!user) {
       return res.status(404).json({ success: false, error: 'Usuário não encontrado' });
+    }
+
+    // Com 2FA já ativo, só a senha não basta para trocar o segredo
+    if (req.tokenTemp && user.twoFactorEnabled) {
+      return res.status(403).json({ success: false, error: 'O 2FA já está ativo. Use seu código atual ou um código de backup.' });
     }
 
     const generated = speakeasy.generateSecret({
@@ -1204,6 +1211,7 @@ router.post('/auth/2fa/validate-totp', authenticateTokenLocal, async (req, res) 
 
     const jwtExpiracao = await obterJwtExpiracao();
 
+    req.usuarioAuditoria = user;
     ConexaoLog.registrar(user._id, 'login'); // sem await: não atrasa o login
     const authToken = jwt.sign(
       {
@@ -2061,6 +2069,7 @@ router.post('/login-social/:provider', limiterLogin, async (req, res) => {
     // ============================================================
     const jwtExpiracao = await obterJwtExpiracao();
 
+    req.usuarioAuditoria = user;
     ConexaoLog.registrar(user._id, 'login'); // sem await: não atrasa o login
     const authToken = jwt.sign(
       {

@@ -3663,7 +3663,30 @@
     },
 
     // ============ SALVAR CONFIGURAÇÕES ============
+    // Mostra o ícone girando enquanto a requisição está em andamento
     async salvarConfiguracoes() {
+        if (this._salvandoConfig) return; // evita clique duplo
+        this._salvandoConfig = true;
+        const botoes = [...document.querySelectorAll('[onclick="admin.salvarConfiguracoes()"]')];
+        const originais = botoes.map(b => b.innerHTML);
+        botoes.forEach(b => {
+            b.disabled = true;
+            b.setAttribute('aria-busy', 'true');
+            b.innerHTML = '<i class="fas fa-spinner fa-spin"></i> <span>Salvando...</span>';
+        });
+        try {
+            await this._enviarConfiguracoes();
+        } finally {
+            botoes.forEach((b, i) => {
+                b.innerHTML = originais[i];
+                b.disabled = false;
+                b.removeAttribute('aria-busy');
+            });
+            this._salvandoConfig = false;
+        }
+    },
+
+    async _enviarConfiguracoes() {
         try {
             if (!this.configCarregada) {
                 this.mostrarStatus('❌ As configurações não foram carregadas. Atualize a página antes de salvar.', 'error');

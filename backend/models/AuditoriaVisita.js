@@ -31,4 +31,6 @@ const AuditoriaVisitaSchema = new mongoose.Schema({
   
 }, { timestamps: true });
 
+AuditoriaVisitaSchema.index({ createdAt: 1 }, { expireAfterSeconds: 180 * 24 * 60 * 60 });
+
 module.exports = mongoose.model('AuditoriaVisita', AuditoriaVisitaSchema);

@@ -886,6 +886,9 @@ router.get('/:id/realizar', authenticateToken, async (req, res) => {
     const bloqueioFace = await checarFaceValidada(req, alunoId, provaId);
     if (bloqueioFace) return res.status(bloqueioFace.status).json(bloqueioFace.body);
 
+    const foraDoHorario = req.userRole === 'aluno' && bloqueioDeHorario(prova);
+    if (foraDoHorario) return res.status(400).json({ success: false, error: foraDoHorario });
+
     const provaRealizada = await ProvaRealizada.findOne({ provaId, alunoId });
     if (provaRealizada) return res.status(400).json({ success: false, error: 'Você já realizou esta prova' });
 
@@ -1365,6 +1368,34 @@ router.get('/:provaId/resultados', authenticateToken, async (req, res) => {
   }
 });
 
+// Mesma regra de horário do /:id/acesso. Devolve o motivo do bloqueio, ou null se liberada.
+function bloqueioDeHorario(prova) {
+  if (!prova.publicada) return 'Esta prova ainda não foi publicada pelo professor.';
+  const agora = new Date();
+  if (prova.dataLimite) {
+    const fim = new Date(prova.dataLimite);
+    fim.setHours(23, 59, 59, 999);
+    if (agora > fim) return 'O prazo desta prova terminou.';
+  }
+  if (prova.horarioInicio && prova.horarioTermino) {
+    const hoje = getPartesDataBR(agora).str;
+    if (agora < new Date(`${hoje}T${prova.horarioInicio}:00.000-03:00`)) return `A prova só estará disponível a partir das ${prova.horarioInicio}`;
+    if (agora > new Date(`${hoje}T${prova.horarioTermino}:00.000-03:00`)) return `O horário para esta prova terminou às ${prova.horarioTermino}`;
+  }
+  return null;
+}
+
+// Aluno lê as questões durante a prova, ou depois que já a entregou (revisão)
+async function questoesLiberadasParaAluno(req, prova) {
+  const provaId = prova._id;
+  const alunoId = req.userId;
+  const entregue = (ProvaRealizada && await ProvaRealizada.findOne({ provaId, alunoId }))
+    || (Resultado && await Resultado.findOne({ provaId, userId: alunoId }));
+  if (entregue) return true;
+  if (bloqueioDeHorario(prova)) return false;
+  return !await checarFaceValidada(req, alunoId, provaId);
+}
+
 // ============================================================================
 // GET /:id - Detalhes completos — CORRIGIDO
 // ============================================================================
@@ -1457,7 +1488,10 @@ router.get('/:id', authenticateToken, async (req, res) => {
       if (!turma || !turma.alunos.includes(userId)) {
         return res.status(403).json({ success: false, error: 'Você não está matriculado na turma desta prova' });
       }
-      const questoes = mapearQuestoes(false);
+      // fora do horário vão só os dados da prova (a tela usa os horários)
+      const liberada = await questoesLiberadasParaAluno(req, prova);
+      const questoes = liberada ? mapearQuestoes(false) : [];
+      if (!liberada) delete dadosProva.conteudo;
       return res.json({
         success: true,
         prova: dadosProva,

@@ -790,8 +790,8 @@ function renderizarNotificacoes(notificacoes) {
                         ${notif.icone || '📋'}
                     </div>
                     <div class="notificacao-conteudo">
-                        <div class="notificacao-titulo">${notif.titulo}</div>
-                        <div class="notificacao-mensagem">${notif.mensagem}</div>
+                        <div class="notificacao-titulo">${String(notif.titulo).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}</div>
+                        <div class="notificacao-mensagem">${String(notif.mensagem).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';')}</div>
                         <div class="notificacao-tempo">
                             <i class="far fa-clock"></i> ${tempoTexto}
                         </div>

@@ -557,11 +557,12 @@ router.post('/autenticar/concluir', autenticar2FA, async (req, res) => {
         const userEmail = userDoc?.email || req.twoFA.email || '';
 
         const novoToken = jwt.sign(
-            { id: String(userId), nome: userNome, email: userEmail, role: userRole },
+            { id: String(userId), nome: userNome, email: userEmail, role: userRole, tokenVersion: userDoc?.tokenVersion || 0 },
             JWT_SECRET,
             { expiresIn: TOKEN_FINAL_TTL }
         );
 
+        req.usuarioAuditoria = { _id: userId, nome: userNome, role: userRole };
         logger.info(`✅ [BIOMETRIA] Login por passkey — ${userNome} (${userRole})`);
 
         res.json({
@@ -626,11 +627,12 @@ router.post('/autenticar/nativo', autenticar2FA, async (req, res) => {
         await cred.save();
 
         const novoToken = jwt.sign(
-            { id: userId, nome, email, role },
+            { id: userId, nome, email, role, tokenVersion: userDoc?.tokenVersion || 0 },
             JWT_SECRET,
             { expiresIn: TOKEN_FINAL_TTL }
         );
 
+        req.usuarioAuditoria = { _id: userId, nome, role };
         logger.info(`✅ [BIOMETRIA] Login por biometria do app — ${nome} (${role})`);
 
         res.json({

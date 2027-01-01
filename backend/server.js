@@ -274,6 +274,8 @@ app.use(session({
 // MODO MANUTENÇÃO (precisa ficar ANTES de todas as rotas)
 // ============================================================================
 const { manutencaoMiddleware, TTL_MANUTENCAO_MS } = require('./services/manutencao-service');
+app.use(require('./middleware/registrar-auditoria')); // quem fez o quê
+app.use(require('./middleware/bloquearTokenTemporario')); // 2FA incompleto não acessa o sistema
 app.use(manutencaoMiddleware);
 
 // ============================================================================
@@ -305,11 +307,11 @@ const uploadMiddleware = multer({
     headerPairs: 2000
   },
   fileFilter: (req, file, cb) => {
-    const allowedTypes = /jpeg|jpg|png|gif|pdf|doc|docx|txt/;
+    // decide pela extensão: o tipo (mimetype) é informado pelo navegador e pode ser falso
+    const permitidas = ['.jpg', '.jpeg', '.png', '.gif', '.pdf', '.doc', '.docx', '.txt'];
     const ext = path.extname(file.originalname).toLowerCase();
-    const mimetype = allowedTypes.test(file.mimetype);
 
-    if (mimetype || allowedTypes.test(ext)) {
+    if (permitidas.includes(ext)) {
       return cb(null, true);
     }
     cb(new Error('Tipo de arquivo não permitido'));
@@ -1306,6 +1308,8 @@ app.use('/api/atraso-professor', atrasoProfessorRoutes);
 
 // ── Rotas LGPD e Administração do Banco de Dados ──
 app.use('/api/lgpd', require('./routes/lgpd'));
+require('./services/indices-expiracao'); // cria os índices que apagam dados antigos
+app.use('/api/admin/auditoria', require('./routes/auditoria'));
 app.use('/api/admin/banco-dados', require('./routes/admin-banco-dados'));
 
 // ── Rotas de Aluno, Professor, Biblioteca e Secretaria ──
@@ -3127,7 +3131,16 @@ app.use(express.static(path.join(__dirname, '..', 'frontend')));
 // Documentos de inscritos e jurados do módulo de eventos exigem link assinado
 app.use('/uploads', require('./eventos/services/arquivos').protegerUploads);
 app.use('/uploads', require('./eventos/services/arquivos-banco').servir); // anexos de eventos no banco
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// arquivos perigosos já enviados antes: baixam em vez de abrir no navegador
+app.use('/uploads', express.static(path.join(__dirname, 'uploads'), {
+  setHeaders: (res, arquivo) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (!/\.(jpe?g|png|gif|webp|pdf|mp3|mp4|webm)$/i.test(arquivo)) {
+      res.setHeader('Content-Disposition', 'attachment');
+      res.setHeader('Content-Type', 'application/octet-stream');
+    }
+  }
+}));
 
 // ============================================================================
 // CATCH-ALL

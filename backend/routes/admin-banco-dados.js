@@ -42,6 +42,12 @@ const authenticateAdmin = (req, res, next) => {
 
 router.use(authenticateAdmin);
 
+// A auditoria não pode ser lida nem apagada por aqui: só pela tela própria, do super_admin
+const RESERVADAS = ['auditorias', 'solicitacoes_lgpd'];
+router.param('nome', (req, res, next, nome) => RESERVADAS.includes(nome)
+    ? res.status(403).json({ success: false, error: 'Coleção protegida. Use a tela de Auditoria.' })
+    : next());
+
 // ============================================================================
 // MODELOS DO MONGOOSE
 // ============================================================================
@@ -258,7 +264,7 @@ router.get('/modulos', async (req, res) => {
 
         for (const nomeCol of nomesReais) {
             // ignora coleções internas do próprio sistema de admin
-            if (['modulometas', 'colecaometas'].includes(nomeCol.toLowerCase())) continue;
+            if (['modulometas', 'colecaometas', ...RESERVADAS].includes(nomeCol.toLowerCase())) continue;
 
             const meta = metasMap.get(nomeCol);
             const count = contagens.get(nomeCol);

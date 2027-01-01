@@ -11,7 +11,7 @@ const schema = new mongoose.Schema({
 
 schema.index({ userId: 1, data: -1 });
 // O próprio MongoDB apaga os registros depois deste prazo
-const DIAS_RETENCAO = 90;
+const DIAS_RETENCAO = 180; // mesmo prazo da política de privacidade
 // índice decrescente: não conflita com o índice { data: 1 } da versão anterior
 schema.index({ data: -1 }, { expireAfterSeconds: DIAS_RETENCAO * 24 * 60 * 60 });
 

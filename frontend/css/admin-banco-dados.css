@@ -1289,3 +1289,26 @@
     .bd-modal-footer { flex-direction: column; }
     .bd-modal-footer .bd-btn { width: 100%; justify-content: center; }
 }
+/* ============ AUDITORIA ============ */
+.aud-topo, .aud-botoes, .aud-filtros, .aud-paginas { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.aud-topo { justify-content: space-between; margin-bottom: 16px; }
+.aud-topo h3 { margin: 0; }
+.aud-topo p { margin: 4px 0 0; opacity: .75; }
+.aud .bd-btn { border: 1px solid #cbd5e1; background: #fff; color: #1e293b; }
+.aud .bd-btn[type="submit"], .aud [data-aud="responder"] { background: #1e40af; border-color: #1e40af; color: #fff; }
+.aud .bd-btn:disabled { opacity: .45; cursor: default; }
+.aud-filtros { align-items: flex-end; margin-bottom: 16px; }
+.aud-filtros[hidden] { display: none; }
+.aud-filtros label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; }
+.aud-filtros input, .aud-filtros select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; }
+.aud-rolagem { overflow-x: auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; color: #1e293b; }
+.aud table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.aud th, .aud td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+.aud td small { display: block; color: #64748b; }
+.aud td:nth-child(5) { word-break: break-all; min-width: 220px; }
+.aud-excluiu, .aud-falha_login, .aud-negado { color: #b91c1c; font-weight: 600; }
+.aud-paginas { justify-content: center; margin-top: 14px; }
+.aud-pedido { background: #fff; color: #1e293b; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+.aud-pedido strong { margin-right: 10px; }
+.aud-detalhes { white-space: pre-wrap; }
+.aud-aviso { padding: 32px; text-align: center; }

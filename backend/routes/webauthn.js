@@ -275,6 +275,7 @@ router.post('/auth/webauthn/authenticate-verify', authenticateToken, async (req,
     };
     const redirectTo = user.forcePasswordChange ? '/trocar-senha.html' : (redirectMap[user.role] || '/login.html');
 
+    req.usuarioAuditoria = user;
     res.cookie('auth_token', authToken, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' });
 
     res.json({

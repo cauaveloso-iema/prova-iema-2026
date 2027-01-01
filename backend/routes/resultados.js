@@ -4,19 +4,38 @@ const router = express.Router();
 const mongoose = require('mongoose');
 const Resultado = require('../models/Resultado');
 const Prova = require('../models/Prova');
+require('../models/Turma');
 
 // Middleware simples
-const verificarProfessor = async (req, res, next) => {
+// Só admin ou professor; o professor só acessa o que é das próprias provas/turmas
+const exigirPerfil = require('../middleware/exigirEquipe');
+
+const somenteDono = async (req, res, next) => {
+    if (req.userRole !== 'professor') return next();
     try {
-        const token = req.headers.authorization;
-        if (!token) {
-            return res.status(401).json({ success: false, error: 'Token não fornecido' });
+        const { provaId, resultadoId, turmaId } = req.params;
+        const meu = id => String(id) === String(req.userId);
+        let permitido = true;
+        if (turmaId) {
+            const turma = await mongoose.model('Turma').findById(turmaId).select('professorId');
+            permitido = !!turma && meu(turma.professorId);
+        } else if (provaId || resultadoId) {
+            const idProva = provaId || (await Resultado.findById(resultadoId).select('provaId'))?.provaId;
+            const prova = idProva && await Prova.findById(idProva).select('userId');
+            permitido = !!prova && meu(prova.userId);
+        } else {
+            const provas = await Prova.find({ userId: req.userId }).select('_id');
+            req.filtroResultados = { provaId: { $in: provas.map(p => p._id) } };
         }
+        if (!permitido) return res.status(403).json({ success: false, error: 'Acesso negado a este resultado' });
         next();
     } catch (error) {
-        res.status(401).json({ success: false, error: 'Token inválido' });
+        console.error('Erro ao conferir permissão:', error.message);
+        res.status(500).json({ success: false, error: 'Erro ao conferir permissão' });
     }
 };
+
+const verificarProfessor = [exigirPerfil('professor', 'admin', 'super_admin'), somenteDono];
 
 // ============================================
 // HELPERS
@@ -80,7 +99,7 @@ function recalcularNotaFinal(resultado, prova) {
 // ============================================
 router.get('/professor', verificarProfessor, async (req, res) => {
     try {
-        const resultados = await Resultado.find()
+        const resultados = await Resultado.find(req.filtroResultados || {})
             .populate('userId', 'nome email')
             .populate('provaId', 'titulo conteudo')
             .populate('turmaId', 'nome')

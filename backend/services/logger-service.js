@@ -1,6 +1,22 @@
 // backend/services/logger-service.js
 const WebSocket = require('ws');
 const os = require('os');
+const jwt = require('jsonwebtoken');
+
+// Só super_admin com sessão válida vê os logs. O token vem no subprotocolo, fora da URL.
+async function autorizado(req) {
+    try {
+        const [marca, token] = String(req.headers['sec-websocket-protocol'] || '').split(',').map(p => p.trim());
+        if (marca !== 'logs' || !token) return false;
+        const d = jwt.verify(token, process.env.JWT_SECRET);
+        if (d.temp || d.impersonadoPor || !d.id) return false;
+        const u = await require('../models/User').findById(d.id).select('role ativo tokenVersion').lean();
+        return !!u && u.ativo !== false && u.role === 'super_admin'
+            && (u.tokenVersion || 0) === (d.tokenVersion || 0);
+    } catch (_) {
+        return false;
+    }
+}
 
 class LoggerService {
     constructor(server) {
@@ -8,6 +24,9 @@ class LoggerService {
             server,
             perMessageDeflate: false,
             clientTracking: true,
+            maxPayload: 16 * 1024,
+            handleProtocols: () => 'logs',
+            verifyClient: ({ req }, done) => autorizado(req).then(ok => done(ok, 401)),
         });
         
         this.clients = new Map(); // Mudar para Map para rastrear clientes
@@ -312,12 +331,7 @@ class LoggerService {
                 this.sendFullBuffer(ws, ws.clientId);
                 resultado = '📦 Reenviando histórico...';
             } else {
-                try {
-                    const result = eval(command);
-                    resultado = `📝 Resultado: ${result}`;
-                } catch {
-                    resultado = `❌ Comando não reconhecido: "${command}"`;
-                }
+                resultado = `❌ Comando não reconhecido: "${command}"`;
             }
             
             if (resultado) {

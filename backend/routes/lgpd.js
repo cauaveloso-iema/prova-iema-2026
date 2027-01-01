@@ -6,7 +6,12 @@ const jwt = require('jsonwebtoken');
 const TermoVisita = require('../models/TermoVisita');
 const ConsentimentoLGPD = require('../models/ConsentimentoLGPD');
 const AuditoriaVisita = require('../models/AuditoriaVisita');
-const { hash } = require('../utils/crypto-utils');
+const SolicitacaoLGPD = require('../models/SolicitacaoLGPD');
+const { hash, encrypt } = require('../utils/crypto-utils');
+const rateLimit = require('express-rate-limit');
+// Rotas abertas ao público: limita os envios por IP
+const limitePedidos = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, message: { success: false, error: 'Muitos pedidos. Tente mais tarde.' } });
+const curto = (v, n = 200) => String(v || '').slice(0, n);
 // Consulta e revogação agora passam pela escola: antes bastava saber o CPF de alguém
 const { authenticateToken, podeEditar } = require('../inscricoes/middlewares/auth-inscricoes');
 
@@ -126,7 +131,7 @@ router.post('/solicitar-acesso', authenticateToken, podeEditar, async (req, res)
 // ============================================
 // 2. DIREITO DE RETIFICAÇÃO (Art. 18, III)
 // ============================================
-router.post('/solicitar-correcao', async (req, res) => {
+router.post('/solicitar-correcao', limitePedidos, async (req, res) => {
   try {
     const { cpf, email, campo, valorAtual, valorCorreto, motivo } = req.body;
     
@@ -137,19 +142,13 @@ router.post('/solicitar-correcao', async (req, res) => {
       });
     }
     
-    try {
-      await AuditoriaVisita.create({
-        usuarioId: null,
-        usuarioNome: 'TITULAR-CORRECAO',
-        usuarioRole: 'titular',
-        acao: 'editou',
-        dadosAcessados: [campo],
-        ip: req.ip,
-        userAgent: req.headers['user-agent'],
-        sucesso: true,
-        metadata: { campo, valorAtual, valorCorreto, motivo }
-      });
-    } catch (e) {}
+    // Se não conseguir salvar, o titular recebe erro (antes o pedido se perdia)
+    await SolicitacaoLGPD.create({
+      tipo: 'correcao',
+      cpf: encrypt(curto(cpf, 20).replace(/\D/g, '')),
+      email: curto(email),
+      detalhes: encrypt(`Campo: ${curto(campo)}\nAtual: ${curto(valorAtual)}\nCorreto: ${curto(valorCorreto)}\nMotivo: ${curto(motivo, 500)}`)
+    });
     
     res.json({
       success: true,
@@ -166,7 +165,7 @@ router.post('/solicitar-correcao', async (req, res) => {
 // ============================================
 // 3. DIREITO DE ELIMINAÇÃO (Art. 18, VI)
 // ============================================
-router.post('/solicitar-exclusao', async (req, res) => {
+router.post('/solicitar-exclusao', limitePedidos, async (req, res) => {
   try {
     const { cpf, email, motivo } = req.body;
     
@@ -174,19 +173,12 @@ router.post('/solicitar-exclusao', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Informe CPF ou email' });
     }
     
-    try {
-      await AuditoriaVisita.create({
-        usuarioId: null,
-        usuarioNome: 'TITULAR-EXCLUSAO',
-        usuarioRole: 'titular',
-        acao: 'excluiu',
-        dadosAcessados: ['todos_dados_pessoais'],
-        ip: req.ip,
-        userAgent: req.headers['user-agent'],
-        sucesso: true,
-        metadata: { motivo: motivo || 'Não informado' }
-      });
-    } catch (e) {}
+    await SolicitacaoLGPD.create({
+      tipo: 'exclusao',
+      cpf: encrypt(curto(cpf, 20).replace(/\D/g, '')),
+      email: curto(email),
+      detalhes: encrypt(`Motivo: ${curto(motivo, 500) || 'Não informado'}`)
+    });
     
     res.json({
       success: true,
