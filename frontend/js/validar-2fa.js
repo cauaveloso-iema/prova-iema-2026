@@ -1141,6 +1141,13 @@
                     headers: { 'Authorization': `Bearer ${this.token}` }
                 });
                 const data = await response.json();
+                // 2FA já ativo: não há QR novo, é só digitar o código do aplicativo
+                if (response.status === 403) {
+                    qrDisplay.innerHTML = '<i class="fas fa-mobile-alt" style="font-size:40px;color:#1e40af"></i><p>Seu autenticador já está configurado.</p>';
+                    const dica = qrDisplay.parentElement.querySelector('[data-dica-qr]');
+                    if (dica) dica.textContent = 'Digite o código que aparece no aplicativo.';
+                    return;
+                }
                 if (!data.success) throw new Error(data.error || 'Erro ao gerar QR Code');
 
                 this.qrData = data;
@@ -1284,12 +1291,12 @@
                 </div>`;
         }
 
-        downloadBackupCodes() {
+        async downloadBackupCodes() {
             if (this.backupCodes.length === 0) {
                 this.showAlert('Nenhum código disponível.', 'error');
                 return;
             }
-            if (!window.confirm('Baixar os códigos de backup? Guarde o arquivo em local seguro.')) return;
+            if (!await window.confirm('Baixar os códigos de backup? Guarde o arquivo em local seguro.')) return;
 
             const content = [
                 '='.repeat(50),
@@ -1338,8 +1345,8 @@
                     });
                     const d = await r.json();
                     if (!d.success) throw new Error(d.error);
-                    alert('Autenticador redefinido. Entre de novo para configurar o novo.');
-                    window.location.href = '/';
+                    // mensagem na própria página: alert() trava o WebView
+                    form.firstElementChild.innerHTML = '<p>Autenticador redefinido. Entre de novo para configurar o novo.</p><a href="/" class="action-primary" style="display:block;text-align:center">Fazer login</a>';
                 } catch (err) {
                     form.querySelector('[data-erro]').textContent = err.message;
                 }

@@ -142,7 +142,7 @@
                     <form id="qrForm" class="verify-form hidden" novalidate>
                         <div class="qr-container">
                             <div id="qrCodeDisplay"><i class="fas fa-qrcode"></i></div>
-                            <p class="qr-hint">
+                            <p class="qr-hint" data-dica-qr>
                                 Escaneie com o Google Authenticator ou o Microsoft Authenticator.
                             </p>
                             <button type="button" class="secret-box" id="secretKeyDisplay"
@@ -156,7 +156,7 @@
                         </button>
                     </form>
 
-                    <button type="button" id="perdiAcessoBtn" class="qr-retry">Perdi o acesso ao autenticador</button>
+                    <button type="button" id="perdiAcessoBtn" style="display:block;margin:16px auto 0;padding:8px;background:none;border:0;color:#2563eb;font:inherit;text-decoration:underline;cursor:pointer">Perdi o acesso ao autenticador</button>
 
                     <!-- CÓDIGO DE BACKUP -->
                     <form id="backupForm" class="verify-form hidden" novalidate>
@@ -199,6 +199,7 @@
     </main>
 
     <!-- Scripts externos -->
+    <script src="js/dialog-helper.js"></script>
     <script src="js/validar-2fa.js"></script>
     <script src="js/vlibras-oficial.js"></script>
     <script src="js/acessibilidade.js"></script>

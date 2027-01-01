@@ -16,7 +16,7 @@
                 position: fixed;
                 inset: 0;
                 background: rgba(0,0,0,0.6);
-                z-index: 99999;
+                z-index: 2147483647;
                 display: flex;
                 align-items: center;
                 justify-content: center;
@@ -100,6 +100,18 @@
         // Quem usa `if (confirm(...))` sem await vai receber uma Promise
         // (truthy) e pode ter comportamento estranho — mas NÃO trava.
         return promise;
+    };
+
+    // alert() também trava o WebView: vira uma janela da própria página
+    window.alert = function(mensagem) {
+        const modal = document.createElement('div');
+        modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:20px';
+        modal.innerHTML = '<div role="alertdialog" aria-modal="true" style="background:#fff;border-radius:12px;padding:24px;max-width:360px;width:100%;max-height:100%;overflow:auto;text-align:center">'
+            + '<p style="margin:0 0 20px;color:#374151;font-size:15px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere"></p>'
+            + '<button type="button" style="width:100%;padding:12px;border:none;border-radius:8px;background:#1e40af;color:#fff;font-weight:600;font-size:14px">OK</button></div>';
+        modal.querySelector('p').textContent = String(mensagem);
+        modal.querySelector('button').onclick = () => modal.remove();
+        document.body.appendChild(modal);
     };
 
     // Animação

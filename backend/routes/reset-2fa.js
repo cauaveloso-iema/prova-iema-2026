@@ -49,7 +49,9 @@ router.post('/solicitar', limite, tratar(async (req, res) => {
     const rec = u.role === 'super_admin' ? await Recuperacao.findOne({ userId: u._id }).lean() : null;
     res.json({
         success: true,
-        message: 'Pedido enviado. Procure o super admin para confirmar sua identidade.',
+        message: u.role !== 'super_admin' ? 'Pedido enviado. Procure o super admin para confirmar sua identidade.'
+            : rec ? 'Responda às suas perguntas de recuperação.'
+            : 'Você não cadastrou perguntas de recuperação. Use um código de backup ou peça a quem cuida do servidor.',
         perguntas: rec?.perguntas.map(p => p.pergunta)
     });
 }));
