@@ -835,6 +835,16 @@
             // Envio dos formulários
             on('smsForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('sms'); });
             on('backupForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('backup'); });
+            on('perdiAcessoBtn', 'click', async () => {
+                try {
+                    const r = await fetch('/api/auth/2fa/reset/solicitar', { method: 'POST', headers: { 'Authorization': `Bearer ${this.token}` } });
+                    const d = await r.json();
+                    this.showAlert(d.message || d.error, d.success ? 'success' : 'error');
+                    if (d.perguntas) this.perguntasRecuperacao(d.perguntas);
+                } catch (e) {
+                    this.showAlert('Erro de conexão. Tente novamente.', 'error');
+                }
+            });
             on('qrForm', 'submit', (e) => { e.preventDefault(); this.verifyCode('qr'); });
             on('resendBtn', 'click', () => this.enviarSms());
 
@@ -1304,6 +1314,37 @@
             a.click();
             window.URL.revokeObjectURL(url);
             this.showAlert('Download iniciado.', 'success');
+        }
+
+        // super admin: responde as perguntas que cadastrou
+        perguntasRecuperacao(perguntas) {
+            const form = document.createElement('form');
+            form.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(15,23,42,.7);display:flex;align-items:center;justify-content:center;padding:16px';
+            form.innerHTML = `<div style="background:#fff;color:#1e293b;border-radius:12px;padding:24px;max-width:380px;width:100%;max-height:100%;overflow:auto">
+                <h3 style="margin:0 0 12px">Recuperar meu acesso</h3>
+                ${perguntas.map(p => `<label style="display:block;margin-bottom:12px">${escapeHtml(p)}
+                    <input required autocomplete="off" style="width:100%;padding:8px;margin-top:4px"></label>`).join('')}
+                <p data-erro role="alert" style="color:#b91c1c"></p>
+                <button type="submit" class="action-primary">Confirmar respostas</button>
+                <button type="button" class="qr-retry" data-fechar>Cancelar</button></div>`;
+            form.querySelector('[data-fechar]').onclick = () => form.remove();
+            form.onsubmit = async (e) => {
+                e.preventDefault();
+                try {
+                    const r = await fetch('/api/auth/2fa/reset/recuperar', {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${this.token}`, 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ respostas: [...form.querySelectorAll('input')].map(i => i.value) })
+                    });
+                    const d = await r.json();
+                    if (!d.success) throw new Error(d.error);
+                    alert('Autenticador redefinido. Entre de novo para configurar o novo.');
+                    window.location.href = '/';
+                } catch (err) {
+                    form.querySelector('[data-erro]').textContent = err.message;
+                }
+            };
+            document.body.appendChild(form);
         }
 
         async contactAdmin() {

@@ -15,7 +15,9 @@ const PERMITIDAS = new Set([
   '/api/biometria/autenticar/iniciar',
   '/api/biometria/autenticar/concluir',
   '/api/biometria/autenticar/nativo',
-  '/api/backup/solicitar'
+  '/api/backup/solicitar',
+  '/api/auth/2fa/reset/solicitar',
+  '/api/auth/2fa/reset/recuperar'
 ]);
 
 function ler(token) {

@@ -1310,6 +1310,7 @@ app.use('/api/atraso-professor', atrasoProfessorRoutes);
 app.use('/api/lgpd', require('./routes/lgpd'));
 require('./services/indices-expiracao'); // cria os índices que apagam dados antigos
 app.use('/api/admin/auditoria', require('./routes/auditoria'));
+app.use('/api/auth/2fa/reset', require('./routes/reset-2fa'));
 app.use('/api/admin/banco-dados', require('./routes/admin-banco-dados'));
 
 // ── Rotas de Aluno, Professor, Biblioteca e Secretaria ──

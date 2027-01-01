@@ -43,7 +43,7 @@ const authenticateAdmin = (req, res, next) => {
 router.use(authenticateAdmin);
 
 // A auditoria não pode ser lida nem apagada por aqui: só pela tela própria, do super_admin
-const RESERVADAS = ['auditorias', 'solicitacoes_lgpd'];
+const RESERVADAS = ['auditorias', 'solicitacoes_lgpd', 'pedidos_reset_2fa', 'recuperacao_2fa'];
 router.param('nome', (req, res, next, nome) => RESERVADAS.includes(nome)
     ? res.status(403).json({ success: false, error: 'Coleção protegida. Use a tela de Auditoria.' })
     : next());

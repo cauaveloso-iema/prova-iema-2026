@@ -5,6 +5,7 @@ require('../models/Auditoria');
 require('../models/SolicitacaoLGPD');
 require('../models/AuditoriaVisita');
 require('../models/ConexaoLog');
+require('../models/Reset2FA');
 
 async function criarIndices() {
     for (const model of Object.values(mongoose.models)) {

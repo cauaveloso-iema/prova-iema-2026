@@ -6528,6 +6528,8 @@ window.escHtml = window.escHtml || (v => String(v ?? '').replace(/[&<>"']/g, c =
                             </div>
                         </div>
                         
+                        ${window.Usuario2FA ? window.Usuario2FA.secao(user) : ''}
+
                         <!-- FOOTER COM ID -->
                         <div style="margin-top: 20px; text-align: right; font-size: 0.7rem; color: #94a3b8;">
                             <i class="fas fa-fingerprint"></i> ID: ${user._id}

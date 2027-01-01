@@ -1196,7 +1196,11 @@
                             headers: { 'Authorization': 'Bearer ' + token }
                         });
 
-                        if (tipo === 'solicitacao_backup' || (dados && dados.solicitanteId)) {
+                        if (dados && dados.tipoSolicitacao === '2fa_reset') {
+                            document.getElementById('notificacoesDropdown')?.classList.remove('show');
+                            await window.Usuario2FA.redefinir(dados.solicitanteId, dados.solicitanteNome);
+                        }
+                        else if (tipo === 'solicitacao_backup' || (dados && dados.solicitanteId)) {
                             document.getElementById('notificacoesDropdown')?.classList.remove('show');
 
                             const confirmar = await confirm('🔐 Gerar 10 novos códigos de backup para o professor ' + (usuarioNome || dados.solicitanteNome) + '?');
@@ -1828,6 +1832,7 @@
     <script src="/js/admin/admin-cozinha-monitoramento.js" defer></script>
     <script src="js/admin/admin-banco-dados.js" defer></script>
     <script src="js/admin/auditoria-admin.js" defer></script>
+    <script src="js/admin/usuarios-2fa.js" defer></script>
     <style>
     @keyframes spinTabletQR {
         to { transform: rotate(360deg); }

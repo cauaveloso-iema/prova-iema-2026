@@ -533,7 +533,7 @@ function generateBackupCode() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
   let code = '';
   for (let i = 0; i < 8; i++) {
-    code += chars.charAt(Math.floor(Math.random() * chars.length));
+    code += chars.charAt(require('crypto').randomInt(chars.length));
   }
   return code;
 }
@@ -5196,6 +5196,10 @@ router.post('/2fa/gerar-backup-codes/:userId', authenticateTokenLocal, async (re
       });
     }
 
+    if (req.userRole !== 'super_admin' && await User.exists({ _id: req.params.userId, role: 'super_admin' })) {
+      return res.status(403).json({ success: false, error: 'Somente um super admin pode fazer isso.' });
+    }
+
     const { userId } = req.params;
     logger.info(`🔑 Admin ${req.userId} gerando 10 códigos de backup para usuário ${userId}`);
 
@@ -5216,7 +5220,8 @@ router.post('/2fa/gerar-backup-codes/:userId', authenticateTokenLocal, async (re
       backupCodes.push(generateBackupCode());
     }
 
-    user.twoFactorBackupCodes = backupCodes;
+    // no banco fica só o hash; o código legível aparece apenas nesta resposta
+    user.twoFactorBackupCodes = backupCodes.map(c => 'sha256:' + require('crypto').createHash('sha256').update(c).digest('hex'));
     user.twoFactorBackupCodesShown = false;
     await user.save();
 
@@ -5267,6 +5272,10 @@ router.get('/2fa/ver-codigos/:userId', authenticateTokenLocal, async (req, res) 
       return res.status(403).json({ success: false, error: 'Apenas administradores podem ver códigos de backup' });
     }
 
+    if (req.userRole !== 'super_admin' && await User.exists({ _id: req.params.userId, role: 'super_admin' })) {
+      return res.status(403).json({ success: false, error: 'Somente um super admin pode fazer isso.' });
+    }
+
     const { userId } = req.params;
 
     const user = await User.findById(userId).select('+twoFactorBackupCodes +twoFactorEnabled');
@@ -5278,7 +5287,7 @@ router.get('/2fa/ver-codigos/:userId', authenticateTokenLocal, async (req, res) 
     res.json({
       success: true,
       usuario: { id: user._id, nome: user.nome, email: user.email },
-      backupCodes: user.twoFactorBackupCodes || [],
+      backupCodes: [], // os códigos não podem ser relidos; gere novos se precisar
       total: user.twoFactorBackupCodes ? user.twoFactorBackupCodes.length : 0
     });
 

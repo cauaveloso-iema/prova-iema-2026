@@ -563,15 +563,8 @@ router.post('/auth/login', limiterLogin, async (req, res) => {
             }
           }
 
-          // 4. Código secreto permanente (compatibilidade legada — dois sentidos)
-          if (!isValid && user.twoFactorSecret && safeCompare(user.twoFactorSecret, twoFactorCode)) {
-            isValid = true;
-            motivo = 'secreto';
-            logger.info('✅ Código secreto válido');
-          }
-
           if (!isValid) {
-            logger.info('❌ Código inválido:', twoFactorCode);
+            logger.info('❌ Código 2FA inválido');
             return res.status(401).json({ success: false, error: 'Código 2FA inválido' });
           }
 
@@ -1096,7 +1089,7 @@ router.post('/auth/2fa/generate-qr', authenticateTokenLocal, async (req, res) =>
     user.twoFactorTempSecret = novoSegredo;
     await user.save();
 
-    logger.info(`✅ NOVO QR CODE gerado para ${user.email}: ${novoSegredo.substring(0, 10)}...`);
+    logger.info(`✅ NOVO QR CODE gerado para ${user.email}`);
 
     const otpauth = speakeasy.otpauthURL({
       secret: novoSegredo,
