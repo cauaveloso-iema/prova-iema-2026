@@ -5220,7 +5220,7 @@ window.escHtml = window.escHtml || (v => String(v ?? '').replace(/[&<>"']/g, c =
         modalBody.innerHTML = `
             <div style="padding: 10px;">
                 ${infoHTML}
-                <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px;">
                     ${cardsHTML}
                 </div>
             </div>
@@ -5757,7 +5757,7 @@ window.escHtml = window.escHtml || (v => String(v ?? '').replace(/[&<>"']/g, c =
                     <i class="fas fa-info-circle"></i> Clique em um perfil para filtrar os QR Codes
                 </p>
                 
-                <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px;">
                     ${perfis.map(p => `
                         <div onclick="admin.closeModal(); admin.filtrarQRPorRole('${p.role}');"
                             style="
