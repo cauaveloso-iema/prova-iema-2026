@@ -82,18 +82,15 @@ router.get('/painel', rota(async (req, res) => {
 router.get('/:id/detalhe', rota(async (req, res) => {
   const inst = await Inst.findById(req.params.id).lean();
   if (!inst) throw new Error('Instituição não encontrada.');
-  const registros = {};
-  for (const m of Object.keys(mongoose.models)) {
-    if (['Instituicao', 'User'].includes(m)) continue;
-    const n = await conta(m, inst._id);
-    if (n) registros[m] = n;
-  }
+  // todas as contagens e listas ao mesmo tempo
+  const registros = Object.fromEntries((await Promise.all(Object.keys(mongoose.models).filter(m => !['Instituicao', 'User'].includes(m))
+    .map(async m => [m, await conta(m, inst._id)]))).filter(([, n]) => n));
   const listar = (m, campos, extra = {}) => mongoose.models[m] ? mongoose.models[m].collection
     .find({ instituicao: inst._id, ...extra }, { projection: campos }).limit(500).toArray() : [];
-  res.json({ inst, registros, configuracoes: await configuracoes({ instituicao: inst._id }),
-    eixos: await listar('Eixo', { nome: 1 }), cursos: await listar('Curso', { nome: 1, codigo: 1 }),
-    turmas: await listar('Turma', { nome: 1, codigo: 1, ano: 1 }),
-    equipe: await listar('User', { nome: 1, email: 1, role: 1, ativo: 1, _id: 0 }, { role: { $ne: 'aluno' } }) });
+  const [config, eixos, cursos, turmas, equipe] = await Promise.all([configuracoes({ instituicao: inst._id }),
+    listar('Eixo', { nome: 1 }), listar('Curso', { nome: 1, codigo: 1 }), listar('Turma', { nome: 1, codigo: 1, ano: 1 }),
+    listar('User', { nome: 1, email: 1, role: 1, ativo: 1, _id: 0 }, { role: { $ne: 'aluno' } })]);
+  res.json({ inst, registros, configuracoes: config, eixos, cursos, turmas, equipe });
 }));
 // cria os usuários informados no cadastro; um erro não impede os demais
 async function criarEquipe(instituicao, equipe = []) {
@@ -186,17 +183,4 @@ router.post('/:id/admin', rota(async (req, res) => {
   await User.create({ nome, email, telefone, password: senha, role: 'admin', instituicao: req.params.id });
   res.status(201).json({ success: true });
 }));
-// ⚠️ TEMPORÁRIA: apague este bloco depois de migrar (já protegida: só super_admin)
-let migrando = false;
-router.post('/migrar-temporario', (req, res) => {
-  if (migrando) return res.status(409).json({ error: 'A migração já está rodando.' });
-  migrando = true;
-  const dir = require('path').join(__dirname, '..');
-  const args = ['scripts-migrar-instituicoes.js', ...(req.body?.confirmar === 'MIGRAR' ? ['--remoto'] : [])];
-  require('child_process').execFile(process.execPath, args, { cwd: dir, env: process.env, timeout: 300000, maxBuffer: 5e6 }, (erro, saida, falha) => {
-    migrando = false;
-    const log = `${saida}\n${falha}`.replace(/mongodb(\+srv)?:\/\/\S+/g, '(uri oculta)');
-    res.json({ ok: !erro, log });
-  });
-});
 module.exports = router;

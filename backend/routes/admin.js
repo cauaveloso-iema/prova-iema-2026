@@ -1581,7 +1581,9 @@ router.get('/usuarios', authenticateTokenLocal, isSuperAdmin, async (req, res) =
     const [usuarios, total] = await Promise.all([
       User.find(query)
         // 🔥 ADICIONADO: fotoPerfil e fotoPerfilTipo
-        .select(campos || 'statusCadastro nome email cpf telefone matricula role eixo curso turma ano departamento titulacao ativo forcePasswordChange precisaAcessibilidade condicaoAcessibilidade dataSolicitacaoAcessibilidade twoFactorEnabled telefoneVerificado createdAt updatedAt qrCodeUsuario qrCodeUsuarioGeradoEm qrCodeUsuarioTipo fotoPerfil fotoPerfilTipo')
+        .select(campos || (req.query.semImagens === '1' // foto e QR chegam depois
+          ? 'statusCadastro nome email cpf telefone matricula role eixo curso turma ano departamento titulacao ativo forcePasswordChange precisaAcessibilidade condicaoAcessibilidade dataSolicitacaoAcessibilidade twoFactorEnabled telefoneVerificado createdAt updatedAt qrCodeUsuarioGeradoEm qrCodeUsuarioTipo fotoPerfilTipo'
+          : 'statusCadastro nome email cpf telefone matricula role eixo curso turma ano departamento titulacao ativo forcePasswordChange precisaAcessibilidade condicaoAcessibilidade dataSolicitacaoAcessibilidade twoFactorEnabled telefoneVerificado createdAt updatedAt qrCodeUsuario qrCodeUsuarioGeradoEm qrCodeUsuarioTipo fotoPerfil fotoPerfilTipo'))
         .sort({ nome: 1 })
         .skip(skip)
         .limit(parseInt(limit))

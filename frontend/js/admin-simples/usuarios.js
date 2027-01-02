@@ -99,9 +99,13 @@ window.__adminSimplesMixins['usuarios'] = {
 
             const precisaTurmas = !this._turmasCache;
             const precisaStats = !this._statsCache;
+            const vez = this._vezUsuarios = (this._vezUsuarios || 0) + 1;
+            // turmas dos alunos são pedidas junto com o resto, sem fila
+            const pedidoAlunos = this._turmasDosAlunosCache ? null
+                : fetch('/api/admin/usuarios?role=aluno&limit=2000&leve=1', { headers: { 'Authorization': `Bearer ${token}` } }).catch(() => null);
 
             const promises = [
-                fetch(`/api/admin/usuarios?${qsUsuarios}`, { headers: { 'Authorization': `Bearer ${token}` } })
+                fetch(`/api/admin/usuarios?${qsUsuarios}&semImagens=1`, { headers: { 'Authorization': `Bearer ${token}` } })
             ];
             if (precisaTurmas) promises.push(fetch('/api/admin/turmas', { headers: { 'Authorization': `Bearer ${token}` } }));
             if (precisaStats)  promises.push(fetch('/api/admin/dashboard', { headers: { 'Authorization': `Bearer ${token}` } }));
@@ -126,9 +130,7 @@ window.__adminSimplesMixins['usuarios'] = {
             let turmasDosAlunos = this._turmasDosAlunosCache || [];
             if (!this._turmasDosAlunosCache) {
                 try {
-                    const alunosRes = await fetch('/api/admin/usuarios?role=aluno&limit=2000', {
-                        headers: { 'Authorization': `Bearer ${token}` }
-                    });
+                    const alunosRes = await pedidoAlunos;
                     const alunosData = await alunosRes.json();
                     turmasDosAlunos = [...new Set((alunosData.usuarios || []).map(a => a.turma).filter(Boolean))];
                     this._turmasDosAlunosCache = turmasDosAlunos;
@@ -182,6 +184,18 @@ window.__adminSimplesMixins['usuarios'] = {
             this.pagination = data.pagination || { page: 1, total: 0, pages: 1, limit: this.itensPorPagina };
             this.paginaAtualUsuario = this.pagination.page;
             this.turmas = todasTurmas;
+
+            // fotos e QR codes: em segundo plano, depois que a lista já apareceu
+            setTimeout(async () => {
+                try {
+                    const r = await fetch(`/api/admin/usuarios?${qsUsuarios}`, { headers: { 'Authorization': `Bearer ${token}` } });
+                    const completos = new Map(((await r.json()).usuarios || []).map(u => [String(u._id), u]));
+                    if (vez !== this._vezUsuarios) return; // já mudou de página ou filtro
+                    usuarios.forEach(u => Object.assign(u, completos.get(String(u._id))));
+                    const tabela = document.getElementById('tabelaUsuarios');
+                    if (tabela && !tabela.querySelector('input:checked')) tabela.innerHTML = this.gerarLinhasUsuarios(this.usuarios);
+                } catch (e) { console.warn('⚠️ Fotos dos usuários:', e.message); }
+            }, 50);
 
             // ============ RENDERIZAR ============
             if (preservarInput && tbodyExistente) {
