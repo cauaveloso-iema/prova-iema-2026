@@ -42,6 +42,19 @@ const authenticateAdmin = (req, res, next) => {
 
 router.use(authenticateAdmin);
 
+// Cada escola só vê e apaga o que é dela (ver services/escopo.js)
+const { filtroColecao, OCULTOS } = require('../services/escopo');
+const tenant = require('../services/tenant');
+router.param('nome', (req, res, next, nome) => {
+    req.escola = filtroColecao(nome, req.userRole);
+    return req.escola ? next() : res.status(404).json({ success: false, error: 'Coleção não encontrada' });
+});
+
+// nomes, ícones e módulos da tela valem para todas as escolas
+router.use(['/meta', '/admin/modulos'], (req, res, next) => req.method === 'GET' || req.userRole === 'super_admin'
+    ? next()
+    : res.status(403).json({ success: false, error: 'Apenas o Super Administrador pode alterar os módulos.' }));
+
 // A auditoria não pode ser lida nem apagada por aqui: só pela tela própria, do super_admin
 const RESERVADAS = ['auditorias', 'solicitacoes_lgpd', 'pedidos_reset_2fa', 'recuperacao_2fa'];
 router.param('nome', (req, res, next, nome) => RESERVADAS.includes(nome)
@@ -66,7 +79,7 @@ try {
         ativo:    { type: Boolean, default: true },
         descricao:{ type: String, default: '' },
         padrao:   { type: Boolean, default: false }  // marca quais são seed
-    }, { timestamps: true });
+    }, { timestamps: true, semTenant: true });
     ModuloMeta = mongoose.model('ModuloMeta', schemaModulo);
 }
 
@@ -85,7 +98,7 @@ try {
         ordem:     { type: Number, default: 999 },
         padrao:    { type: Boolean, default: false },
         criadoPor: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
-    }, { timestamps: true });
+    }, { timestamps: true, semTenant: true });
     ColecaoMeta = mongoose.model('ColecaoMeta', schemaColecao);
 }
 
@@ -196,12 +209,20 @@ function formatarLabelAutomatico(nome) {
         .join(' ');
 }
 
-// Contagem pelos metadados da coleção (não percorre os documentos)
-function contarRapido(db, nome) {
+// Sem escola escolhida conta pelos metadados; com escola, só os documentos dela
+function contarRapido(db, nome, filtro) {
     const colecao = db.collection(nome);
+    if (Object.keys(filtro).length) return colecao.countDocuments(filtro);
     return colecao.estimatedDocumentCount()
         .catch(() => colecao.countDocuments())
         .catch(() => 0);
+}
+
+// coleções que este usuário pode ver, cada uma com o filtro da escola
+async function colecoesVisiveis(db, role) {
+    return (await db.listCollections().toArray())
+        .map(c => ({ name: c.name, filtro: filtroColecao(c.name, role) }))
+        .filter(c => c.filtro && !c.name.startsWith('system.'));
 }
 
 // ============================================================================
@@ -232,16 +253,14 @@ router.get('/modulos', async (req, res) => {
 
         // 1 a 3) coleções reais, módulos e metas, em paralelo
         const [collectionsReais, modulosDB, metasColecoes] = await Promise.all([
-            db.listCollections().toArray(),
+            colecoesVisiveis(db, req.userRole),
             ModuloMeta.find({ ativo: true }).sort({ ordem: 1, label: 1 }).lean(),
             ColecaoMeta.find().lean()
         ]);
-        const nomesReais = collectionsReais
-            .filter(c => !c.name.startsWith('system.'))
-            .map(c => c.name);
+        const nomesReais = collectionsReais.map(c => c.name);
         const metasMap = new Map(metasColecoes.map(m => [m.colecao, m]));
         const contagens = new Map(await Promise.all(
-            nomesReais.map(async nome => [nome, await contarRapido(db, nome)])
+            collectionsReais.map(async c => [c.name, await contarRapido(db, c.name, c.filtro)])
         ));
 
         // 4) montar estrutura base
@@ -538,12 +557,13 @@ router.delete('/admin/modulos/:key', async (req, res) => {
 router.get('/colecoes', async (req, res) => {
     try {
         const db = mongoose.connection.db;
-        const collections = await db.listCollections().toArray();
+        const collections = await colecoesVisiveis(db, req.userRole);
 
         const estatisticas = await Promise.all(collections.map(async col => {
             const [count, stats] = await Promise.all([
-                contarRapido(db, col.name),
-                db.command({ collStats: col.name }).catch(() => null)
+                contarRapido(db, col.name, col.filtro),
+                // o tamanho em disco é da coleção inteira: só faz sentido sem recorte
+                Object.keys(col.filtro).length ? null : db.command({ collStats: col.name }).catch(() => null)
             ]);
             return {
                 nome: col.name,
@@ -595,7 +615,7 @@ router.get('/colecao/:nome', async (req, res) => {
         const skip = (parseInt(page) - 1) * parseInt(limit);
 
         const [registros, total] = await Promise.all([
-            db.collection(nome).find(filtro).sort({ _id: -1 }).skip(skip).limit(parseInt(limit)).toArray(),
+            db.collection(nome).find(Object.assign(filtro, req.escola), { projection: OCULTOS }).sort({ _id: -1 }).skip(skip).limit(parseInt(limit)).toArray(),
             db.collection(nome).countDocuments(filtro)
         ]);
 
@@ -635,7 +655,7 @@ router.delete('/colecao/:nome/registro/:id', async (req, res) => {
         }
 
         if (nome === 'users') {
-            const user = await db.collection('users').findOne({ _id: new mongoose.Types.ObjectId(id) });
+            const user = await db.collection('users').findOne({ _id: new mongoose.Types.ObjectId(id), ...req.escola });
             if (user && (user.role === 'admin' || user.role === 'super_admin')) {
                 return res.status(403).json({
                     success: false,
@@ -644,15 +664,20 @@ router.delete('/colecao/:nome/registro/:id', async (req, res) => {
             }
         }
 
+        const alvo = { _id: new mongoose.Types.ObjectId(id), ...req.escola };
+        if (!await db.collection(nome).countDocuments(alvo)) {
+            return res.status(404).json({ success: false, error: 'Registro não encontrado' });
+        }
+
         // 🗑️ Guarda cópia na Lixeira antes de excluir (se não conseguir, NÃO exclui)
         await backupService.protegerAntesDeExcluir({
             colecao: nome,
-            filtro: { _id: new mongoose.Types.ObjectId(id) },
+            filtro: alvo,
             usuario: { id: req.userId, nome: req.userNome, role: req.userRole },
             motivo: 'exclusao-registro'
         });
 
-        const resultado = await db.collection(nome).deleteOne({ _id: new mongoose.Types.ObjectId(id) });
+        const resultado = await db.collection(nome).deleteOne(alvo);
 
         if (resultado.deletedCount === 0) {
             return res.status(404).json({ success: false, error: 'Registro não encontrado' });
@@ -697,6 +722,8 @@ router.post('/colecao/:nome/excluir-massa', async (req, res) => {
             if (dataInicio) filtro.createdAt.$gte = new Date(dataInicio);
             if (dataFim) filtro.createdAt.$lte = new Date(dataFim + 'T23:59:59');
         }
+
+        Object.assign(filtro, req.escola); // nunca sai da escola
 
         const totalAntes = await db.collection(nome).countDocuments(filtro);
 
@@ -761,17 +788,17 @@ router.post('/colecao/:nome/limpar', async (req, res) => {
             });
         }
 
-        const totalAntes = await db.collection(nome).countDocuments();
+        const totalAntes = await db.collection(nome).countDocuments(req.escola);
 
         // 🗑️ Cópia de segurança antes de limpar (lixeira; se for volume muito grande, snapshot completo)
         const protecao = await backupService.protegerAntesDeExcluir({
             colecao: nome,
-            filtro: {},
+            filtro: req.escola,
             usuario: { id: req.userId, nome: req.userNome, role: req.userRole },
             motivo: 'limpeza-de-colecao'
         });
 
-        const resultado = await db.collection(nome).deleteMany({});
+        const resultado = await db.collection(nome).deleteMany(req.escola);
 
         res.json({
             success: true,
@@ -792,12 +819,13 @@ router.post('/colecao/:nome/limpar', async (req, res) => {
 router.get('/estatisticas', async (req, res) => {
     try {
         const db = mongoose.connection.db;
-        const collections = await db.listCollections().toArray();
+        const collections = await colecoesVisiveis(db, req.userRole);
 
         const porColecao = await Promise.all(collections.map(async col => {
             const [count, stats] = await Promise.all([
-                contarRapido(db, col.name),
-                db.command({ collStats: col.name }).catch(() => null)
+                contarRapido(db, col.name, col.filtro),
+                // o tamanho em disco é da coleção inteira: só faz sentido sem recorte
+                Object.keys(col.filtro).length ? null : db.command({ collStats: col.name }).catch(() => null)
             ]);
             return {
                 nome: col.name,
@@ -807,8 +835,9 @@ router.get('/estatisticas', async (req, res) => {
         }));
         const totalRegistros = porColecao.reduce((soma, c) => soma + c.total, 0);
 
-        let tamanhoBanco = '0 MB';
+        let tamanhoBanco = tenant.atual() ? '—' : '0 MB';
         try {
+            if (tenant.atual()) throw new Error('recorte por escola');
             const stats = await db.stats();
             tamanhoBanco = (stats.dataSize / 1024 / 1024).toFixed(2) + ' MB';
         } catch (e) {}

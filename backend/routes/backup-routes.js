@@ -31,7 +31,8 @@ try {
 
 const router = express.Router();
 
-const ROLES_OPERACAO = ['admin', 'super_admin'];
+// o backup contém os dados de todas as escolas
+const ROLES_OPERACAO = ['super_admin'];
 const ROLES_CRITICO = ['super_admin'];
 const PALAVRA_CONFIRMACAO = 'RESTAURAR';
 

@@ -501,6 +501,10 @@ const isSuperAdmin = (req, res, next) => {
   next();
 };
 
+// recursos do servidor inteiro (aparelhos OneSignal, imagens OMR, conta de e-mail)
+const soSuper = (req, res, next) => req.userRole === 'super_admin' ? next()
+  : res.status(403).json({ success: false, error: 'Esta área vale para todas as escolas: apenas o Super Administrador.' });
+
 const verificarPermissaoSuperAdmin = async (req, res, next) => {
   try {
     if (req.userRole === 'super_admin') return next();
@@ -5017,7 +5021,7 @@ router.post('/configuracoes/reset', authenticateTokenLocal, isSuperAdmin, async 
 // EMAIL
 // ============================================================================
 
-router.post('/testar-email', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.post('/testar-email', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { destinatario } = req.body;
 
@@ -5050,7 +5054,7 @@ router.post('/testar-email', authenticateTokenLocal, isSuperAdmin, async (req, r
   }
 });
 
-router.post('/testar-email-enviar', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.post('/testar-email-enviar', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { destinatario, assunto, mensagem } = req.body;
 
@@ -5109,7 +5113,7 @@ router.post('/testar-email-enviar', authenticateTokenLocal, isSuperAdmin, async 
   }
 });
 
-router.post('/enviar-email-boas-vindas', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.post('/enviar-email-boas-vindas', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { destinatario, nome } = req.body;
 
@@ -6075,7 +6079,7 @@ router.get('/localizacoes/historico/:alunoId', authenticateTokenLocal, isSuperAd
 // ONESIGNAL
 // ============================================================================
 
-router.get('/onesignal/dispositivos', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.get('/onesignal/dispositivos', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { limit = 300, offset = 0 } = req.query;
 
@@ -6147,7 +6151,7 @@ router.get('/onesignal/dispositivos', authenticateTokenLocal, isSuperAdmin, asyn
   }
 });
 
-router.get('/onesignal/dispositivo/:playerId', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.get('/onesignal/dispositivo/:playerId', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { playerId } = req.params;
 
@@ -6172,7 +6176,7 @@ router.get('/onesignal/dispositivo/:playerId', authenticateTokenLocal, isSuperAd
   }
 });
 
-router.post('/onesignal/vincular', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.post('/onesignal/vincular', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { playerId, usuarioId } = req.body;
 
@@ -6220,7 +6224,7 @@ router.post('/onesignal/vincular', authenticateTokenLocal, isSuperAdmin, async (
   }
 });
 
-router.post('/onesignal/desvincular/:playerId', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.post('/onesignal/desvincular/:playerId', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { playerId } = req.params;
 
@@ -6245,7 +6249,7 @@ router.post('/onesignal/desvincular/:playerId', authenticateTokenLocal, isSuperA
   }
 });
 
-router.delete('/onesignal/dispositivo/:playerId', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.delete('/onesignal/dispositivo/:playerId', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { playerId } = req.params;
 
@@ -6262,7 +6266,7 @@ router.delete('/onesignal/dispositivo/:playerId', authenticateTokenLocal, isSupe
   }
 });
 
-router.post('/onesignal/testar/:playerId', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.post('/onesignal/testar/:playerId', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { playerId } = req.params;
     const { titulo, mensagem } = req.body;
@@ -6298,7 +6302,7 @@ router.post('/onesignal/testar/:playerId', authenticateTokenLocal, isSuperAdmin,
   }
 });
 
-router.get('/onesignal/estatisticas', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.get('/onesignal/estatisticas', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const statsAPI = await oneSignalAdmin.obterEstatisticas();
 
@@ -6323,7 +6327,7 @@ router.get('/onesignal/estatisticas', authenticateTokenLocal, isSuperAdmin, asyn
   }
 });
 
-router.post('/onesignal/enviar-massa', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.post('/onesignal/enviar-massa', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { playerIds, titulo, mensagem, dados = {} } = req.body;
 
@@ -6391,7 +6395,7 @@ router.post('/onesignal/enviar-massa', authenticateTokenLocal, isSuperAdmin, asy
   }
 });
 
-router.post('/onesignal/solicitar-vinculo-massa', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.post('/onesignal/solicitar-vinculo-massa', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     logger.info('='.repeat(60));
     logger.info(`📨 Admin ${req.userId} solicitando vínculo em massa...`);
@@ -6486,7 +6490,7 @@ router.post('/onesignal/solicitar-vinculo-massa', authenticateTokenLocal, isSupe
 // OMR
 // ============================================================================
 
-router.get('/omr/imagens', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.get('/omr/imagens', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     if (!fs.existsSync(OMR_DEBUG_FOLDER)) {
       return res.json({
@@ -6546,7 +6550,7 @@ router.get('/omr/imagens', authenticateTokenLocal, isSuperAdmin, async (req, res
   }
 });
 
-router.get('/omr/imagens/:nomeArquivo', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.get('/omr/imagens/:nomeArquivo', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { nomeArquivo } = req.params;
 
@@ -6571,7 +6575,7 @@ router.get('/omr/imagens/:nomeArquivo', authenticateTokenLocal, isSuperAdmin, as
   }
 });
 
-router.delete('/omr/imagens/:nomeArquivo', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.delete('/omr/imagens/:nomeArquivo', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const { nomeArquivo } = req.params;
 
@@ -6594,7 +6598,7 @@ router.delete('/omr/imagens/:nomeArquivo', authenticateTokenLocal, isSuperAdmin,
   }
 });
 
-router.delete('/omr/limpar', authenticateTokenLocal, isSuperAdmin, async (req, res) => {
+router.delete('/omr/limpar', authenticateTokenLocal, soSuper, async (req, res) => {
   try {
     const files = await readdir(OMR_DEBUG_FOLDER);
     let deletados = 0;

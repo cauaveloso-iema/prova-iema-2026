@@ -20,7 +20,7 @@ const AppVersao = mongoose.models.AppVersao || mongoose.model('AppVersao', new m
     erro: String,
     ultimoAviso: mongoose.Schema.Types.Mixed,
     historico: [mongoose.Schema.Types.Mixed]
-}, { timestamps: true }));
+}, { timestamps: true, semTenant: true }));
 
 // O que cada aparelho informou: versão em uso e toque em "Atualizar"
 const AppInstalacao = mongoose.models.AppInstalacao || mongoose.model('AppInstalacao', new mongoose.Schema({

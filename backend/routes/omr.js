@@ -226,6 +226,9 @@ const isSuperAdmin = (req, res, next) => {
   next();
 };
 
+const soSuper = (req, res, next) => req.userRole === 'super_admin' ? next()
+  : res.status(403).json({ success: false, error: 'Esta área vale para todas as escolas: apenas o Super Administrador.' });
+
 /** /omr/detect: exige login completo (a menos que OMR_REQUIRE_AUTH=false) */
 const protegerDetect = (req, res, next) => {
   if (!OMR_REQUIRE_AUTH) return next();
@@ -656,7 +659,7 @@ limparDebugAntigos();
 setInterval(limparDebugAntigos, 60 * 60 * 1000).unref();
 
 // ---------- GET /api/admin/omr/imagens - Listar imagens OMR (mais recentes) ----------
-router.get('/admin/omr/imagens', authenticateToken, isSuperAdmin, async (req, res) => {
+router.get('/admin/omr/imagens', authenticateToken, soSuper, async (req, res) => {
   try {
     const limite = Math.min(300, Math.max(1, parseInt(req.query.limite, 10) || 60));
     logger.info(`📋 Admin ${req.userId} listando imagens OMR (até ${limite})`);
@@ -717,7 +720,7 @@ router.get('/admin/omr/imagens', authenticateToken, isSuperAdmin, async (req, re
 });
 
 // ---------- DELETE /api/admin/omr/imagens/:nomeArquivo - Excluir imagem específica ----------
-router.delete('/admin/omr/imagens/:nomeArquivo', authenticateToken, isSuperAdmin, async (req, res) => {
+router.delete('/admin/omr/imagens/:nomeArquivo', authenticateToken, soSuper, async (req, res) => {
   try {
     const { nomeArquivo } = req.params;
     logger.info(`🗑️ Admin ${req.userId} excluindo imagem OMR: ${nomeArquivo}`);
@@ -743,7 +746,7 @@ router.delete('/admin/omr/imagens/:nomeArquivo', authenticateToken, isSuperAdmin
 });
 
 // ---------- DELETE /api/admin/omr/limpar - Limpar TODAS as imagens ----------
-router.delete('/admin/omr/limpar', authenticateToken, isSuperAdmin, async (req, res) => {
+router.delete('/admin/omr/limpar', authenticateToken, soSuper, async (req, res) => {
   try {
     logger.info(`🗑️ Admin ${req.userId} limpando TODAS as imagens OMR`);
 

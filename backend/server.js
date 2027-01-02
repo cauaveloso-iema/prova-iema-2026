@@ -1003,6 +1003,7 @@ const connectToDatabase = async () => {
     // 💾 Backup automático diário (com catch-up se o servidor estava dormindo)
     try {
       require('./services/backup-service').iniciarAgendador();
+      require('./services/backup-escola').iniciarAgendador();
     } catch (error) {
       logger.warn('⚠️ Erro ao iniciar agendador de backup:', error.message);
     }
@@ -1168,7 +1169,8 @@ app.get('/api/test', (req, res) => {
 });
 
 app.get('/api/database-info', authenticateToken, async (req, res) => {
-  if (req.tokenTemp || !['admin', 'super_admin'].includes(req.userRole)) {
+  // os totais são do banco inteiro (todas as escolas)
+  if (req.tokenTemp || req.userRole !== 'super_admin') {
     return res.status(403).json({ success: false, error: 'Acesso negado' });
   }
   try {
@@ -1244,6 +1246,7 @@ try {
 logger.info('📌 Registrando routers autenticados...');
 
 // ── Rotas de Monitoramento ──
+app.use('/api/admin/backup-escola', require('./routes/backup-escola'));
 app.use('/api/admin/monitoramento', require('./routes/monitoramento'));
 
 try {

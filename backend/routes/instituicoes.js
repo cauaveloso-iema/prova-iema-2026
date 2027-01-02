@@ -49,7 +49,8 @@ router.get('/atual', auth, async (req, res) => {
   try {
     const id = atual();
     const inst = id ? await Inst.findById(id).select('nome slug perfis modulos jornada etapas turnos logo cor dominioEmail').lean() : null;
-    res.json({ regras: inst ? regras(inst) : null, atual: inst, ocultas: inst ? await ocultas(inst) : [],
+    res.json({ regras: inst ? regras(inst) : null, atual: inst, // áreas do servidor inteiro: fora do menu do admin
+      ocultas: [...(inst ? await ocultas(inst) : []), ...(req.userRole === 'super_admin' ? [] : ['monitoramento', 'omr-debug', 'onesignal'])],
       lista: req.userRole === 'super_admin' ? await Inst.find().select('nome').sort('nome').lean() : null,
       perfis: PERFIS });
   } catch (e) { res.status(500).json({ error: e.message }); }

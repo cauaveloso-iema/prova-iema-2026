@@ -96,6 +96,44 @@ const protegerChaveManutencao = (req, res, next) => {
 };
 
 // ============================================================================
+// 🔒 CONFIGURAÇÕES DO SERVIDOR: valem para todas as escolas, só o super_admin vê e altera
+// ============================================================================
+const DO_SERVIDOR = [
+    'email.servico', 'email.host', 'email.porta', 'email.seguranca', 'email.usuario', 'email.senha', 'email.remetente',
+    'sistema.ambiente', 'sistema.urlBase', 'sistema.modoDebug', 'seguranca.jwtExpiracao',
+    'logs', 'api', 'backups', 'desempenho'
+];
+const doServidor = chave => DO_SERVIDOR.some(c => chave === c || chave.startsWith(`${c}.`));
+
+// apaga o que é do servidor (em objeto ou com ponto no nome)
+function removerDoServidor(obj, prefixo = '') {
+    for (const key of Object.keys(obj)) {
+        const chave = prefixo ? `${prefixo}.${key}` : key;
+        if (doServidor(chave)) delete obj[key];
+        else if (obj[key] && typeof obj[key] === 'object' && !Array.isArray(obj[key])) removerDoServidor(obj[key], chave);
+    }
+}
+
+// esvazia os valores sem tirar os campos, para a tela continuar funcionando
+function esconderDoServidor(obj, prefixo = '') {
+    for (const [key, valor] of Object.entries(obj)) {
+        const chave = prefixo ? `${prefixo}.${key}` : key;
+        if (valor && typeof valor === 'object' && !Array.isArray(valor)) esconderDoServidor(valor, chave);
+        else if (doServidor(chave)) obj[key] = Array.isArray(valor) ? [] : '';
+    }
+}
+
+const protegerChaveServidor = (req, res, next) => {
+    if (req.userRole === 'super_admin') return next();
+    if (doServidor(req.params.chave)) {
+        return res.status(403).json({ success: false, error: 'Configuração do servidor: apenas o Super Administrador.' });
+    }
+    const valor = req.body?.valor;
+    if (valor && typeof valor === 'object') removerDoServidor(valor, req.params.chave);
+    next();
+};
+
+// ============================================================================
 // 🔥 ROTAS ESPECÍFICAS PRIMEIRO (ANTES DAS ROTAS GENÉRICAS)
 // ============================================================================
 
@@ -271,7 +309,10 @@ router.post('/configuracoes', authenticateToken, async (req, res) => {
         }
 
         // O restante das configurações é salvo normalmente
-        if (req.userRole !== 'super_admin') removerManutencao(configuracoes);
+        if (req.userRole !== 'super_admin') {
+            removerManutencao(configuracoes);
+            removerDoServidor(configuracoes);
+        }
 
         // (não imprime os valores: podem conter chaves/tokens de e-mail e outros segredos)
         console.log('📦 Configurações recebidas. Chaves:', Object.keys(configuracoes || {}).join(', '));
@@ -290,6 +331,10 @@ router.post('/configuracoes', authenticateToken, async (req, res) => {
 router.get('/configuracoes', authenticateToken, async (req, res) => {
     try {
         const result = await configService.carregarConfiguracoes();
+        if (req.userRole !== 'super_admin' && result.configuracoes) {
+            result.configuracoes = JSON.parse(JSON.stringify(result.configuracoes));
+            esconderDoServidor(result.configuracoes);
+        }
         res.json(result);
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
@@ -297,7 +342,7 @@ router.get('/configuracoes', authenticateToken, async (req, res) => {
 });
 
 // ===== OBTER CONFIGURAÇÃO ESPECÍFICA (GENÉRICA) =====
-router.get('/configuracoes/:chave', authenticateToken, async (req, res) => {
+router.get('/configuracoes/:chave', authenticateToken, protegerChaveServidor, async (req, res) => {
     try {
         const { chave } = req.params;
         const result = await configService.getConfiguracao(chave);
@@ -313,7 +358,7 @@ router.get('/configuracoes/:chave', authenticateToken, async (req, res) => {
 });
 
 // ===== ATUALIZAR CONFIGURAÇÃO ESPECÍFICA (GENÉRICA) =====
-router.put('/configuracoes/:chave', authenticateToken, protegerChaveManutencao, async (req, res) => {
+router.put('/configuracoes/:chave', authenticateToken, protegerChaveManutencao, protegerChaveServidor, async (req, res) => {
     try {
         const { chave } = req.params;
         const { valor, descricao, categoria, publico } = req.body;
@@ -329,7 +374,7 @@ router.put('/configuracoes/:chave', authenticateToken, protegerChaveManutencao, 
 });
 
 // ===== RESETAR CONFIGURAÇÃO =====
-router.delete('/configuracoes/:chave', authenticateToken, protegerChaveManutencao, async (req, res) => {
+router.delete('/configuracoes/:chave', authenticateToken, protegerChaveManutencao, protegerChaveServidor, async (req, res) => {
     try {
         const { chave } = req.params;
 

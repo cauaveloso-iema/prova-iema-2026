@@ -74,6 +74,10 @@ try {
 // Aplicar middlewares
 router.use(authMiddleware);
 router.use(adminMiddleware);
+// logs, métricas e alertas são do servidor, com dados de todas as escolas
+const soSuper = (req, res, next) => req.userRole === 'super_admin' ? next()
+  : res.status(403).json({ success: false, error: 'Esta área vale para todas as escolas: apenas o Super Administrador.' });
+router.use(soSuper);
 
 // ============ LOGS DO SERVIDOR EM TEMPO REAL ============
 router.get('/logs/realtime', (req, res) => {

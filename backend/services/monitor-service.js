@@ -10,12 +10,12 @@ const Alerta = mongoose.model('AlertaSistema', new mongoose.Schema({
     chave: String, titulo: String, descricao: String, nivel: String, solucao: String,
     status: { type: String, default: 'ativo' }, // ativo | ignorado | resolvido
     criadoEm: { type: Date, default: Date.now }, resolvidoEm: Date
-}).index({ chave: 1, criadoEm: -1 }).index({ resolvidoEm: 1 }, { expireAfterSeconds: 90 * 86400 }));
+}, { semTenant: true }).index({ chave: 1, criadoEm: -1 }).index({ resolvidoEm: 1 }, { expireAfterSeconds: 90 * 86400 }));
 
 const Amostra = mongoose.model('AmostraSistema', new mongoose.Schema({
     data: { type: Date, default: Date.now, expires: 7 * 86400 },
     cpu: Number, memoria: Number, disco: Number, erros: Number, requisicoes: Number, latencia: Number
-}));
+}, { semTenant: true }));
 
 // ---------- coleta: erros e requisições ----------
 let erros = 0, ultimoErro = '', requisicoes = 0, tempoTotal = 0;

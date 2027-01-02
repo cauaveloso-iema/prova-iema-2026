@@ -37,10 +37,10 @@ router.get('/status', async (req, res) => {
 router.post('/admin/toggle', authenticateToken, async (req, res) => {
     try {
         // Verificar se é admin
-        if (req.userRole !== 'admin' && req.userRole !== 'super_admin') {
+        if (req.userRole !== 'super_admin') {
             return res.status(403).json({
                 success: false,
-                error: 'Apenas administradores podem ativar/desativar o push global'
+                error: 'Apenas o Super Administrador pode ativar/desativar o push global'
             });
         }
 

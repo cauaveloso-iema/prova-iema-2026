@@ -273,6 +273,9 @@
     // ========================================================================
 
     async loadBackups() {
+        // admin de escola: só o backup da própria escola
+        let papel; try { papel = JSON.parse(localStorage.getItem('user_data'))?.role; } catch (_) {}
+        if (papel !== 'super_admin') return window.painelBackupEscola(document.getElementById('contentArea'));
         this._bkInjetarEstilos();
         const contentArea = document.getElementById('contentArea');
 

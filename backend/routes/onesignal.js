@@ -415,10 +415,10 @@ router.get('/status-push', authenticateTokenLocal, async (req, res) => {
 router.post('/admin/toggle', authenticateTokenLocal, async (req, res) => {
     try {
         // Verificar permissão
-        if (req.userRole !== 'admin' && req.userRole !== 'super_admin') {
+        if (req.userRole !== 'super_admin') {
             return res.status(403).json({
                 success: false,
-                error: 'Apenas administradores podem controlar o push global'
+                error: 'Apenas o Super Administrador pode controlar o push global'
             });
         }
 
