@@ -29,6 +29,21 @@ router.get('/publicas', async (req, res) => {
   catch (e) { res.status(500).json({ error: 'Falha ao listar instituições.' }); }
 });
 
+// cadastro: descobre a escola pelo domínio do e-mail ("link" = ?instituicao= do convite)
+router.get('/por-email', async (req, res) => {
+  try {
+    const dominio = String(req.query.email || '').toLowerCase().trim().split('@')[1];
+    if (!dominio) return res.json([]);
+    const ativas = (await Inst.find({ ativo: true }).select('nome slug email dominioEmail regras').sort('nome').lean())
+      .map(i => ({ nome: i.nome, slug: i.slug, dominio: regras(i).dominioEmail }));
+    const doDominio = ativas.filter(i => i.dominio === dominio);
+    const abertas = ativas.filter(i => !i.dominio); // sem domínio próprio: aceitam qualquer e-mail
+    const convite = [...doDominio, ...abertas].find(i => i.slug === req.query.link);
+    const lista = convite ? [convite] : doDominio.length ? doDominio : abertas;
+    res.json(lista.map(({ nome, slug }) => ({ nome, slug })));
+  } catch (e) { res.status(500).json({ error: 'Falha ao identificar a instituição.' }); }
+});
+
 // instituição em uso + (só super_admin) lista para trocar
 router.get('/atual', auth, async (req, res) => {
   try {

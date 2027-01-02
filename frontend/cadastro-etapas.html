@@ -166,6 +166,15 @@
         <!-- ALERTA -->
         <div id="alert" class="alert"></div>
 
+        <!-- ESCOLA IDENTIFICADA PELO E-MAIL -->
+        <div id="escolaBox" class="social-signup-banner" role="status">
+            <i class="fas fa-school"></i>
+            <div>
+                <div id="escolaTexto"></div>
+                <select id="escolaSelect" class="form-control" aria-label="Escola" style="display:none; margin-top:6px;"></select>
+            </div>
+        </div>
+
         <!-- STEP INDICATOR -->
         <div class="step-indicator" id="stepIndicator">
             <div class="step-dot active" data-step="1"></div>
@@ -243,9 +252,8 @@
                     <span class="required-badge">*</span>
                 </label>
                 <input type="email" id="registerEmail" class="form-control" required 
-                    placeholder="seu.nome@iemasaoluiscentro.net"
-                    pattern=".+@iemasaoluiscentro\.net$"
-                    title="Somente emails institucionais (@iemasaoluiscentro.net)">
+                    placeholder="seu.nome@suaescola.com"
+                    title="Use o e-mail da sua escola">
                 <small id="emailSocialHint" style="display: none; color: #2563eb;">
                     <i class="fas fa-info-circle"></i> 
                     Email vinculado à sua conta social. Se necessário, entre em contato com a secretaria para alterá-lo.
@@ -493,6 +501,7 @@
         let currentStep = 1;
         let totalSteps = 4;
         let selectedRole = 'aluno';
+        let escola = null; // { nome, slug }, definida pelo e-mail
 
         // 🔥 Dados do cadastro social
         let socialSignup = {
@@ -718,9 +727,14 @@
         // ============================================================
         // NAVEGAÇÃO DOS STEPS
         // ============================================================
-        function nextStep() {
-            if (currentStep < totalSteps) {
-                if (!validarStepAtual()) return;
+        let avancando = false; // evita avançar duas vezes com clique duplo
+
+        async function nextStep() {
+            if (currentStep < totalSteps && !avancando) {
+                avancando = true;
+                const ok = await validarStepAtual();
+                avancando = false;
+                if (!ok) return;
                 currentStep++;
                 atualizarStep();
             }
@@ -765,7 +779,7 @@
             if (container) container.scrollTop = 0;
         }
 
-        function validarStepAtual() {
+        async function validarStepAtual() {
             if (currentStep === 1) {
                 return true;
             }
@@ -792,7 +806,7 @@
                     mostrarAlerta('Email inválido. Digite um email válido');
                     return false;
                 }
-                return true;
+                return identificarEscola(email);
             }
 
             if (currentStep === 3) {
@@ -892,11 +906,80 @@
                     r.removeAttribute('required');
                 });
 
-                carregarEixosParaProfessor();
+                if (escola) carregarEixosParaProfessor();
 
                 document.getElementById('step3Title').textContent = 'Informações profissionais';
                 document.getElementById('step3Subtitle').textContent = 'Conte-nos sobre sua área de atuação.';
             }
+        }
+
+        // ============================================================
+        // ESCOLA (IDENTIFICADA PELO E-MAIL)
+        // ============================================================
+        const cabecalhoEscola = () => escola ? { 'X-Instituicao': escola.slug } : {};
+
+        async function identificarEscola(email) {
+            const link = new URLSearchParams(location.search).get('instituicao') || '';
+            let lista;
+            try {
+                const r = await fetch(`${API_BASE_URL}/instituicoes/por-email?${new URLSearchParams({ email, link })}`);
+                if (!r.ok) throw new Error(r.status);
+                lista = await r.json();
+            } catch (e) {
+                mostrarAlerta('Não foi possível identificar sua escola. Tente novamente.');
+                return false;
+            }
+
+            const box = document.getElementById('escolaBox');
+            const select = document.getElementById('escolaSelect');
+
+            if (!lista.length) {
+                escola = null;
+                box.classList.remove('visible');
+                mostrarAlerta('Este e-mail não pertence a nenhuma escola cadastrada. Use o e-mail da sua escola.');
+                return false;
+            }
+
+            box.classList.add('visible');
+
+            if (lista.length === 1) {
+                select.style.display = 'none';
+                definirEscola(lista[0]);
+                return true;
+            }
+
+            // Mais de uma escola possível para este e-mail: só aqui a pessoa escolhe
+            const atual = lista.find(i => i.slug === select.value);
+            select.replaceChildren(new Option('Escolha sua escola', ''),
+                ...lista.map(i => new Option(i.nome, i.slug, false, i === atual)));
+            select.style.display = 'block';
+            select.onchange = () => {
+                const i = lista.find(x => x.slug === select.value);
+                if (i) definirEscola(i); else escola = null;
+            };
+            if (atual) {
+                definirEscola(atual);
+                return true;
+            }
+            escola = null;
+            document.getElementById('escolaTexto').textContent = 'Em qual escola você está se cadastrando?';
+            mostrarAlerta('Escolha sua escola para continuar');
+            return false;
+        }
+
+        function definirEscola(nova) {
+            const mudou = escola?.slug !== nova.slug;
+            escola = nova;
+            const nome = document.createElement('strong');
+            nome.textContent = nova.nome;
+            document.getElementById('escolaTexto').replaceChildren('Você está se cadastrando em: ', nome);
+            if (!mudou) return;
+            // cursos, turmas e eixos são os da escola identificada
+            document.cookie = 'inst_pub=' + nova.slug + ';path=/;SameSite=Lax;max-age=86400';
+            cursosDoBanco = [];
+            document.getElementById('registerTurma').innerHTML = '<option value="">Primeiro selecione seu curso</option>';
+            carregarCursosDoBanco();
+            if (selectedRole === 'professor') carregarEixosParaProfessor();
         }
 
         // ============================================================
@@ -905,7 +988,7 @@
         async function carregarCursosDoBanco() {
             try {
                 console.log('📚 Carregando cursos do banco...');
-                const response = await fetch(`${API_BASE_URL}/cursos`);
+                const response = await fetch(`${API_BASE_URL}/cursos`, { headers: cabecalhoEscola() });
                 const data = await response.json();
 
                 if (data.success) {
@@ -994,7 +1077,7 @@
                 eixoSelect.innerHTML = '<option value="">Carregando eixos...</option>';
                 eixoSelect.disabled = true;
 
-                const response = await fetch(`${API_BASE_URL}/eixos`);
+                const response = await fetch(`${API_BASE_URL}/eixos`, { headers: cabecalhoEscola() });
                 const data = await response.json();
 
                 if (data.success && data.eixos) {
@@ -1154,9 +1237,9 @@
                 return;
             }
 
-            // Validar email institucional (fallback no client-side)
-            if (!email.toLowerCase().endsWith('@iemasaoluiscentro.net')) {
-                mostrarAlerta('⚠️ Apenas emails institucionais (@iemasaoluiscentro.net) são permitidos');
+            // O domínio do e-mail é conferido pelo servidor, conforme a escola
+            if (!escola) {
+                mostrarAlerta('Volte aos dados pessoais para identificar sua escola');
                 return;
             }
 
@@ -1274,7 +1357,7 @@
             try {
                 const resposta = await fetch(`${API_BASE_URL}/auth/register`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', ...cabecalhoEscola() },
                     body: JSON.stringify(dadosCadastro)
                 });
 
@@ -1365,7 +1448,7 @@
                 try {
                     const r = await fetch(`${API_BASE_URL}/auth/${rota}`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', ...cabecalhoEscola() },
                         body: JSON.stringify(corpo)
                     });
                     return await r.json();
@@ -1463,7 +1546,6 @@
 
             // 🔥 2. Inicializa componentes
             inicializarCamposAcessibilidade();
-            carregarCursosDoBanco();
 
             // 🔥 3. Configura role inicial (ALUNO)
             selecionarRole('aluno');
@@ -1500,6 +1582,5 @@
     <script src="js/draggable.js"></script>
 
 <script src="/js/ajuda-chamados.js"></script>
-<script src="/js/escolher-instituicao.js"></script>
 </body>
 </html>
