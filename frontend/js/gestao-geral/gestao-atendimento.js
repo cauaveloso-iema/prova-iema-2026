@@ -2342,9 +2342,11 @@ async function carregarOpcoesFiltroListaAtendimento() {
       });
       const d = await r.json();
       if (d.success) {
-        d.turmas.forEach(t => {
-          selTurma.innerHTML += `<option value="${escapeHTMLAtendimento(t)}">${escapeHTMLAtendimento(t)}</option>`;
-        });
+        // Substitui a lista inteira: chamadas simultâneas não duplicam as turmas
+        const escolhida = selTurma.value;
+        const primeira = selTurma.options[0]?.outerHTML || '<option value="">Todas as turmas</option>';
+        selTurma.innerHTML = primeira + d.turmas.map(t => `<option value="${escapeHTMLAtendimento(t)}">${escapeHTMLAtendimento(t)}</option>`).join('');
+        selTurma.value = escolhida;
       }
     } catch (e) { console.warn(e); }
   }

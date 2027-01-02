@@ -23,6 +23,8 @@ async function carregarAtendimentosConcluidos(pagina = 1) {
         params.append('status', 'finalizado');
         params.append('limit', __concluidosPorPagina);
         params.append('page', pagina);
+        const turma = safeGet('filtroConcluidosTurma')?.value || '';
+        if (turma) params.append('turma', turma);
         if (tipo) params.append('tipo', tipo);
         if (busca) params.append('busca', busca);
         if (resultado) params.append('resultado', resultado);
@@ -41,6 +43,7 @@ async function carregarAtendimentosConcluidos(pagina = 1) {
         __concluidosDados = lista;
         __concluidosTotal = data.total || lista.length;
 
+        preencherTurmasConcluidos(data.turmasDisponiveis);
         atualizarContadorConcluidos(data.total || lista.length);
         renderizarListaConcluidos(lista);
         renderizarPaginacaoConcluidos(data.totalPages || 1);
@@ -198,3 +201,13 @@ async function excluirAtendimentoConcluido(atendimentoId, alunoNome) {
 window.carregarAtendimentosConcluidos = carregarAtendimentosConcluidos;
 
 window.excluirAtendimentoConcluido = excluirAtendimentoConcluido;
+
+
+// Substitui a lista inteira (não duplica) e mantém a turma escolhida
+function preencherTurmasConcluidos(turmas) {
+    const select = safeGet('filtroConcluidosTurma');
+    if (!select || !Array.isArray(turmas)) return;
+    const escolhida = select.value;
+    select.replaceChildren(new Option('Todas as turmas', ''), ...turmas.map(t => new Option(t, t)));
+    select.value = escolhida;
+}

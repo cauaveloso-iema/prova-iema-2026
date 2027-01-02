@@ -160,7 +160,7 @@ function popularFiltroTurmasAndamento() {
 }
 
 function configurarFiltrosConcluidos() {
-    ['filtroConcluidosBusca', 'filtroConcluidosTipo', 'filtroConcluidosResultado'].forEach(id => {
+    ['filtroConcluidosBusca', 'filtroConcluidosTurma', 'filtroConcluidosTipo', 'filtroConcluidosResultado'].forEach(id => {
         const el = safeGet(id);
         if (!el) return;
         if (el.tagName === 'INPUT') {
@@ -174,6 +174,8 @@ function configurarFiltrosConcluidos() {
 
 function limparFiltrosConcluidos() {
     const busca = safeGet('filtroConcluidosBusca');
+    const turma = safeGet('filtroConcluidosTurma');
+    if (turma) turma.value = '';
     const tipo = safeGet('filtroConcluidosTipo');
     const resultado = safeGet('filtroConcluidosResultado');
     if (busca) busca.value = '';

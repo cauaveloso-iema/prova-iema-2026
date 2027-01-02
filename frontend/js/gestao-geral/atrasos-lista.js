@@ -240,9 +240,11 @@ function configurarFiltrosAtrasosRecentes() {
         .then(r => r.json())
         .then(data => {
             if (data.success && Array.isArray(data.turmas)) {
-                data.turmas.forEach(t => {
-                    selectTurma.innerHTML += `<option value="${escapeHTML(t)}">${escapeHTML(t)}</option>`;
-                });
+                // Substitui a lista inteira: chamadas simultâneas não duplicam as turmas
+                const escolhida = selectTurma.value;
+                const primeira = selectTurma.options[0]?.outerHTML || '<option value="">Todas as turmas</option>';
+                selectTurma.innerHTML = primeira + data.turmas.map(t => `<option value="${escapeHTML(t)}">${escapeHTML(t)}</option>`).join('');
+                selectTurma.value = escolhida;
             }
         })
         .catch(e => console.warn('Erro ao buscar turmas:', e));

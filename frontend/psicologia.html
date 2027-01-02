@@ -726,7 +726,7 @@
                             </div>
                             <div class="card-body">
                                 <div class="row g-2 mb-3">
-                                    <div class="col-md-4">
+                                    <div class="col-md-3">
                                         <div class="input-group input-group-sm">
                                             <span class="input-group-text"><i class="fas fa-search"></i></span>
                                             <input type="text" 
@@ -735,6 +735,11 @@
                                                 placeholder="Buscar por nome ou matrícula..."
                                                 autocomplete="off">
                                         </div>
+                                    </div>
+                                    <div class="col-md-2">
+                                        <select id="filtroConcluidosTurma" class="form-select form-select-sm">
+                                            <option value="">Todas as turmas</option>
+                                        </select>
                                     </div>
                                     <div class="col-md-3">
                                         <select id="filtroConcluidosTipo" class="form-select form-select-sm">
@@ -747,7 +752,7 @@
                                             <option value="outros">Outros</option>
                                         </select>
                                     </div>
-                                    <div class="col-md-3">
+                                    <div class="col-md-2">
                                         <select id="filtroConcluidosResultado" class="form-select form-select-sm">
                                             <option value="">Todos os resultados</option>
                                             <option value="resolvido">✅ Resolvido</option>

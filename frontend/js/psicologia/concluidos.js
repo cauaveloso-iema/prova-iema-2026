@@ -2,7 +2,7 @@
 // Funções globais extraídas de psicologia.js (continuam acessíveis pelo onclick do HTML).
 
 function configurarFiltrosConcluidos() {
-    ['filtroConcluidosBusca', 'filtroConcluidosTipo', 'filtroConcluidosResultado'].forEach(id => {
+    ['filtroConcluidosBusca', 'filtroConcluidosTurma', 'filtroConcluidosTipo', 'filtroConcluidosResultado'].forEach(id => {
         const el = safeGet(id);
         if (!el) return;
         if (el.tagName === 'INPUT') {
@@ -16,6 +16,8 @@ function configurarFiltrosConcluidos() {
 
 function limparFiltrosConcluidos() {
     const busca = safeGet('filtroConcluidosBusca');
+    const turma = safeGet('filtroConcluidosTurma');
+    if (turma) turma.value = '';
     const tipo = safeGet('filtroConcluidosTipo');
     const resultado = safeGet('filtroConcluidosResultado');
     if (busca) busca.value = '';
@@ -40,6 +42,8 @@ async function carregarAtendimentosConcluidos(pagina = 1) {
         params.append('status', 'finalizado');
         params.append('limit', __concluidosPorPagina);
         params.append('page', pagina);
+        const turma = safeGet('filtroConcluidosTurma')?.value || '';
+        if (turma) params.append('turma', turma);
         if (tipo) params.append('tipo', tipo);
         if (busca) params.append('busca', busca);
         if (resultado) params.append('resultado', resultado);
@@ -48,6 +52,7 @@ async function carregarAtendimentosConcluidos(pagina = 1) {
         if (!data.success || !Array.isArray(data.atendimentos)) { container.innerHTML = `<div class="notificar notificar-warning">Nenhum atendimento encontrado</div>`; return; }
         __concluidosDados = data.atendimentos;
         __concluidosTotal = data.total || data.atendimentos.length;
+        preencherTurmasConcluidos(data.turmasDisponiveis);
         atualizarContadorConcluidos(data.total || data.atendimentos.length);
         renderizarListaConcluidos(data.atendimentos);
         renderizarPaginacaoConcluidos(data.totalPages || 1);
@@ -136,4 +141,14 @@ async function confirmarExclusaoMassa() {
         if (data.success) { mostrarToastConcluido(`✅ ${data.excluidos || 0} excluídos!`, 'success'); carregarAtendimentosConcluidos(1); carregarDashboard(); }
         else mostrarToastConcluido('❌ ' + (data.error || 'Erro'), 'error');
     } catch (error) { mostrarToastConcluido('Erro', 'error'); }
+}
+
+
+// Substitui a lista inteira (não duplica) e mantém a turma escolhida
+function preencherTurmasConcluidos(turmas) {
+    const select = safeGet('filtroConcluidosTurma');
+    if (!select || !Array.isArray(turmas)) return;
+    const escolhida = select.value;
+    select.replaceChildren(new Option('Todas as turmas', ''), ...turmas.map(t => new Option(t, t)));
+    select.value = escolhida;
 }

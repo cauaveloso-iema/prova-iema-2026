@@ -586,7 +586,7 @@
     function montarBandeirinhas() {
         var altura = alturaGuirlanda(), tiles = tilesNecessarios(altura);
         guirlandaAltura = altura; guirlandaTiles = tiles;
-        guirlandaEl.innerHTML = svgBandeirinhas(guirlandaCfg.cores, tiles, altura);
+        guirlandaEl.innerHTML = ajustarSvg(svgBandeirinhas(guirlandaCfg.cores, tiles, altura));
     }
     function aoRedimensionar() {
         clearTimeout(redimensionando);
@@ -597,31 +597,99 @@
         }, 200);
     }
 
+    // ------------------------------------------------------------------------
+    // CORES CONFORME O FUNDO DA PÁGINA
+    //   Fundo claro: cores originais. Fundo escuro ou colorido: as cores que se
+    //   confundem com ele viram um tom claro do mesmo matiz.
+    // ------------------------------------------------------------------------
+    var fundo = null; // [r,g,b] quando o fundo pede cores claras; null = fundo claro
+
+    function luminancia(c) {
+        var v = c.map(function (n) { n /= 255; return n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4); });
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    }
+    function contraste(a, b) {
+        var x = luminancia(a), y = luminancia(b);
+        return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+    }
+    // cores opacas do fundo de um elemento (cor sólida ou média do degradê)
+    function corDoElemento(el) {
+        var st = window.getComputedStyle(el);
+        var texto = st.backgroundImage.indexOf('gradient') >= 0 ? st.backgroundImage : st.backgroundColor;
+        var cores = (texto.match(/rgba?\([^)]+\)/g) || []).map(function (t) { return t.match(/[\d.]+/g).map(Number); })
+            .filter(function (c) { return c.length < 4 || c[3] > 0.5; });
+        if (!cores.length) return null;
+        return [0, 1, 2].map(function (i) { return cores.reduce(function (soma, c) { return soma + c[i]; }, 0) / cores.length; });
+    }
+    // o que está de fato atrás da faixa (ela não recebe cliques, então é ignorada aqui)
+    function lerFundo() {
+        var el = document.elementFromPoint(Math.round(window.innerWidth / 2), 8) || document.body;
+        var cor = null;
+        for (; el && !cor; el = el.parentElement) cor = corDoElemento(el);
+        return cor && contraste(cor, [255, 255, 255]) >= 2 ? cor.map(Math.round) : null;
+    }
+    function ajustarCor(hex) {
+        if (!fundo) return hex;
+        var h = hex.slice(1);
+        if (h.length === 3) h = h.replace(/./g, '$&$&');
+        var c = [0, 2, 4].map(function (i) { return parseInt(h.substr(i, 2), 16); });
+        if (contraste(c, fundo) >= 3) return hex;
+        var max = Math.max.apply(null, c), min = Math.min.apply(null, c), d = max - min, matiz = 0, sat = 0;
+        if (d) {
+            matiz = max === c[0] ? ((c[1] - c[2]) / d + 6) % 6 : max === c[1] ? (c[2] - c[0]) / d + 2 : (c[0] - c[1]) / d + 4;
+            sat = d / (255 - Math.abs(max + min - 255));
+        }
+        return 'hsl(' + Math.round(matiz * 60) + ',' + (sat > 0.25 ? 100 : Math.round(sat * 100)) + '%,82%)';
+    }
+    function ajustarSvg(svg) {
+        return svg.replace(/#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g, ajustarCor);
+    }
+    function conferirFundo() {
+        if (!guirlandaEl || document.hidden || document.getElementById('tc-especial')) return;
+        var novo = lerFundo();
+        if (String(novo) === String(fundo)) return;
+        fundo = novo;
+        desenharGuirlanda();
+    }
+
+    // desenhos que já têm fundo próprio (bandeira, azulejo, lousa) mantêm as cores originais
+    var CORES_FIXAS = { sao_luis: 1, independencia: 1, dia_do_professor: 1, adesao_maranhao: 1 };
+
+    function desenharGuirlanda() {
+        var el = guirlandaEl, cfg = guirlandaCfg;
+        el.innerHTML = '';
+        if (cfg.tipo === 'fita') {
+            var c = cfg.cores.map(ajustarCor);
+            el.style.backgroundImage = 'linear-gradient(90deg,' + c[0] + ',' + (c[1] || c[0]) + ',' + (c[2] || c[0]) + ',' + (c[1] || c[0]) + ',' + c[0] + ')';
+        } else if (cfg.tipo === 'luzes') {
+            el.style.backgroundImage = dataUrl(ajustarSvg(svgLuzes(cfg.cores, 'base')));
+            ['a', 'b'].forEach(function (g) {
+                var luz = document.createElement('div');
+                luz.className = 'tc-luz tc-luz-' + g;
+                luz.style.backgroundImage = dataUrl(ajustarSvg(svgLuzes(cfg.cores, g)));
+                el.appendChild(luz);
+            });
+        } else if (cfg.tipo === 'faixa') {
+            var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="20" viewBox="0 0 240 20">' + cfg.desenho() + '</svg>';
+            el.style.backgroundImage = dataUrl(CORES_FIXAS[temaAplicadoId] ? svg : ajustarSvg(svg));
+        } else { // bandeirinhas
+            montarBandeirinhas();
+        }
+    }
+
     function criarGuirlanda(cfg) {
         var el = document.createElement('div');
         el.className = 'tc-guirlanda tc-' + cfg.tipo;
         el.setAttribute('aria-hidden', 'true');
         guirlandaEl = el; guirlandaCfg = cfg;
 
-        if (cfg.tipo === 'fita') {
-            var c = cfg.cores;
-            el.style.backgroundImage = 'linear-gradient(90deg,' + c[0] + ',' + (c[1] || c[0]) + ',' + (c[2] || c[0]) + ',' + (c[1] || c[0]) + ',' + c[0] + ')';
-        } else if (cfg.tipo === 'luzes') {
-            el.style.backgroundImage = dataUrl(svgLuzes(cfg.cores, 'base'));
-            ['a', 'b'].forEach(function (g) {
-                var luz = document.createElement('div');
-                luz.className = 'tc-luz tc-luz-' + g;
-                luz.style.backgroundImage = dataUrl(svgLuzes(cfg.cores, g));
-                el.appendChild(luz);
-            });
-        } else if (cfg.tipo === 'faixa') {
-            el.className += ' tc-' + cfg.movimento;
-            el.style.backgroundImage = dataUrl('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="20" viewBox="0 0 240 20">' + cfg.desenho() + '</svg>');
-        } else { // bandeirinhas
-            montarBandeirinhas();
-            window.addEventListener('resize', aoRedimensionar);
-        }
+        if (cfg.tipo === 'faixa') el.className += ' tc-' + cfg.movimento;
+        if (cfg.tipo === 'bandeirinhas') window.addEventListener('resize', aoRedimensionar);
+        fundo = lerFundo();
+        desenharGuirlanda();
         document.body.appendChild(el);
+        // o fundo muda com o perfil, o modo escuro ou a rolagem: confere de tempos em tempos
+        setInterval(conferirFundo, 1500);
     }
 
     // ------------------------------------------------------------------------

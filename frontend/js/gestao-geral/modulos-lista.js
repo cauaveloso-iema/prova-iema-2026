@@ -539,9 +539,11 @@ async function carregarOpcoesFiltrosLista(modulo) {
             });
             const d = await r.json();
             if (d.success) {
-                d.turmas.forEach(t => {
-                    selectTurma.innerHTML += `<option value="${escapeHTML(t)}">${escapeHTML(t)}</option>`;
-                });
+                // Substitui a lista inteira: chamadas simultâneas não duplicam as turmas
+                const escolhida = selectTurma.value;
+                const primeira = selectTurma.options[0]?.outerHTML || '<option value="">Todas as turmas</option>';
+                selectTurma.innerHTML = primeira + d.turmas.map(t => `<option value="${escapeHTML(t)}">${escapeHTML(t)}</option>`).join('');
+                selectTurma.value = escolhida;
             }
         } catch (e) { console.warn(e); }
     }
