@@ -499,7 +499,7 @@ class VisitasAdmin {
                     <div style="margin-top: 15px; padding: 12px; background: white; border-radius: 10px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                         <i class="fas fa-link" style="color: #3b82f6;"></i>
                         <input type="text" readonly id="linkPublicoInputVisitas" 
-                            value="${window.location.origin}/visitas-publico.html"
+                            value="${window.location.origin}/visitas-publico.html${window.epQuery || ''}"
                             style="flex: 1; padding: 8px 12px; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 13px; font-family: monospace; min-width: 250px;">
                         <button onclick="visitasAdmin.copiarLinkPublico()" 
                                 class="btn-filter" 
@@ -2477,7 +2477,7 @@ class VisitasAdmin {
     }
 
     async copiarLinkPublico() {
-        const link = `${window.location.origin}/visitas-publico.html`;
+        const link = `${window.location.origin}/visitas-publico.html${window.epQuery || ''}`;
 
         try {
             if (navigator.clipboard && window.isSecureContext) {
@@ -2501,12 +2501,12 @@ class VisitasAdmin {
     }
 
     abrirPaginaPublica() {
-        const url = `${window.location.origin}/visitas-publico.html`;
+        const url = `${window.location.origin}/visitas-publico.html${window.epQuery || ''}`;
         window.open(url, '_blank');
     }
 
     abrirQRCodePublico() {
-        const url = `${window.location.origin}/visitas-publico.html`;
+        const url = `${window.location.origin}/visitas-publico.html${window.epQuery || ''}`;
         const modalBody = document.getElementById('modalBody');
         const modalTitle = document.getElementById('modalTitle');
         const modalSaveBtn = document.getElementById('modalSaveBtn');
@@ -2653,7 +2653,7 @@ class VisitasAdmin {
             return;
         }
 
-        const url = `${window.location.origin}/visitas-publico.html`;
+        const url = `${window.location.origin}/visitas-publico.html${window.epQuery || ''}`;
         const html = `
             <!DOCTYPE html>
             <html>

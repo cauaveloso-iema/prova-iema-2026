@@ -2163,7 +2163,7 @@ async function verInscricoes(eventoId, titulo, slug) {
     const elTitulo = document.getElementById('insc-evento-titulo');
     if (elTitulo) elTitulo.textContent = titulo;
 
-    const link = `${location.origin}/eventos/inscricao.html?slug=${encodeURIComponent(slug)}`;
+    const link = `${location.origin}/eventos/inscricao.html?slug=${encodeURIComponent(slug)}${(window.epQuery || '').replace('?', '&')}`;
     const a = document.getElementById('link-publico');
     if (a) {
         a.href = link;

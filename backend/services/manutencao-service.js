@@ -25,9 +25,11 @@ const ROTAS_LIVRES = [
 ];
 
 const CHAVES = ['modoManutencao', 'manutencaoMensagem', 'manutencaoPrevisao', 'manutencaoInicio', 'manutencaoFim', 'manutencaoAtivadaEm'];
-let cache = { valores: {}, em: 0 };
+const caches = new Map(); // um por escola
 
 async function obterConfig() {
+    const escola = require('./tenant').atual() || 'todas';
+    let cache = caches.get(escola) || { valores: {}, em: 0 };
     if (Date.now() - cache.em >= TTL_MS) {
         try {
             const Config = mongoose.model('Config');
@@ -47,6 +49,7 @@ async function obterConfig() {
                 delete valores.manutencaoAtivadaEm;
             }
             cache = { valores, em: Date.now() };
+            caches.set(escola, cache);
         } catch (error) {
             console.warn('⚠️ Erro ao buscar config de manutenção:', error.message);
         }

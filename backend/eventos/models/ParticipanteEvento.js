@@ -72,7 +72,7 @@ const ParticipanteEventoSchema = new mongoose.Schema({
     },
 
     ativo: { type: Boolean, default: true }
-}, { timestamps: true, strictPopulate: false });
+}, { timestamps: true, campoTenant: 'unidade', strictPopulate: false });
 
 // ---- Setters / Getters ----
 ParticipanteEventoSchema.methods.setCPF = function (cpf) {

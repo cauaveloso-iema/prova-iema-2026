@@ -519,11 +519,18 @@
         });
     }
 
-    document.addEventListener('DOMContentLoaded', function () {
+    document.addEventListener('DOMContentLoaded', async function () {
         const origin = window.location.origin;
-        const urlInscricao = origin + '/inscricoes/inscricao-publica.html';
-        const urlBiometria = origin + '/inscricoes/vincular-biometria.html';
-        const urlConsulta = origin + '/inscricoes/inscricao-publica.html#consulta';
+        // link da escola em uso (o IEMA Centro continua sem parâmetro)
+        let q = '';
+        try {
+            const r = await fetch('/api/instituicoes/atual', { headers: { Authorization: 'Bearer ' + localStorage.getItem('auth_token') } });
+            const slug = (await r.json()).atual?.slug;
+            if (slug && slug !== 'iema-centro') q = '?instituicao=' + slug;
+        } catch (_) { /* mantém o link padrão */ }
+        const urlInscricao = origin + '/inscricoes/inscricao-publica.html' + q;
+        const urlBiometria = origin + '/inscricoes/vincular-biometria.html' + q;
+        const urlConsulta = origin + '/inscricoes/inscricao-publica.html' + q + '#consulta';
 
         const originEl = document.getElementById('qr-origin');
         if (originEl) originEl.textContent = origin;

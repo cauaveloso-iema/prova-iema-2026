@@ -18,7 +18,7 @@ const mongoose = require('mongoose');
 
 const CHAVE = 'sistema.anoLetivo';
 const TTL_MS = 30 * 1000;
-let cache = { valor: null, expira: 0 };
+const caches = new Map(); // um por escola
 
 function anoAtualBR() {
   return parseInt(
@@ -60,7 +60,9 @@ function normalizar(bruto) {
 }
 
 async function obterConfig(forcar = false) {
-  if (!forcar && cache.valor && cache.expira > Date.now()) return cache.valor;
+  const escola = require('./tenant').atual() || 'todas';
+  const cache = caches.get(escola);
+  if (!forcar && cache && cache.expira > Date.now()) return cache.valor;
   let valor;
   try {
     const doc = await getConfigModel().findOne({ chave: CHAVE }).lean();
@@ -68,12 +70,12 @@ async function obterConfig(forcar = false) {
   } catch (e) {
     valor = normalizar(null); // desabilitado
   }
-  cache = { valor, expira: Date.now() + TTL_MS };
+  caches.set(escola, { valor, expira: Date.now() + TTL_MS });
   return valor;
 }
 
 function invalidarCache() {
-  cache = { valor: null, expira: 0 };
+  caches.clear();
 }
 
 // Valida e salva (usado pela tela do admin)

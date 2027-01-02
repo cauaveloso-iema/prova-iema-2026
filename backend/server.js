@@ -60,6 +60,11 @@ try {
   console.warn('⚠️ Lixeira automática indisponível:', err.message);
 }
 
+// Multi-instituição: precisa vir antes de qualquer model
+const tenant = require('./services/tenant');
+mongoose.plugin(tenant.plugin);
+require('./models/Instituicao');
+
 // ============================================================================
 // LOGGER
 // ============================================================================
@@ -194,6 +199,14 @@ app.use(compression());
 
 // Cookies
 app.use(cookieParser());
+// link público com ?instituicao=escola: lembra a escola nas chamadas seguintes
+app.use((req, res, next) => {
+  const s = String(req.query.instituicao || '');
+  if (/^[a-z0-9-]+$/.test(s)) res.cookie('inst_pub', s, { sameSite: 'lax' });
+  next();
+});
+app.use(tenant.middleware);
+app.use(require('./services/identidade'));
 
 // ============================================================================
 // CORS
@@ -1342,6 +1355,7 @@ app.use('/api/chatbot', require('./routes/chatbot'));
 app.use('/api/setor-pedagogico', require('./routes/setor-pedagogico'));
 
 // ── Rotas de Cadastro, Auth, Face ID e WebAuthn ──
+app.use('/api/instituicoes', require('./routes/instituicoes'));
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/auth', require('./routes/face-id'));
 app.use('/api/ajuda', require('./routes/ajuda'));

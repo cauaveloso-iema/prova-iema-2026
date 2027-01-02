@@ -58,10 +58,10 @@ router.post('/register', async (req, res) => {
     }
 
     const emailNormalizado = String(email).toLowerCase().trim();
-    if (!emailNormalizado.endsWith('@iemasaoluiscentro.net')) {
+    if (!(await require('../services/tenant').emailValido(emailNormalizado))) {
       return res.status(400).json({
         success: false,
-        error: 'Apenas emails institucionais (@iemasaoluiscentro.net) são permitidos'
+        error: await require('../services/tenant').msgEmail()
       });
     }
 

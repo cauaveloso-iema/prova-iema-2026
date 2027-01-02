@@ -327,7 +327,7 @@
     });
     $('btn-email').addEventListener('click', () => {
         if (!emails.length) { $('aviso').textContent = 'Nenhum e-mail de participante encontrado.'; return; }
-        const corpo = `Olá!\n\nSeu certificado de ${cfg().titulo} está disponível. Entre em ${location.origin}/eventos/minhas-inscricoes.html e clique em "Certificado".\n\nObrigado pela participação!`;
+        const corpo = `Olá!\n\nSeu certificado de ${cfg().titulo} está disponível. Entre em ${location.origin}/eventos/minhas-inscricoes.html${window.epQuery || ''} e clique em "Certificado".\n\nObrigado pela participação!`;
         if (navigator.clipboard) navigator.clipboard.writeText(emails.join(', ')).catch(() => {});
         $('aviso').textContent = `${emails.length} e-mail(s) copiados. Se o programa de e-mail abrir sem destinatários, cole no campo Cco.`;
         const cco = emails.join(',');

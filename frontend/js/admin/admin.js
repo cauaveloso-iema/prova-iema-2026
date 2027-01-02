@@ -5738,7 +5738,7 @@ class AdminPanel {
     recarregarProtagonismo() { this.recarregarIframe('protagonismo'); }
     abrirProtagonismoNovaAba() { this.abrirIframeNovaAba('protagonismo'); }
     abrirProtagonismoPublico() {
-        window.open('/protagonismo-publico.html', '_blank');
+        window.open('/protagonismo-publico.html' + (window.epQuery || ''), '_blank');
         this.showToast('📱 Página pública aberta em nova aba', 'success');
     }
 
@@ -5755,7 +5755,7 @@ class AdminPanel {
     recarregarBiblioteca() { this.recarregarIframe('biblioteca'); }
     abrirBibliotecaNovaAba() { this.abrirIframeNovaAba('biblioteca'); }
     abrirBibliotecaPublico() {
-        window.open('/biblioteca-publico.html', '_blank');
+        window.open('/biblioteca-publico.html' + (window.epQuery || ''), '_blank');
         this.showToast('📱 Página pública aberta em nova aba', 'success');
     }
 

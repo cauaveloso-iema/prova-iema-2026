@@ -228,13 +228,13 @@ function iniciarAgendador(minutosAntes = 5, intervaloMs = 60 * 1000) {
 
   // Primeira verificação após 15s (dá tempo do Mongo conectar)
   setTimeout(() => {
-    verificarLembretes(minutosAntes).catch(err =>
+    require('./tenant').porEscola(() => verificarLembretes(minutosAntes)).catch(err =>
       console.error('❌ [LEMBRETES] erro na 1ª verificação:', err.message)
     );
   }, 15 * 1000);
 
   intervalId = setInterval(() => {
-    verificarLembretes(minutosAntes).catch(err =>
+    require('./tenant').porEscola(() => verificarLembretes(minutosAntes)).catch(err =>
       console.error('❌ [LEMBRETES] erro na verificação periódica:', err.message)
     );
   }, intervaloMs);

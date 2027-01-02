@@ -81,6 +81,7 @@ async function dispararNotificacoesAniversario() {
 function iniciarCronAniversarios() {
   // Roda a cada 30 minutos
   cron.schedule('*/30 * * * *', async () => {
+    await require('./tenant').porEscola(async () => {
     try {
       const cfg = await ConfiguracaoProtagonismo.getConfig();
       const anivCfg = cfg.aniversarios || {};
@@ -97,6 +98,7 @@ function iniciarCronAniversarios() {
     } catch (err) {
       console.error('❌ Erro no cron de aniversários:', err.message);
     }
+    });
   });
   
 }

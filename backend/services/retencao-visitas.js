@@ -86,7 +86,7 @@ function iniciarCronJobs() {
   try {
     cron.schedule('0 3 * * *', async () => {
       try {
-        await anonimizarTermosExpirados();
+        await require('./tenant').porEscola(anonimizarTermosExpirados);
       } catch (err) {
         console.error('❌ Erro no cron de anonimização:', err.message);
       }

@@ -2572,14 +2572,14 @@ function imprimirOuBaixarBib(nome, html) {
 
 // ========== QR CODE ==========
 function abrirModalQRCode() {
-  const url = window.location.origin + '/biblioteca-publico.html';
+  const url = window.location.origin + '/biblioteca-publico.html' + (window.epQuery || '');
   safeGet('qrCodeUrlTexto').textContent = url;
   safeGet('qrCodeImg').src = `https://api.qrserver.com/v1/create-qr-code/?size=400x400&margin=10&data=${encodeURIComponent(url)}`;
   modalQRCode.show();
 }
 
 function baixarQRCode() {
-  const url = window.location.origin + '/biblioteca-publico.html';
+  const url = window.location.origin + '/biblioteca-publico.html' + (window.epQuery || '');
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=1000x1000&margin=20&data=${encodeURIComponent(url)}`;
   if (window.AppInventor) {
     mostrarToast('📥 Baixando QR Code...', 'info');
@@ -2600,7 +2600,7 @@ function baixarQRCode() {
 }
 
 function imprimirQRCode() {
-  const url = window.location.origin + '/biblioteca-publico.html';
+  const url = window.location.origin + '/biblioteca-publico.html' + (window.epQuery || '');
   const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=600x600&margin=20&data=${encodeURIComponent(url)}`;
   imprimirOuBaixarBib('qrcode_biblioteca_folha', `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>QR Code Biblioteca</title>
     <style>body { display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; font-family: Arial; }

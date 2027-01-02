@@ -19,9 +19,9 @@ const UserSchema = new mongoose.Schema({
     trim: true,
     validate: {
       validator: function(v) {
-        return v.endsWith('@iemasaoluiscentro.net');
+        return require('../services/tenant').emailValido(v, this?.instituicao);
       },
-      message: 'Email deve ser institucional (@iemasaoluiscentro.net)'
+      message: 'Email fora do domínio permitido nesta instituição'
     }
   },
   cpf: {

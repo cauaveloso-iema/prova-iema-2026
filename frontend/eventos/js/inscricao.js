@@ -1613,7 +1613,7 @@ async function abrirModalAssinaturaQR(aIdx, alunoIdx) {
         if (!resp.success) throw new Error(resp.error || 'Erro ao criar sessão');
 
         const slug = getSlug();
-        const urlAssinatura = `${window.location.origin}${window.location.pathname}?slug=${encodeURIComponent(slug)}&assinatura=${sessaoId}`;
+        const urlAssinatura = `${window.location.origin}${window.location.pathname}?slug=${encodeURIComponent(slug)}&assinatura=${sessaoId}&instituicao=${(document.cookie.match(/(?:^|; )inst_pub=([a-z0-9-]+)/) || [])[1] || ''}`;
         let qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(urlAssinatura)}`;
         try {
             const qrResp = await api('/api/eventos/publico/qrcode', { method: 'POST', body: JSON.stringify({ url: urlAssinatura }) }, false);

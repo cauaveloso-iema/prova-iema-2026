@@ -2116,11 +2116,11 @@ function iniciarSchedulerAlertas24h() {
   if (schedulerInterval) clearInterval(schedulerInterval);
   
   setTimeout(async () => {
-    await processarAlertas24h();
+    await require('../services/tenant').porEscola(processarAlertas24h);
   }, 30000);
   
   schedulerInterval = setInterval(async () => {
-    await processarAlertas24h();
+    await require('../services/tenant').porEscola(processarAlertas24h);
   }, 5 * 60 * 1000);
   
   console.log('⏰ [SCHEDULER PSI] Agendador iniciado');

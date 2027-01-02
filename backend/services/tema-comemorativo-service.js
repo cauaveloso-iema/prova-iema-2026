@@ -24,7 +24,7 @@ const mongoose = require('mongoose');
 const CHAVE = 'sistema.temasComemorativos';
 const TTL_MS = 60 * 1000;
 const MAX_MENSAGEM = 160;
-let cache = { valor: null, expira: 0 };
+const caches = new Map(); // um por escola
 
 // Ordem = prioridade quando duas datas se sobrepõem
 // (ex.: Ano Novo vence o Natal em 27/12; Dia do Estudante vence o Dia dos Pais).
@@ -127,7 +127,9 @@ function getConfigModel() {
 }
 
 async function obterConfig(forcar = false) {
-  if (!forcar && cache.valor && cache.expira > Date.now()) return cache.valor;
+  const escola = require('./tenant').atual() || 'todas';
+  const cache = caches.get(escola);
+  if (!forcar && cache && cache.expira > Date.now()) return cache.valor;
   let valor;
   try {
     const doc = await getConfigModel().findOne({ chave: CHAVE }).lean();
@@ -135,12 +137,12 @@ async function obterConfig(forcar = false) {
   } catch (e) {
     valor = normalizar(PADRAO);
   }
-  cache = { valor, expira: Date.now() + TTL_MS };
+  caches.set(escola, { valor, expira: Date.now() + TTL_MS });
   return valor;
 }
 
 function invalidarCache() {
-  cache = { valor: null, expira: 0 };
+  caches.clear();
 }
 
 async function salvarConfig(entrada, userId) {

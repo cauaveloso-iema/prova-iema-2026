@@ -1642,15 +1642,14 @@ router.get('/usuarios', authenticateTokenLocal, isSuperAdmin, async (req, res) =
 router.post('/usuarios', authenticateTokenLocal, isSuperAdmin, verificarPermissaoSuperAdmin, async (req, res) => {
   try {
     const userData = req.body;
-
     logger.info('📝 Admin criando usuário:', userData.email);
 
     if (req.userRole === 'admin' && userData.role === 'super_admin') {
       return res.status(403).json({ success: false, error: 'Administradores não podem criar Super Admins' });
     }
 
-    if (userData.email && !userData.email.toLowerCase().endsWith('@iemasaoluiscentro.net')) {
-      return res.status(400).json({ success: false, error: 'Somente emails institucionais (@iemasaoluiscentro.net) são permitidos' });
+    if (userData.email && !(await require('../services/tenant').emailValido(userData.email))) {
+      return res.status(400).json({ success: false, error: await require('../services/tenant').msgEmail() });
     }
 
     const existingUser = await User.findOne({
@@ -1669,7 +1668,7 @@ router.post('/usuarios', authenticateTokenLocal, isSuperAdmin, verificarPermissa
     }
 
     if (userData.role === 'aluno') {
-      if (!userData.curso) return res.status(400).json({ success: false, error: 'Curso é obrigatório para alunos' });
+      if (!userData.curso && await require('../services/tenant').temCursos()) return res.status(400).json({ success: false, error: 'Curso é obrigatório para alunos' });
       if (!userData.turma) return res.status(400).json({ success: false, error: 'Turma é obrigatória para alunos' });
     }
 
@@ -1915,10 +1914,10 @@ router.put(
       delete updates.removerFoto;
 
       // ============ VALIDAÇÕES ============
-      if (updates.email && !updates.email.toLowerCase().endsWith('@iemasaoluiscentro.net')) {
+      if (updates.email && !(await require('../services/tenant').emailValido(updates.email))) {
         return res.status(400).json({
           success: false,
-          error: 'Somente emails institucionais (@iemasaoluiscentro.net) são permitidos'
+          error: await require('../services/tenant').msgEmail()
         });
       }
 
