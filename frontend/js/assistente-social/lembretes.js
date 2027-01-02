@@ -75,7 +75,7 @@ function enviarNotificacao(titulo, corpo, urgente = false, onClick = null) {
     if (Notification.permission !== 'granted') return;
     try {
         const notif = new Notification(titulo, {
-            body: corpo, icon: '/icons/favicon.ico', badge: '/icons/favicon.ico',
+            body: corpo, icon: '/icons/favicon.svg', badge: '/icons/favicon.svg',
             tag: urgente ? 'assistente-urgente' : 'assistente-lembrete',
             requireInteraction: urgente, vibrate: urgente ? [200, 100, 200] : [100]
         });

@@ -1002,7 +1002,7 @@
                             <label><i class="fas fa-favicon"></i> Favicon URL (opcional)</label>
                             <input type="text" id="config_favicon_url" class="form-control" 
                                 value="${config?.aparencia?.faviconUrl || ''}" 
-                                placeholder="https://exemplo.com/favicon.ico">
+                                placeholder="https://exemplo.com/favicon.svg">
                         </div>
                         
                         <div class="checkbox-group">

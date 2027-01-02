@@ -71,7 +71,7 @@ async function atualizarContadorAtendimentosAntigos() {
                 try {
                     new Notification('⚠️ Atendimentos há mais de 24h na Enfermaria', {
                         body: `Você tem ${total} atendimento(s) em andamento há mais de 24h. Verifique se já foram finalizados.`,
-                        icon: '/icons/favicon.ico',
+                        icon: '/icons/favicon.svg',
                         tag: 'alerta-24h-enf'
                     });
                 } catch (e) {}

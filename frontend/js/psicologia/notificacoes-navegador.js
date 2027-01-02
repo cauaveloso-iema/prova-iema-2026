@@ -94,8 +94,8 @@ function enviarNotificacao(titulo, corpo, urgente = false, onClick = null) {
     try {
         const notif = new Notification(titulo, {
             body: corpo,
-            icon: '/icons/favicon.ico',
-            badge: '/icons/favicon.ico',
+            icon: '/icons/favicon.svg',
+            badge: '/icons/favicon.svg',
             tag: urgente ? 'psicologia-urgente' : 'psicologia-lembrete',
             requireInteraction: urgente,
             vibrate: urgente ? [200, 100, 200] : [100],

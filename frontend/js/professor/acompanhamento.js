@@ -428,8 +428,8 @@ function enviarNotificacaoNavegador(novo) {
         
         const notif = new Notification(titulo, {
             body: corpo,
-            icon: '/icons/favicon.ico',
-            badge: '/icons/favicon.ico',
+            icon: '/icons/favicon.svg',
+            badge: '/icons/favicon.svg',
             tag: `acompanhamento-${novo.atendimentoId}`,
             requireInteraction: false,
             silent: false,

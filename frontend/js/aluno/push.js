@@ -121,8 +121,8 @@ function mostrarNotificacaoBoasVindas() {
     if (Notification.permission === 'granted') {
         new Notification('📱 Notificações ativadas!', {
             body: 'Você receberá mostrarMensagemAlunoas de provas, resultados e mensagens importantes',
-            icon: '/icons/favicon.ico',
-            badge: '/icons/favicon.ico',
+            icon: '/icons/favicon.svg',
+            badge: '/icons/favicon.svg',
             vibrate: [200, 100, 200],
             tag: 'boas-vindas-push',
             silent: false,
@@ -244,7 +244,7 @@ window.testarNotificacao = function() {
     if (Notification.permission === 'granted') {
         new Notification('🔔 Teste manual', {
             body: 'Notificação de teste',
-            icon: '/icons/favicon.ico'
+            icon: '/icons/favicon.svg'
         });
         console.log('✅ Notificação enviada');
     } else {
