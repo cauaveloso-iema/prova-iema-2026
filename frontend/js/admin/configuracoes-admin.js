@@ -1751,7 +1751,11 @@
                             <label style="font-weight: 600; display: block; margin-bottom: 5px;">Ano letivo vigente</label>
                             <select id="anoLetivo_vigente" class="form-control"
                                     style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #e5e7eb;"></select>
-                            <small style="color: #6b7280;">É o ano padrão de quem abre o painel.</small>
+                            <label style="display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; cursor: pointer;">
+                                <input type="checkbox" id="anoLetivo_automatico" onchange="admin.atualizarOpcoesAnoLetivo()">
+                                Atualizar sozinho (ano atual)
+                            </label>
+                            <small style="color: #6b7280;">É o ano padrão de quem abre o painel. Desmarque para escolher manualmente.</small>
                         </div>
                         <div>
                             <label style="font-weight: 600; display: block; margin-bottom: 5px;">Turmas do cadastro de alunos correspondem a</label>
@@ -1791,6 +1795,10 @@
     // Reconstrói os selects de "vigente" e "ano-base" a partir da lista digitada
     atualizarOpcoesAnoLetivo(vigente, base) {
         const anos = this._anosDigitadosAnoLetivo();
+        const automatico = document.getElementById('anoLetivo_automatico')?.checked === true;
+        const anoAtual = parseInt(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric' }).format(new Date()), 10);
+        if (automatico && !anos.includes(anoAtual)) anos.push(anoAtual);
+        anos.sort((a, b) => a - b);
         const selV = document.getElementById('anoLetivo_vigente');
         const selB = document.getElementById('anoLetivo_base');
         if (!selV || !selB) return;
@@ -1801,6 +1809,8 @@
         selB.innerHTML = opcoes;
         selV.value = anos.includes(vAtual) ? vAtual : (anos[anos.length - 1] || '');
         selB.value = anos.includes(bAtual) ? bAtual : (anos[0] || '');
+        if (automatico) selV.value = anoAtual;
+        selV.disabled = automatico;
     },
 
     async carregarAnoLetivoConfig() {
@@ -1818,6 +1828,7 @@
             document.getElementById('anoLetivo_habilitado').checked = cfg.habilitado === true;
             document.getElementById('anoLetivo_anos').value = (cfg.anos || []).join(', ');
             document.getElementById('anoLetivo_serieMaxima').value = cfg.serieMaxima || 3;
+            document.getElementById('anoLetivo_automatico').checked = cfg.vigenteAutomatico !== false;
             this.atualizarOpcoesAnoLetivo(cfg.anoVigente, cfg.anoBaseTurmas);
 
             if (carregando) carregando.style.display = 'none';
@@ -1839,6 +1850,7 @@
                 habilitado: document.getElementById('anoLetivo_habilitado').checked,
                 anos: this._anosDigitadosAnoLetivo(),
                 anoVigente: parseInt(document.getElementById('anoLetivo_vigente').value, 10),
+                vigenteAutomatico: document.getElementById('anoLetivo_automatico').checked,
                 anoBaseTurmas: parseInt(document.getElementById('anoLetivo_base').value, 10),
                 serieMaxima: parseInt(document.getElementById('anoLetivo_serieMaxima').value, 10) || 3
             };

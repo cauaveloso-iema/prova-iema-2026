@@ -7,6 +7,8 @@
 //
 // - habilitado = false  -> TUDO funciona como antes (sem filtro, sem seletor).
 // - habilitado = true   -> cada módulo filtra por ano letivo; o ano padrão é o anoVigente.
+// - vigenteAutomatico   -> true (padrão): o vigente é o ano do calendário e vira sozinho em 1º de janeiro.
+//                          false: vale o anoVigente escolhido pelo admin.
 // - anoBaseTurmas       -> ano a que User.turma (cadastro dos alunos) corresponde hoje.
 //                          Se o cadastro ainda está com as turmas de 2027, em 2027 o sistema
 //                          mostra 101 como 201, 201 como 301. Depois que a escola realocar os
@@ -35,16 +37,22 @@ function normalizar(bruto) {
   let anos = Array.isArray(b.anos)
     ? b.anos.map(a => parseInt(a, 10)).filter(a => a >= 2000 && a <= 2100)
     : [];
-  let vigente = parseInt(b.anoVigente, 10);
+  const automatico = b.vigenteAutomatico !== false; // configurações antigas entram no automático
+  let vigente = automatico ? anoAtualBR() : parseInt(b.anoVigente, 10);
+  // Inclui no seletor os anos que passaram desde o último salvo (sem buracos)
+  if (automatico && anos.length) {
+    for (let a = Math.max(...anos) + 1; a < vigente; a++) anos.push(a);
+  }
   if (!vigente) vigente = anos.length ? anos[anos.length - 1] : anoAtualBR();
   anos = [...new Set([...anos, vigente])].sort((a, b) => a - b);
 
   let base = parseInt(b.anoBaseTurmas, 10);
-  if (!base) base = anos[0];
+  if (!base) base = anos[0]; // o ano-base NÃO avança sozinho: depende do cadastro das turmas
 
   return {
     habilitado: b.habilitado === true,
     anoVigente: vigente,
+    vigenteAutomatico: automatico,
     anos,
     anoBaseTurmas: base,
     serieMaxima: parseInt(b.serieMaxima, 10) || 3
