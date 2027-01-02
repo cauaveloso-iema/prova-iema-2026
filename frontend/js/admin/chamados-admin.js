@@ -19,25 +19,36 @@
     const COR = { Portal: '#475569', Eventos: '#7c3aed', 'Inscrições': '#047857' };
     const selo = c => `<span style="display:inline-block;padding:2px 10px;border-radius:50px;font-size:12px;font-weight:700;color:#fff;background:${COR[sistema(c)]}">${NOMES[sistema(c)]}</span>`;
     let origem = '', perfil = '', chamados = [], totais = {}, filtro = '', busca = '', selecionado = null, timer;
+    let pagina = 1, paginas = 1, total = 0, perfis = [], pedido = 0, espera;
     const el = id => document.getElementById(id);
     const data = d => new Date(d).toLocaleString('pt-BR');
 
     async function atualizar() {
-        try { ({ chamados, totais } = await api()); desenhar(); }
-        catch (e) { if (el('chLista')) el('chLista').textContent = e.message; }
+        const meu = ++pedido;
+        try {
+            const d = await api('?' + new URLSearchParams({ pagina, status: filtro, perfil, sistema: origem, busca }));
+            if (meu !== pedido) return; // chegou uma resposta antiga
+            ({ chamados, totais, pagina, paginas, total, perfis } = d);
+            desenhar();
+        } catch (e) { if (meu === pedido && el('chLista')) el('chLista').textContent = e.message; }
     }
+    // Novo filtro ou busca começa na primeira página
+    const filtrar = () => { pagina = 1; atualizar(); };
 
     function desenhar() {
         if (!el('chLista')) return;
+        el('chPerfil').innerHTML = '<option value="">Todos os perfis</option>' + perfis.filter(Boolean).map(p => `<option ${p === perfil ? 'selected' : ''}>${esc(p)}</option>`).join('');
         el('chFiltros').innerHTML = [['', 'Todos'], ...Object.entries(STATUS)].map(([k, n]) =>
             `<button data-f="${k}" aria-pressed="${filtro === k}"><b>${k ? totais[k] || 0 : Object.values(totais).reduce((a, b) => a + b, 0)}</b>${n}</button>`).join('');
-        const visiveis = chamados.filter(c => (!filtro || c.status === filtro) && (!perfil || c.perfil === perfil) && (!origem || sistema(c) === origem) &&
-            `${c.protocolo} ${c.nome} ${c.telefone} ${c.email || ''}`.toLowerCase().includes(busca));
-        el('chLista').innerHTML = visiveis.map(c => `<button class="item ${c.status}" data-id="${c._id}" aria-current="${c._id === selecionado}">
+        el('chLista').innerHTML = chamados.map(c => `<button class="item ${c.status}" data-id="${c._id}" aria-current="${c._id === selecionado}">
             <span class="linha"><b>${c.naoLidoEquipe ? '<i class="novo" title="Não lido"></i>' : ''}${esc(c.nome)}</b><span class="st ${c.status}">${STATUS[c.status]}</span></span>
             <span>${esc(c.categoria)}${c.tema ? ': ' + esc(c.tema) : ''}</span>
             <span class="linha">${selo(c)}${c.prioridade === 'alta' ? '<span class="st aberto">Prioridade alta</span>' : ''}</span>
             <small>${c.protocolo}, ${esc(c.perfil)}, atualizado em ${data(c.updatedAt)}</small></button>`).join('') || '<p class="vazio">Nenhum chamado encontrado. Ajuste os filtros ou a busca.</p>';
+        if (paginas > 1) el('chLista').insertAdjacentHTML('beforeend', `<nav class="paginas" aria-label="Páginas">
+            <button type="button" class="campo" data-pg="${pagina - 1}" ${pagina === 1 ? 'disabled' : ''}>Anterior</button>
+            <small>Página ${pagina} de ${paginas} (${total} chamados)</small>
+            <button type="button" class="campo" data-pg="${pagina + 1}" ${pagina === paginas ? 'disabled' : ''}>Próxima</button></nav>`);
     }
 
     const anexosDe = m => (m.anexos || []).map(a => new Date(a.expiraEm) < new Date()
@@ -51,9 +62,14 @@
         setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
 
-    function abrir() {
-        const c = chamados.find(x => x._id === selecionado);
-        if (!c) return;
+    async function abrir() {
+        const id = selecionado;
+        if (!id) return;
+        let c;
+        try { c = await api('/' + id); }
+        catch (e) { if (id === selecionado && el('chDetalhe')) el('chDetalhe').textContent = e.message; return; }
+        // Outro chamado foi escolhido enquanto este carregava
+        if (id !== selecionado || !el('chDetalhe')) return;
         el('chDetalhe').innerHTML = `<header><div><h2>${esc(c.nome)}</h2><small>Protocolo ${c.protocolo}</small></div><span class="st ${c.status}">${STATUS[c.status]}</span></header>
             <dl>${[['Sistema', NOMES[sistema(c)]], ['Perfil', c.perfil], ['Assunto', c.categoria], ['Tema', c.tema], ['Turma', c.turma], ['Curso', c.curso], ['Telefone', c.telefone], ['E-mail', c.email], ['Página', c.pagina], ['Aberto em', data(c.createdAt)]].filter(x => x[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
             <div class="conversa">${c.mensagens.map(m => `<div class="msg ${m.autor === 'equipe' ? 'equipe' : ''}"><small>${esc(m.nome || (m.autor === 'equipe' ? 'Suporte' : ''))}, ${data(m.data)}</small><br>${esc(m.texto)}${anexosDe(m)}</div>`).join('')}</div>
@@ -115,26 +131,24 @@
 .chm .msg{max-width:85%;margin:0 15% 8px 0;padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;white-space:pre-wrap;overflow-wrap:anywhere}.chm .msg.equipe{margin:0 0 8px auto;background:#eff6ff;border-color:#bfdbfe}
 .chm textarea{width:100%;box-sizing:border-box;margin:8px 0}.chm footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
 .chm #chSalvar{margin-left:auto;padding:11px 22px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}.chm #chSalvar:disabled{opacity:.6}.chm #chExcluir{padding:10px 16px;border:1px solid #fca5a5;border-radius:8px;background:#fff;color:#b91c1c;cursor:pointer}
+.chm .paginas{display:flex;justify-content:space-between;align-items:center;gap:8px}.chm .paginas button{cursor:pointer}.chm .paginas button:disabled{opacity:.5;cursor:default}
 </style>`);
             el('contentArea').innerHTML = `<div class="chm"><h1>Chamados</h1>
                 <div id="chFiltros"></div>
                 <div class="barra"><input id="chBusca" class="campo" aria-label="Buscar" placeholder="Buscar por protocolo, nome, telefone ou e-mail">
                 <select id="chSistema" aria-label="Sistema" class="campo"><option value="">Todos os sistemas</option>${Object.entries(NOMES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select>
-                <select id="chPerfil" aria-label="Perfil" class="campo"></select></div>
+                <select id="chPerfil" aria-label="Perfil" class="campo"><option value="">Todos os perfis</option></select></div>
                 <div class="paineis"><div id="chLista">Carregando...</div><div id="chDetalhe"><small>Selecione um chamado na lista para ver a conversa e responder.</small></div></div></div>`;
-            busca = ''; origem = '';
-            el('chSistema').onchange = e => { origem = e.target.value; desenhar(); };
-            el('chBusca').oninput = e => { busca = e.target.value.toLowerCase(); desenhar(); };
-            el('chFiltros').onclick = e => { const b = e.target.closest('[data-f]'); if (b) { filtro = b.dataset.f; desenhar(); } };
-            el('chLista').onclick = e => { const b = e.target.closest('[data-id]'); if (b) { selecionado = b.dataset.id; desenhar(); abrir(); } };
+            busca = ''; origem = ''; perfil = ''; pagina = 1;
+            el('chSistema').onchange = e => { origem = e.target.value; filtrar(); };
+            el('chPerfil').onchange = e => { perfil = e.target.value; filtrar(); };
+            el('chBusca').oninput = e => { busca = e.target.value.trim(); clearTimeout(espera); espera = setTimeout(filtrar, 400); };
+            el('chFiltros').onclick = e => { const b = e.target.closest('[data-f]'); if (b) { filtro = b.dataset.f; filtrar(); } };
+            el('chLista').onclick = e => { const p = e.target.closest('[data-pg]'); if (p) { pagina = +p.dataset.pg; el('chLista').scrollTop = 0; atualizar(); return; } const b = e.target.closest('[data-id]'); if (b) { selecionado = b.dataset.id; desenhar(); el('chDetalhe').innerHTML = '<small>Carregando conversa...</small>'; abrir(); } };
             clearInterval(timer);
             // Atualiza só a lista, sem apagar o que está sendo digitado
             timer = setInterval(() => el('chLista') ? atualizar() : clearInterval(timer), 30000);
             await atualizar();
-            perfil = '';
-            if (!el('chPerfil')) return;
-            el('chPerfil').innerHTML = '<option value="">Todos os perfis</option>' + [...new Set(chamados.map(c => c.perfil))].map(p => `<option>${esc(p)}</option>`).join('');
-            el('chPerfil').onchange = e => { perfil = e.target.value; desenhar(); };
         }
     };
 })();
