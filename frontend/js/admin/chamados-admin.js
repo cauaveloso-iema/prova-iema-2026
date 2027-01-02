@@ -21,7 +21,6 @@
     let origem = '', perfil = '', chamados = [], totais = {}, filtro = '', busca = '', selecionado = null, timer;
     const el = id => document.getElementById(id);
     const data = d => new Date(d).toLocaleString('pt-BR');
-    const caixa = 'border:1px solid #cbd5e1;border-radius:10px;padding:10px;font:inherit';
 
     async function atualizar() {
         try { ({ chamados, totais } = await api()); desenhar(); }
@@ -31,11 +30,14 @@
     function desenhar() {
         if (!el('chLista')) return;
         el('chFiltros').innerHTML = [['', 'Todos'], ...Object.entries(STATUS)].map(([k, n]) =>
-            `<button data-f="${k}" style="flex:1 1 140px;border:2px solid ${filtro === k ? '#2563eb' : '#e2e8f0'};border-radius:14px;padding:14px;background:#fff;color:#0f172a;cursor:pointer;text-align:left"><b style="font-size:26px;display:block">${k ? totais[k] || 0 : Object.values(totais).reduce((a, b) => a + b, 0)}</b>${n}</button>`).join('');
+            `<button data-f="${k}" aria-pressed="${filtro === k}"><b>${k ? totais[k] || 0 : Object.values(totais).reduce((a, b) => a + b, 0)}</b>${n}</button>`).join('');
         const visiveis = chamados.filter(c => (!filtro || c.status === filtro) && (!perfil || c.perfil === perfil) && (!origem || sistema(c) === origem) &&
             `${c.protocolo} ${c.nome} ${c.telefone} ${c.email || ''}`.toLowerCase().includes(busca));
-        el('chLista').innerHTML = visiveis.map(c => `<button data-id="${c._id}" style="${caixa};display:block;width:100%;margin-bottom:8px;text-align:left;cursor:pointer;${c._id === selecionado ? 'border-color:#2563eb' : ''}">
-            <b>${c.naoLidoEquipe ? '🔴 ' : ''}${esc(c.nome)}</b> — ${STATUS[c.status]}<br>${selo(c)}<br><small>${c.protocolo} | ${esc(c.categoria)}${c.tema ? ': ' + esc(c.tema) : ''} | ${esc(c.perfil)}${c.prioridade === 'alta' ? ' | ⚠️ alta' : ''}<br>${data(c.updatedAt)}</small></button>`).join('') || 'Nenhum chamado encontrado.';
+        el('chLista').innerHTML = visiveis.map(c => `<button class="item ${c.status}" data-id="${c._id}" aria-current="${c._id === selecionado}">
+            <span class="linha"><b>${c.naoLidoEquipe ? '<i class="novo" title="Não lido"></i>' : ''}${esc(c.nome)}</b><span class="st ${c.status}">${STATUS[c.status]}</span></span>
+            <span>${esc(c.categoria)}${c.tema ? ': ' + esc(c.tema) : ''}</span>
+            <span class="linha">${selo(c)}${c.prioridade === 'alta' ? '<span class="st aberto">Prioridade alta</span>' : ''}</span>
+            <small>${c.protocolo}, ${esc(c.perfil)}, atualizado em ${data(c.updatedAt)}</small></button>`).join('') || '<p class="vazio">Nenhum chamado encontrado. Ajuste os filtros ou a busca.</p>';
     }
 
     const anexosDe = m => (m.anexos || []).map(a => new Date(a.expiraEm) < new Date()
@@ -52,15 +54,14 @@
     function abrir() {
         const c = chamados.find(x => x._id === selecionado);
         if (!c) return;
-        el('chDetalhe').innerHTML = `<h3>${c.protocolo} — ${esc(c.nome)}</h3>
-            <p style="margin:0 0 10px">${selo(c)}</p>
-            <dl style="display:grid;grid-template-columns:auto 1fr;gap:4px 14px">${[['Sistema', NOMES[sistema(c)]], ['Perfil', c.perfil], ['Assunto', c.categoria], ['Tema', c.tema], ['Turma', c.turma], ['Curso', c.curso], ['Telefone', c.telefone], ['E-mail', c.email], ['Página', c.pagina], ['Aberto em', data(c.createdAt)]].filter(x => x[1]).map(([k, v]) => `<dt><b>${k}</b></dt><dd style="margin:0">${esc(v)}</dd>`).join('')}</dl>
-            ${c.mensagens.map(m => `<div style="${caixa};margin-bottom:8px;white-space:pre-wrap;overflow-wrap:anywhere;${m.autor === 'equipe' ? 'background:#dbeafe;color:#0f172a' : ''}"><small>${esc(m.nome || (m.autor === 'equipe' ? 'Suporte' : ''))}, ${data(m.data)}</small><br>${esc(m.texto)}${anexosDe(m)}</div>`).join('')}
-            <textarea id="chResposta" rows="3" maxlength="1000" placeholder="Resposta ao usuário" style="${caixa};width:100%;box-sizing:border-box"></textarea>
-            <label style="display:block;margin:6px 0">Anexos (opcional, até 3 de 5 MB)<br><input id="chArquivos" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"></label>
-            <select id="chStatus" style="${caixa}">${Object.entries(STATUS).map(([k, n]) => `<option value="${k}" ${k === (c.status === 'aberto' ? 'em_andamento' : c.status) ? 'selected' : ''}>${n}</option>`).join('')}</select>
-            <select id="chPrioridade" aria-label="Prioridade" style="${caixa}">${['baixa', 'normal', 'alta'].map(p => `<option value="${p}" ${p === c.prioridade ? 'selected' : ''}>Prioridade ${p}</option>`).join('')}</select>
-            <button id="chSalvar" style="${caixa};background:#2563eb;color:#fff;cursor:pointer">Salvar</button> <span id="chErro" role="status"></span>`;
+        el('chDetalhe').innerHTML = `<header><div><h2>${esc(c.nome)}</h2><small>Protocolo ${c.protocolo}</small></div><span class="st ${c.status}">${STATUS[c.status]}</span></header>
+            <dl>${[['Sistema', NOMES[sistema(c)]], ['Perfil', c.perfil], ['Assunto', c.categoria], ['Tema', c.tema], ['Turma', c.turma], ['Curso', c.curso], ['Telefone', c.telefone], ['E-mail', c.email], ['Página', c.pagina], ['Aberto em', data(c.createdAt)]].filter(x => x[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+            <div class="conversa">${c.mensagens.map(m => `<div class="msg ${m.autor === 'equipe' ? 'equipe' : ''}"><small>${esc(m.nome || (m.autor === 'equipe' ? 'Suporte' : ''))}, ${data(m.data)}</small><br>${esc(m.texto)}${anexosDe(m)}</div>`).join('')}</div>
+            <textarea id="chResposta" rows="4" maxlength="1000" aria-label="Resposta ao usuário" placeholder="Escreva a resposta ao usuário" class="campo"></textarea>
+            <label>Anexos (opcional, até 3 de 5 MB)<br><input id="chArquivos" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"></label>
+            <footer><select id="chStatus" aria-label="Situação" class="campo">${Object.entries(STATUS).map(([k, n]) => `<option value="${k}" ${k === (c.status === 'aberto' ? 'em_andamento' : c.status) ? 'selected' : ''}>${n}</option>`).join('')}</select>
+            <select id="chPrioridade" aria-label="Prioridade" class="campo">${['baixa', 'normal', 'alta'].map(p => `<option value="${p}" ${p === c.prioridade ? 'selected' : ''}>Prioridade ${p}</option>`).join('')}</select>
+            <span id="chErro" role="status"></span><button id="chSalvar">Salvar chamado</button></footer>`;
         el('chDetalhe').querySelectorAll('[data-anexo]').forEach(a => a.onclick = e => { e.preventDefault(); baixar(c._id, a); });
         el('chSalvar').onclick = async () => {
             el('chSalvar').disabled = true;
@@ -83,12 +84,32 @@
     window.ChamadosAdmin = {
         async carregar() {
             selecionado = null;
-            el('contentArea').innerHTML = `<div style="padding:24px"><h1>Chamados</h1>
-                <div id="chFiltros" style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"></div>
-                <select id="chSistema" aria-label="Sistema" style="${caixa};margin-bottom:8px"><option value="">Todos os sistemas</option>${Object.entries(NOMES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select>
-                <select id="chPerfil" aria-label="Perfil" style="${caixa};margin-bottom:8px"></select>
-                <input id="chBusca" placeholder="Buscar por protocolo, nome, telefone ou e-mail" style="${caixa};width:100%;box-sizing:border-box;margin-bottom:12px">
-                <div style="display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start"><div id="chLista" style="flex:1 1 260px">Carregando...</div><div id="chDetalhe" style="flex:2 1 320px"></div></div></div>`;
+            if (!el('chEstilo')) document.head.insertAdjacentHTML('beforeend', `<style id="chEstilo">
+.chm{padding:24px;color:#0f172a}.chm h1{margin:0 0 16px}
+.chm #chFiltros{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.chm #chFiltros button{flex:1 1 130px;padding:12px 14px;border:1px solid #e2e8f0;border-radius:10px;background:#fff;color:#475569;text-align:left;cursor:pointer}
+.chm #chFiltros b{display:block;font-size:24px;color:#0f172a}.chm #chFiltros [aria-pressed=true]{border-color:#2563eb;box-shadow:inset 0 -3px #2563eb}
+.chm .barra{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}.chm .barra input{flex:1 1 260px}
+.chm .campo{padding:10px 12px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#0f172a;font:inherit}
+.chm .paineis{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}
+.chm #chLista{flex:1 1 280px;max-height:75vh;overflow:auto}.chm #chDetalhe{flex:2 1 340px;min-width:0;padding:20px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;color:#0f172a}
+.chm .item{display:grid;gap:4px;width:100%;margin-bottom:8px;padding:12px 14px;border:1px solid #e2e8f0;border-left:4px solid #dc2626;border-radius:8px;background:#fff;color:#0f172a;text-align:left;cursor:pointer}
+.chm .item.em_andamento{border-left-color:#d97706}.chm .item.resolvido{border-left-color:#16a34a}.chm .item[aria-current=true]{background:#eff6ff;outline:2px solid #2563eb}
+.chm .linha,.chm header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}.chm small{color:#64748b}
+.chm .novo{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:#dc2626}
+.chm .st{padding:2px 10px;border-radius:20px;font-size:12px;font-weight:700;background:#fee2e2;color:#991b1b}.chm .st.em_andamento{background:#fef3c7;color:#92400e}.chm .st.resolvido{background:#dcfce7;color:#166534}
+.chm h2{margin:0;font-size:20px}.chm dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px;margin:16px 0;padding:14px 0;border-block:1px solid #e2e8f0}
+.chm dt{font-size:12px;color:#64748b}.chm dd{margin:0;overflow-wrap:anywhere}
+.chm .msg{max-width:85%;margin:0 15% 8px 0;padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;white-space:pre-wrap;overflow-wrap:anywhere}.chm .msg.equipe{margin:0 0 8px auto;background:#eff6ff;border-color:#bfdbfe}
+.chm textarea{width:100%;box-sizing:border-box;margin:8px 0}.chm footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+.chm #chSalvar{margin-left:auto;padding:11px 22px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}.chm #chSalvar:disabled{opacity:.6}
+</style>`);
+            el('contentArea').innerHTML = `<div class="chm"><h1>Chamados</h1>
+                <div id="chFiltros"></div>
+                <div class="barra"><input id="chBusca" class="campo" aria-label="Buscar" placeholder="Buscar por protocolo, nome, telefone ou e-mail">
+                <select id="chSistema" aria-label="Sistema" class="campo"><option value="">Todos os sistemas</option>${Object.entries(NOMES).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select>
+                <select id="chPerfil" aria-label="Perfil" class="campo"></select></div>
+                <div class="paineis"><div id="chLista">Carregando...</div><div id="chDetalhe"><small>Selecione um chamado na lista para ver a conversa e responder.</small></div></div></div>`;
             busca = ''; origem = '';
             el('chSistema').onchange = e => { origem = e.target.value; desenhar(); };
             el('chBusca').oninput = e => { busca = e.target.value.toLowerCase(); desenhar(); };

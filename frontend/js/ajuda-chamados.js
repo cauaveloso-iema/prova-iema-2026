@@ -117,6 +117,18 @@
 @media (min-width:900px){.ch-janela{width:860px;max-height:94vh}.ch-topo{padding:22px 32px}.ch-corpo{padding:26px 32px;font-size:15px}
 .ch-corpo form{column-gap:18px;row-gap:14px}.ch-corpo form>label{flex:1 1 calc(50% - 9px);min-width:0}
 .ch-corpo form>label:has(textarea),.ch-corpo form>label:has([type=file]){flex-basis:100%}.ch-corpo form>.link{order:1;flex:0 0 auto;align-self:center;padding:8px 0;margin-right:4px}.ch-corpo form>.sec{order:2;margin-left:auto}.ch-corpo form>[type=submit]{order:3;flex:0 0 auto;padding-left:34px;padding-right:34px}.ch-corpo{padding-top:20px;padding-bottom:18px}.ch-topo{padding-top:16px;padding-bottom:16px}}`;
+    // Visual profissional (sobrepõe as regras acima)
+    estilo.textContent += `.ch-janela{border-radius:14px}.ch-topo{background:#0f2a4a;border-bottom:3px solid #2563eb}.ch-icone{border-radius:10px;background:rgba(255,255,255,.12);font-size:20px}
+.ch-corpo input,.ch-corpo textarea,.ch-corpo select{border-width:1px;border-color:#cbd5e1;border-radius:8px;background:#fff}
+.ch-corpo button{border-radius:8px}.ch-corpo form>[type=submit],.ch-corpo>[data-novo]{background:#2563eb}
+.ch-corpo button:focus-visible{outline:3px solid #93c5fd;outline-offset:2px}
+.ch-corpo .ch-totais button{border:1px solid #e2e8f0;border-radius:8px;background:#fff}
+.ch-corpo .ch-totais button[aria-pressed=true]{border-color:#0f2a4a;background:#0f2a4a}
+.ch-corpo button.ch-card{border-left:4px solid #dc2626;border-radius:8px;background:#fff}.ch-corpo button.ch-card.em_andamento{border-left-color:#d97706}.ch-corpo button.ch-card.resolvido{border-left-color:#16a34a}.ch-corpo button.ch-card:hover{background:#f8fafc}
+.ch-corpo form>.ch-etapas{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:0;padding:0;list-style:none;font-size:12px;color:#64748b}
+.ch-etapas li{border-top:4px solid #e2e8f0;padding-top:4px}.ch-etapas li.feito{border-color:#2563eb;color:#0f2a4a;font-weight:700}
+.ch-corpo form>.ch-msg{flex:0 1 auto;max-width:85%;margin-right:15%;border:1px solid #e2e8f0;background:#f8fafc}
+.ch-corpo form>.ch-msg:not(.equipe){margin:0 0 0 15%;background:#eff6ff;border-color:#bfdbfe}.ch-msg small{color:#64748b;font-weight:700}`;
     document.head.appendChild(estilo);
     janela.innerHTML = '<div class="ch-topo"><span class="ch-icone"><i class="fas fa-headset"></i></span><div><h3>Preciso de Ajuda</h3><p>' + (sistema ? 'Sistema de ' + sistema : 'Preencha os dados e fale conosco') + '</p></div><button type="button" aria-label="Fechar"><i class="fas fa-times"></i></button></div><div class="ch-corpo"></div><p role="status" style="margin:0;padding:0 20px 16px"></p>';
     document.body.appendChild(janela);
@@ -156,7 +168,7 @@
         const visiveis = itens.filter(c => !filtro || c.status === filtro);
         corpo.innerHTML = '<div class="ch-totais">' + [['', 'Feitos'], ['aberto', 'Abertos'], ['em_andamento', 'Em andamento'], ['resolvido', 'Resolvidos']]
             .map(([v, r]) => `<button data-f="${v}" aria-pressed="${filtro === v}"><b>${total(v)}</b>${r}</button>`).join('') + '</div>' +
-            (visiveis.length ? visiveis.map(c => `<button class="ch-card" data-p="${esc(c.protocolo)}">
+            (visiveis.length ? visiveis.map(c => `<button class="ch-card ${esc(c.status)}" data-p="${esc(c.protocolo)}">
                 <span><small>Protocolo</small><b>${esc(c.protocolo)}</b></span><span class="ch-status ${esc(c.status)}">${STATUS[c.status]}</span>
                 <span class="ch-linha">${esc(c.categoria || 'Outro') + (c.tema ? ' · Tema: ' + esc(c.tema) : '')} · aberto em ${dataHora(c.criadoEm)}</span>
                 <span class="ch-linha">${c.status === 'resolvido' ? 'Resolvido' : 'Atualizado'} em ${dataHora(c.atualizadoEm)}${respostas(c) > (ler()[c.protocolo] || 0) ? ' · <b>nova resposta</b>' : ''}</span></button>`).join('')
@@ -290,6 +302,7 @@
         const rascunho = corpo.querySelector('textarea[name=texto]')?.value || '';
         formulario(`<div class="ch-cabeca"><span><small>Protocolo</small><b>${c.protocolo}</b></span><span class="ch-status ${c.status}">${STATUS[c.status]}</span><button type="button" class="sec" data-copiar>Copiar</button></div>
             <small>${esc(c.categoria || 'Outro') + (c.tema ? ' · Tema: ' + esc(c.tema) : '')} · aberto em ${dataHora(c.criadoEm)}</small>
+            <ol class="ch-etapas" aria-label="Situação do chamado">${Object.entries(STATUS).map(([k, n], i) => `<li class="${i <= Object.keys(STATUS).indexOf(c.status) ? 'feito' : ''}"${k === c.status ? ' aria-current="step"' : ''}>${n}</li>`).join('')}</ol>
             ${c.mensagens.map(m => `<div class="ch-msg ${m.autor}"><small>${m.autor === 'equipe' ? 'Suporte' : 'Você'}, ${new Date(m.data).toLocaleString('pt-BR')}</small><br>${esc(m.texto)}${anexosDe(m)}</div>`).join('')}
             <textarea name="texto" required maxlength="1000" rows="2" aria-label="Nova mensagem" placeholder="Escreva uma resposta"></textarea>
             ${campoArquivos}
@@ -364,6 +377,16 @@
             document.body.insertAdjacentHTML('beforeend', '<button type="button" class="ch-fab" data-suporte title="Solicitar chamado" aria-label="Solicitar chamado"><i class="fas fa-headset"></i></button>');
         }
     }
+    // Link da notificação (#chamado=EP-XXXX) abre direto a conversa, só nos perfis
+    const abrirDoLink = () => {
+        const p = /^#chamado=([\w-]+)$/.exec(location.hash)?.[1];
+        if (!p || !token) return;
+        history.replaceState(null, '', location.pathname + location.search);
+        if (!janela.open) janela.showModal();
+        detalhe(p);
+    };
+    window.addEventListener('hashchange', abrirDoLink);
+    abrirDoLink();
     verificar();
     setInterval(() => { if (!document.hidden) verificar(); }, 60000);
 })();

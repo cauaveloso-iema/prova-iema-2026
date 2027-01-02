@@ -114,6 +114,19 @@ async function avisarEquipe(chamado, titulo) {
     } catch (e) { console.error('❌ Aviso de chamado:', e.message); }
 }
 
+// Só quem abriu pelo perfil tem usuarioId; chamados das páginas públicas não geram aviso
+async function avisarSolicitante(chamado) {
+    if (!chamado.usuarioId) return;
+    try {
+        await Notificacao.create({
+            usuarioId: chamado.usuarioId, tipo: 'sistema', titulo: 'Seu chamado foi respondido',
+            mensagem: `O chamado ${chamado.protocolo} recebeu uma resposta do suporte.`,
+            icone: 'fa-headset', cor: '#2563eb', link: `#chamado=${chamado.protocolo}`,
+            dados: { chamadoId: chamado._id }
+        });
+    } catch (e) { console.error('❌ Aviso ao solicitante:', e.message); }
+}
+
 // Recuperação: nome completo e telefone precisam ser os do mesmo cadastro
 const juntarEspacos = v => limpar(v, 120).replace(/\s+/g, ' ');
 
@@ -166,6 +179,7 @@ router.patch('/admin/:id', equipe, anexos, rota(async (req, res) => {
     }
     c.naoLidoEquipe = false;
     await c.save();
+    if (texto || req.files?.length) await avisarSolicitante(c);
     res.json(abrirDados(c));
 }));
 
