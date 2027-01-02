@@ -183,6 +183,20 @@ router.patch('/admin/:id', equipe, anexos, rota(async (req, res) => {
     res.json(abrirDados(c));
 }));
 
+// Exclusão definitiva: só o super admin, e só depois de resolvido
+router.delete('/admin/:id', equipe, rota(async (req, res) => {
+    const u = await User.findById(req.userId).select('role').lean();
+    if (u?.role !== 'super_admin') return res.status(403).json({ error: 'Somente o super admin pode excluir chamados.' });
+    const c = await Chamado.findById(req.params.id).select('status protocolo');
+    if (!c) return res.status(404).json({ error: 'Chamado não encontrado.' });
+    if (c.status !== 'resolvido') return res.status(400).json({ error: 'Marque o chamado como resolvido antes de excluir.' });
+    await Anexo.deleteMany({ chamadoId: c._id });
+    await Notificacao.deleteMany({ 'dados.chamadoId': c._id });
+    await c.deleteOne();
+    console.log(`🗑️ Chamado ${c.protocolo} excluído por ${req.userId}`);
+    res.json({ ok: true });
+}));
+
 router.get('/meus', auth, rota(async (req, res) => {
     const meus = await Chamado.find({ usuarioId: req.userId }).sort({ updatedAt: -1 }).limit(200);
     res.json(meus.map(publico));

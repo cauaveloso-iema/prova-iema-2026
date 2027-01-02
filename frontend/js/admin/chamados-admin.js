@@ -61,8 +61,20 @@
             <label>Anexos (opcional, até 3 de 5 MB)<br><input id="chArquivos" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"></label>
             <footer><select id="chStatus" aria-label="Situação" class="campo">${Object.entries(STATUS).map(([k, n]) => `<option value="${k}" ${k === (c.status === 'aberto' ? 'em_andamento' : c.status) ? 'selected' : ''}>${n}</option>`).join('')}</select>
             <select id="chPrioridade" aria-label="Prioridade" class="campo">${['baixa', 'normal', 'alta'].map(p => `<option value="${p}" ${p === c.prioridade ? 'selected' : ''}>Prioridade ${p}</option>`).join('')}</select>
-            <span id="chErro" role="status"></span><button id="chSalvar">Salvar chamado</button></footer>`;
+            ${c.status === 'resolvido' ? '<button id="chExcluir" type="button">Excluir chamado</button>' : ''}<span id="chErro" role="status"></span><button id="chSalvar">Salvar chamado</button></footer>`;
         el('chDetalhe').querySelectorAll('[data-anexo]').forEach(a => a.onclick = e => { e.preventDefault(); baixar(c._id, a); });
+        if (el('chExcluir')) el('chExcluir').onclick = async () => {
+            if (!confirm(`Excluir o chamado ${c.protocolo}? A conversa e os anexos serão apagados. Não é possível desfazer.`)) return;
+            el('chExcluir').disabled = true;
+            try {
+                const r = await fetch('/api/ajuda/admin/' + c._id, { method: 'DELETE', headers: { Authorization: 'Bearer ' + localStorage.getItem('auth_token') } });
+                const d = await r.json();
+                if (!r.ok) throw new Error(d.error);
+                selecionado = null;
+                el('chDetalhe').innerHTML = '<small role="status">Chamado excluído.</small>';
+                await atualizar();
+            } catch (e) { el('chErro').textContent = e.message; el('chExcluir').disabled = false; }
+        };
         el('chSalvar').onclick = async () => {
             el('chSalvar').disabled = true;
             try {
@@ -102,7 +114,7 @@
 .chm dt{font-size:12px;color:#64748b}.chm dd{margin:0;overflow-wrap:anywhere}
 .chm .msg{max-width:85%;margin:0 15% 8px 0;padding:10px 12px;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;white-space:pre-wrap;overflow-wrap:anywhere}.chm .msg.equipe{margin:0 0 8px auto;background:#eff6ff;border-color:#bfdbfe}
 .chm textarea{width:100%;box-sizing:border-box;margin:8px 0}.chm footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
-.chm #chSalvar{margin-left:auto;padding:11px 22px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}.chm #chSalvar:disabled{opacity:.6}
+.chm #chSalvar{margin-left:auto;padding:11px 22px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}.chm #chSalvar:disabled{opacity:.6}.chm #chExcluir{padding:10px 16px;border:1px solid #fca5a5;border-radius:8px;background:#fff;color:#b91c1c;cursor:pointer}
 </style>`);
             el('contentArea').innerHTML = `<div class="chm"><h1>Chamados</h1>
                 <div id="chFiltros"></div>
