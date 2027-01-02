@@ -105,6 +105,14 @@
 .ch-corpo form>.ch-cabeca{display:flex;flex:0 0 100%;align-items:center;gap:12px}
 .ch-corpo .ch-cabeca button{margin-left:auto;padding:7px 14px;background:#f1f5f9;color:#475569}
 .ch-corpo form>small{flex:0 0 100%;color:#64748b}
+/* Confirmação de envio */
+.ch-ok{text-align:center}.ch-ok h4{margin:12px 0 6px;font-size:1.2rem;color:#0f172a;outline:0}.ch-ok p{margin:0 auto;max-width:380px;color:#475569}
+.ch-ok-icone{display:grid;place-items:center;width:64px;height:64px;margin:0 auto;border-radius:50%;background:#dcfce7;color:#16a34a;font-size:32px;font-weight:700}
+.ch-ok-protocolo{margin:18px 0 12px;padding:16px;border:1px solid #bfdbfe;border-radius:14px;background:#eff6ff}
+.ch-ok-protocolo small{display:block;color:#64748b}.ch-ok-protocolo>b{display:block;margin:2px 0 10px;font-size:26px;letter-spacing:2px;color:#1e40af}
+.ch-corpo .ch-ok-protocolo button{padding:7px 16px;background:#fff;color:#1e40af;border:1px solid #bfdbfe;font-size:13px}
+.ch-ok .ch-ok-nota{font-size:13px}
+.ch-ok-acoes{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;margin-top:18px}.ch-corpo .ch-ok-acoes .sec{background:#f1f5f9;color:#475569}
 /* Só no computador: janela mais larga e campos em duas colunas */
 @media (min-width:900px){.ch-janela{width:860px;max-height:94vh}.ch-topo{padding:22px 32px}.ch-corpo{padding:26px 32px;font-size:15px}
 .ch-corpo form{column-gap:18px;row-gap:14px}.ch-corpo form>label{flex:1 1 calc(50% - 9px);min-width:0}
@@ -211,8 +219,7 @@
                 const c = await api('', await montar({ ...d, pagina: origem || document.title }, form));
                 gravar({ ...ler(), [c.protocolo]: 0 });
                 if (window.Notification?.permission === 'default') Notification.requestPermission();
-                await detalhe(c.protocolo);
-                aviso.textContent = `✅ Mensagem recebida. Protocolo ${c.protocolo}.` + ' Anote este número.';
+                enviado(c);
             });
         // "Outro": mostra o campo e torna obrigatório dizer qual é
         const assunto = corpo.querySelector('[name=categoria]');
@@ -228,6 +235,24 @@
         if (!temOutros) corpo.querySelector('[data-voltar]').onclick = () => janela.close();
         corpo.querySelector('[data-consultar]')?.addEventListener('click', consultar);
         corpo.querySelector('[data-recuperar]')?.addEventListener('click', recuperar);
+    }
+
+    // Confirmação do envio: só o essencial
+    function enviado(c) {
+        aberto = null;
+        aviso.textContent = '';
+        corpo.innerHTML = `<div class="ch-ok">
+            <span class="ch-ok-icone" aria-hidden="true">✓</span>
+            <h4 tabindex="-1">Chamado enviado com sucesso</h4>
+            <p>Recebemos sua solicitação. Agora é só aguardar: nossa equipe vai analisar e responder.</p>
+            <div class="ch-ok-protocolo"><small>Protocolo</small><b>${esc(c.protocolo)}</b><button type="button" data-copiar>Copiar protocolo</button></div>
+            <p class="ch-ok-nota">${token ? 'Acompanhe a resposta em <b>Solicitar chamado</b>.' : '<b>Anote o protocolo.</b> Ele é usado para consultar a resposta.'}</p>
+            <div class="ch-ok-acoes"><button type="button" class="sec" data-fechar>Fechar</button><button type="button" data-ver>Acompanhar chamado</button></div></div>`;
+        corpo.querySelector('h4').focus();
+        corpo.querySelector('[data-copiar]').onclick = e => navigator.clipboard?.writeText(c.protocolo)
+            .then(() => { e.target.textContent = 'Copiado ✓'; }).catch(() => {});
+        corpo.querySelector('[data-fechar]').onclick = () => janela.close();
+        corpo.querySelector('[data-ver]').onclick = () => detalhe(c.protocolo);
     }
 
     function recuperar() {
