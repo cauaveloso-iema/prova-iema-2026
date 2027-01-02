@@ -60,6 +60,7 @@ router.use(auth, (req, res, next) => req.userRole === 'super_admin' ? next() : r
 const rota = fn => (req, res) => fn(req, res).catch(e => res.status(400).json({ error: e.code === 11000 ? 'Registro duplicado.' : e.message }));
 const dados = b => Object.fromEntries(['nome', 'tipo', 'cidade', 'dominioEmail', 'perfis', 'modulos', 'ativo', 'uf', 'endereco', 'telefone', 'email', 'diretor', 'inep', 'cnpj', 'jornada', 'etapas', 'turnos', 'cor', 'logo', 'regras'].filter(k => k in b).map(k => [k, b[k]]));
 
+router.use(require('./central-gestao'));
 router.get('/', rota(async (req, res) => {
   // coleção direta: a visão geral precisa contar todas, mesmo com uma instituição selecionada
   const contagem = await User.collection.aggregate([{ $group: { _id: { i: '$instituicao', r: '$role' }, n: { $sum: 1 } } }]).toArray();
@@ -105,7 +106,7 @@ router.get('/:id/detalhe', rota(async (req, res) => {
     .find({ instituicao: inst._id, ...extra }, { projection: campos }).limit(500).toArray() : [];
   const [config, eixos, cursos, turmas, equipe] = await Promise.all([configuracoes({ instituicao: inst._id }),
     listar('Eixo', { nome: 1 }), listar('Curso', { nome: 1, codigo: 1 }), listar('Turma', { nome: 1, codigo: 1, ano: 1 }),
-    listar('User', { nome: 1, email: 1, role: 1, ativo: 1, _id: 0 }, { role: { $ne: 'aluno' } })]);
+    listar('User', { nome: 1, email: 1, role: 1, ativo: 1, lockUntil: 1, forcePasswordChange: 1, twoFactorEnabled: 1, _id: 0 }, { role: { $ne: 'aluno' } })]);
   res.json({ inst, registros, configuracoes: config, eixos, cursos, turmas, equipe });
 }));
 // cria os usuários informados no cadastro; um erro não impede os demais
@@ -190,13 +191,14 @@ router.put('/:id', rota(async (req, res) => {
   if (req.body.ativo === false && await Inst.exists({ _id: req.params.id, slug: 'iema-centro' }))
     throw new Error('O IEMA Centro é a instituição principal e não pode ser desativado.');
   const i = await Inst.findByIdAndUpdate(req.params.id, dados(req.body), { new: true, runValidators: true });
+  if (!i) throw new Error('Instituição não encontrada.');
   limparCache();
   res.json({ _id: i._id, avisos: await criarEquipe(i._id, req.body.equipe) });
 }));
 router.post('/:id/admin', rota(async (req, res) => {
   if (!await Inst.exists({ _id: req.params.id })) throw new Error('Instituição não encontrada.');
   const { nome, email, telefone, senha } = req.body;
-  await User.create({ nome, email, telefone, password: senha, role: 'admin', instituicao: req.params.id });
+  await User.create({ nome, email, telefone, password: senha, role: 'admin', instituicao: req.params.id, forcePasswordChange: true });
   res.status(201).json({ success: true });
 }));
 module.exports = router;

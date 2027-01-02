@@ -1955,12 +1955,13 @@ router.post('/login-social/:provider', limiterLogin, async (req, res) => {
     // ============================================================
     // VERIFICAR EMAIL INSTITUCIONAL
     // ============================================================
-    if (!emailLower.endsWith(DOMINIO_INSTITUCIONAL)) {
+    const conta = await User.collection.findOne({ email: emailLower }, { projection: { instituicao: 1 } });
+    if (!await require('../services/tenant').emailValido(emailLower, conta?.instituicao)) {
       console.log(`🚫 Login social bloqueado: ${emailLower} não é institucional (${provider})`);
 
       return res.status(403).json({
         success: false,
-        error: `Apenas emails institucionais (${DOMINIO_INSTITUCIONAL}) são permitidos. Use sua conta institucional do Google/Microsoft.`,
+        error: 'Use o e-mail institucional da sua escola na conta Google ou Microsoft.',
         codigo: 'EMAIL_NAO_INSTITUCIONAL',
         email: emailLower
       });

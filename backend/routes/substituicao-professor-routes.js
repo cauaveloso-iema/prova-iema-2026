@@ -130,9 +130,9 @@ function validarCPF(cpf) {
 }
 
 // Validar email institucional
-function validarEmailInstitucional(email) {
+function validarEmailInstitucional(email) { // regra da escola atual
     if (!email) return false;
-    return email.toLowerCase().endsWith('@iemasaoluiscentro.net');
+    return require('../services/tenant').emailValido(email);
 }
 
 // ============================================
@@ -729,10 +729,10 @@ router.post('/professores', authenticateToken, verificarPermissaoModulo, async (
             return res.status(400).json({ success: false, error: 'Email é obrigatório' });
         }
         
-        if (!validarEmailInstitucional(email)) {
+        if (!(await validarEmailInstitucional(email))) {
             return res.status(400).json({ 
                 success: false, 
-                error: 'Email deve ser institucional (@iemasaoluiscentro.net)' 
+                error: await require('../services/tenant').msgEmail() 
             });
         }
         
@@ -902,10 +902,10 @@ router.put('/professores/:id', authenticateToken, verificarPermissaoModulo, asyn
         }
         
         if (email !== undefined) {
-            if (!validarEmailInstitucional(email)) {
+            if (!(await validarEmailInstitucional(email))) {
                 return res.status(400).json({ 
                     success: false, 
-                    error: 'Email deve ser institucional (@iemasaoluiscentro.net)' 
+                    error: await require('../services/tenant').msgEmail() 
                 });
             }
             

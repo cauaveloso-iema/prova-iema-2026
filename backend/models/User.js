@@ -543,7 +543,10 @@ UserSchema.pre('save', async function(next) {
     this.email = this.email.toLowerCase().trim();
 
     if (!this.email.includes('@')) {
-      this.email = this.email + '@iemasaoluiscentro.net';
+      // domínio da escola do próprio usuário
+      const inst = this.instituicao && await mongoose.model('Instituicao').findById(this.instituicao).lean();
+      const dominio = require('../regras')(inst || { slug: 'iema-centro' }).dominioEmail;
+      if (dominio) this.email = this.email + '@' + dominio;
     }
   }
 

@@ -666,7 +666,7 @@ async function processarLoginSocial(provider, idToken, accessToken = null) {
         // ============================================================
         if (dados.codigo === 'EMAIL_NAO_INSTITUCIONAL') {
             mostrarAlerta(
-                `⚠️ Apenas emails institucionais (@iemasaoluiscentro.net) são permitidos. ` +
+                `⚠️ ${dados.error} ` +
                 `A conta "${dados.email}" não pode ser usada para entrar no EducaPleno.`,
                 'error'
             );

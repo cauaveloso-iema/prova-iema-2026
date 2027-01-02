@@ -9,8 +9,10 @@ function trocar(texto, inst) {
   let t = texto
     .replace(/Instituto Estadual de Educa[^"'`<\n]{0,50}Maranhão( — IEMA)?/g, () => nome)
     .replace(/IEMA Pleno São Luís( -)? Centro|IEMA PLENO SÃO LUÍS( -)? CENTRO|IEMA Pleno|IEMA PLENO|\bIEMA\b/g, () => nome);
-  const dom = String(inst.dominioEmail || '').replace(/[^a-z0-9.-]/gi, '');
-  return dom ? t.replace(/iemasaoluiscentro\.net/g, dom) : t;
+  const dom = String(require('../regras')(inst).dominioEmail || '').replace(/[^a-z0-9.-]/gi, '');
+  // sem domínio: não exige o do IEMA e não cria e-mails com ele
+  if (!dom) t = t.replace(/endsWith\('@iemasaoluiscentro\.net'\)/g, "includes('@')");
+  return t.replace(/iemasaoluiscentro\.net/g, dom || String(inst.slug).replace(/[^a-z0-9-]/g, '') + '.local');
 }
 
 const cookie = (req, n) => (req.headers.cookie || '').match(new RegExp('(?:^|; )' + n + '=([a-z0-9-]+)'))?.[1];
