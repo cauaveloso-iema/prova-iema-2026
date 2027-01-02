@@ -91,6 +91,20 @@
 .ch-corpo>.item{display:flex;justify-content:space-between;width:100%;margin-bottom:8px;border-radius:10px;background:#eff6ff;color:#1e40af}
 .ch-info{margin:0;padding:12px 14px;border-radius:10px;background:#eff6ff;color:#1e40af;font-size:13px}
 .ch-msg{padding:10px 12px;border-radius:10px;background:#f1f5f9;white-space:pre-wrap;overflow-wrap:anywhere}.ch-msg.equipe{background:#dbeafe}
+/* Painel de chamados */
+.ch-corpo .ch-totais{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px}
+.ch-corpo .ch-totais button{margin:0;padding:10px 4px;border-radius:12px;background:#f1f5f9;color:#475569;font-size:12px}
+.ch-corpo .ch-totais button b{display:block;font-size:22px}
+.ch-corpo .ch-totais button[aria-pressed=true]{background:#2563eb;color:#fff}
+.ch-corpo button.ch-card{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px 8px;width:100%;margin:0 0 8px;padding:12px 14px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc;color:#334155;text-align:left;font-weight:400}
+.ch-card small,.ch-cabeca small{display:block;font-size:11px;color:#64748b}
+.ch-card b,.ch-cabeca b{font-size:15px;color:#1e40af;letter-spacing:.5px}
+.ch-linha{flex:0 0 100%;font-size:12px;color:#64748b}
+.ch-status{padding:3px 10px;border-radius:20px;font-size:12px;font-weight:700;background:#fee2e2;color:#991b1b}
+.ch-status.em_andamento{background:#fef3c7;color:#92400e}.ch-status.resolvido{background:#dcfce7;color:#166534}
+.ch-corpo form>.ch-cabeca{display:flex;flex:0 0 100%;align-items:center;gap:12px}
+.ch-corpo .ch-cabeca button{margin-left:auto;padding:7px 14px;background:#f1f5f9;color:#475569}
+.ch-corpo form>small{flex:0 0 100%;color:#64748b}
 /* Só no computador: janela mais larga e campos em duas colunas */
 @media (min-width:900px){.ch-janela{width:860px;max-height:94vh}.ch-topo{padding:22px 32px}.ch-corpo{padding:26px 32px;font-size:15px}
 .ch-corpo form{column-gap:18px;row-gap:14px}.ch-corpo form>label{flex:1 1 calc(50% - 9px);min-width:0}
@@ -115,7 +129,38 @@
             : `(${n.slice(0, 2)}) ${n.slice(2, meio)}${n.length > meio ? '-' + n.slice(meio) : ''}`;
     });
 
+    // Nos perfis: painel "Meus chamados" com protocolo, totais e situação de cada um
+    let filtro = '';
+    const dataHora = d => d ? new Date(d).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '-';
+    async function painel() {
+        aberto = null;
+        aviso.textContent = '';
+        corpo.innerHTML = 'Carregando seus chamados...';
+        let itens;
+        try { itens = await api('/meus'); }
+        catch (e) {
+            corpo.innerHTML = '<p>Não foi possível carregar seus chamados.</p><button data-de-novo>Tentar de novo</button> <button class="sec" data-novo>Abrir novo chamado</button>';
+            corpo.querySelector('[data-de-novo]').onclick = painel;
+            corpo.querySelector('[data-novo]').onclick = novo;
+            return;
+        }
+        const total = s => itens.filter(c => !s || c.status === s).length;
+        const visiveis = itens.filter(c => !filtro || c.status === filtro);
+        corpo.innerHTML = '<div class="ch-totais">' + [['', 'Feitos'], ['aberto', 'Abertos'], ['em_andamento', 'Em andamento'], ['resolvido', 'Resolvidos']]
+            .map(([v, r]) => `<button data-f="${v}" aria-pressed="${filtro === v}"><b>${total(v)}</b>${r}</button>`).join('') + '</div>' +
+            (visiveis.length ? visiveis.map(c => `<button class="ch-card" data-p="${esc(c.protocolo)}">
+                <span><small>Protocolo</small><b>${esc(c.protocolo)}</b></span><span class="ch-status ${esc(c.status)}">${STATUS[c.status]}</span>
+                <span class="ch-linha">${esc(c.categoria || 'Outro')} · aberto em ${dataHora(c.criadoEm)}</span>
+                <span class="ch-linha">${c.status === 'resolvido' ? 'Resolvido' : 'Atualizado'} em ${dataHora(c.atualizadoEm)}${respostas(c) > (ler()[c.protocolo] || 0) ? ' · <b>nova resposta</b>' : ''}</span></button>`).join('')
+                : `<p class="ch-info">${itens.length ? 'Nenhum chamado nesta situação.' : 'Você ainda não abriu nenhum chamado.'}</p>`) +
+            '<button data-novo>Abrir novo chamado</button>';
+        corpo.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filtro = b.dataset.f; painel(); });
+        corpo.querySelectorAll('[data-p]').forEach(b => b.onclick = () => detalhe(b.dataset.p));
+        corpo.querySelector('[data-novo]').onclick = novo;
+    }
+
     async function lista() {
+        if (token) return painel();
         aberto = null;
         aviso.textContent = '';
         corpo.innerHTML = 'Carregando seus chamados...';
@@ -206,7 +251,8 @@
         gravar({ ...ler(), [protocolo]: respostas(c) });
         marcar(false);
         const rascunho = corpo.querySelector('textarea[name=texto]')?.value || '';
-        formulario(`<b>${c.protocolo}</b> — ${STATUS[c.status]}
+        formulario(`<div class="ch-cabeca"><span><small>Protocolo</small><b>${c.protocolo}</b></span><span class="ch-status ${c.status}">${STATUS[c.status]}</span><button type="button" class="sec" data-copiar>Copiar</button></div>
+            <small>${esc(c.categoria || 'Outro')} · aberto em ${dataHora(c.criadoEm)}</small>
             ${c.mensagens.map(m => `<div class="ch-msg ${m.autor}"><small>${m.autor === 'equipe' ? 'Suporte' : 'Você'}, ${new Date(m.data).toLocaleString('pt-BR')}</small><br>${esc(m.texto)}${anexosDe(m)}</div>`).join('')}
             <textarea name="texto" required maxlength="1000" rows="2" aria-label="Nova mensagem" placeholder="Escreva uma resposta"></textarea>
             ${campoArquivos}
@@ -217,6 +263,8 @@
                 await detalhe(protocolo);
             });
         corpo.querySelector('textarea').value = rascunho;
+        corpo.querySelector('[data-copiar]').onclick = () => navigator.clipboard?.writeText(protocolo)
+            .then(() => { aviso.textContent = 'Protocolo copiado.'; }).catch(() => {});
         corpo.querySelectorAll('[data-anexo]').forEach(a => a.onclick = e => { e.preventDefault(); baixar(protocolo, a); });
     }
 

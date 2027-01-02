@@ -99,7 +99,7 @@ const rota = fn => (req, res) => fn(req, res).catch(e => {
 });
 const gerarProtocolo = () => 'EP-' + Array.from({ length: 7 }, () => '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'[crypto.randomInt(32)]).join('');
 const publico = c => ({
-    protocolo: c.protocolo, status: c.status, criadoEm: c.createdAt,
+    protocolo: c.protocolo, status: c.status, categoria: c.categoria, criadoEm: c.createdAt, atualizadoEm: c.updatedAt,
     mensagens: c.mensagens.map(m => ({ autor: m.autor, texto: descriptografar(m.texto), data: m.data, anexos: listar(m) }))
 });
 
@@ -170,7 +170,7 @@ router.patch('/admin/:id', equipe, anexos, rota(async (req, res) => {
 }));
 
 router.get('/meus', auth, rota(async (req, res) => {
-    const meus = await Chamado.find({ usuarioId: req.userId }).sort({ updatedAt: -1 }).limit(20);
+    const meus = await Chamado.find({ usuarioId: req.userId }).sort({ updatedAt: -1 }).limit(200);
     res.json(meus.map(publico));
 }));
 
