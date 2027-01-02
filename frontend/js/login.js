@@ -311,8 +311,24 @@ function obterDestinoFinal(destinoPadrao, role) {
 // ============================================================
 // 🔥 FUNÇÃO DE LOGIN TRADICIONAL
 // ============================================================
+// Trava os botões de login enquanto há uma requisição ou redirecionamento
+let loginEmAndamento = false;
+function bloquearLogin(bloquear) {
+    loginEmAndamento = bloquear;
+    ['btnLogin', 'btnGoogleLogin', 'btnMicrosoftLogin'].forEach(id => {
+        const b = document.getElementById(id);
+        if (!b) return;
+        b.disabled = bloquear;
+        b.style.opacity = bloquear ? '0.6' : '';
+        b.style.cursor = bloquear ? 'not-allowed' : '';
+    });
+}
+// Voltando pelo botão "voltar", a página pode reaparecer ainda travada
+window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+
 document.getElementById('loginForm').addEventListener('submit', async function (e) {
     e.preventDefault();
+    if (loginEmAndamento) return;
 
     const identificador = document.getElementById('loginIdentifier').value.trim();
     const senha = document.getElementById('loginPassword').value;
@@ -328,7 +344,8 @@ document.getElementById('loginForm').addEventListener('submit', async function (
     const btn = document.getElementById('btnLogin');
     const originalText = btn.innerHTML;
     btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Entrando...';
-    btn.disabled = true;
+    bloquearLogin(true);
+    let redirecionando = false;
 
     try {
         const tipo = detectarTipoIdentificador(identificador);
@@ -361,6 +378,7 @@ document.getElementById('loginForm').addEventListener('submit', async function (
             sessionStorage.setItem('2fa_message', dados.message || 'Código 2FA necessário');
 
             mostrarAlerta('🔐 ' + (dados.message || 'Código 2FA necessário'), 'info');
+            redirecionando = true;
 
             setTimeout(() => {
                 window.location.href = '/validar-2fa.html';
@@ -389,6 +407,7 @@ document.getElementById('loginForm').addEventListener('submit', async function (
             const destino = obterDestinoFinal(dados.redirectTo || obterDestinoPorPerfil(dados.user.role), dados.user.role);
 
             resetarRedirectCount();
+            redirecionando = true;
             setTimeout(async () => {
                 await window.verificacaoApp;
                 window.location.href = destino;
@@ -406,8 +425,11 @@ document.getElementById('loginForm').addEventListener('submit', async function (
         console.error('Erro no login:', erro);
         mostrarAlerta('❌ Erro de conexão com o servidor', 'error');
     } finally {
-        btn.innerHTML = originalText;
-        btn.disabled = false;
+        // Deu certo: continua travado até mudar de página
+        if (!redirecionando) {
+            btn.innerHTML = originalText;
+            bloquearLogin(false);
+        }
     }
 });
 
@@ -525,10 +547,16 @@ async function handleGoogleCredentialResponse(response) {
 }
 
 document.getElementById('btnGoogleLogin')?.addEventListener('click', function () {
+    if (loginEmAndamento) return;
     if (typeof google === 'undefined' || !google.accounts) {
         mostrarAlerta('⚠️ Google ainda carregando. Tente novamente em instantes.', 'info');
         return;
     }
+
+    // O Google nem sempre avisa quando a janela é fechada: trava só por alguns segundos
+    const botao = this;
+    botao.disabled = true;
+    setTimeout(() => { if (!loginEmAndamento) botao.disabled = false; }, 3000);
 
     google.accounts.id.prompt((notification) => {
         if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
@@ -577,6 +605,7 @@ function inicializarMicrosoftLogin() {
 }
 
 document.getElementById('btnMicrosoftLogin')?.addEventListener('click', async function () {
+    if (loginEmAndamento) return;
     if (!msalInstance) {
         inicializarMicrosoftLogin();
     }
@@ -585,17 +614,20 @@ document.getElementById('btnMicrosoftLogin')?.addEventListener('click', async fu
         return;
     }
 
+    bloquearLogin(true);
     try {
         const loginResponse = await msalInstance.loginPopup({
             scopes: ['openid', 'profile', 'email', 'User.Read']
         });
 
+        bloquearLogin(false); // processarLoginSocial trava de novo
         if (loginResponse.idToken) {
             await processarLoginSocial('microsoft', loginResponse.idToken);
         } else {
             mostrarAlerta('❌ Não foi possível obter credenciais da Microsoft', 'error');
         }
     } catch (error) {
+        bloquearLogin(false);
         console.error('❌ Erro no login Microsoft:', error);
         if (error.errorCode !== 'user_cancelled') {
             mostrarAlerta('❌ Erro ao entrar com Microsoft', 'error');
@@ -607,13 +639,15 @@ document.getElementById('btnMicrosoftLogin')?.addEventListener('click', async fu
 // 🔥 PROCESSAMENTO COMUM DO LOGIN SOCIAL
 // ============================================================
 async function processarLoginSocial(provider, idToken, accessToken = null) {
+    if (loginEmAndamento) return;
     const btn = document.getElementById(provider === 'google' ? 'btnGoogleLogin' : 'btnMicrosoftLogin');
     const originalHTML = btn?.innerHTML;
 
     if (btn) {
         btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Verificando...';
-        btn.disabled = true;
     }
+    bloquearLogin(true);
+    let redirecionando = false;
 
     try {
         console.log(`🔐 Processando login social: ${provider}`);
@@ -645,6 +679,7 @@ async function processarLoginSocial(provider, idToken, accessToken = null) {
         if (dados.requiresTwoFactor) {
             console.log(`🔐 2FA necessário após login social (motivo: ${dados.motivo2FA || 'não especificado'})`);
 
+            redirecionando = true;
             sessionStorage.setItem('2fa_token', dados.token);
             sessionStorage.setItem('2fa_userId', dados.userId);
             sessionStorage.setItem('2fa_message', dados.message || 'Código 2FA necessário');
@@ -662,6 +697,7 @@ async function processarLoginSocial(provider, idToken, accessToken = null) {
 
         // ---------- NÃO CADASTRADO → REDIRECIONA PARA CADASTRO ----------
         if (dados.precisaCadastrar) {
+            redirecionando = true;
             sessionStorage.setItem('social_signup_email', dados.email || '');
             sessionStorage.setItem('social_signup_nome', dados.nome || '');
             sessionStorage.setItem('social_signup_provider', provider);
@@ -683,6 +719,7 @@ async function processarLoginSocial(provider, idToken, accessToken = null) {
 
         // ---------- LOGIN OK ----------
         if (dados.success) {
+            redirecionando = true;
             mostrarAlerta('✅ Login realizado! Redirecionando...', 'success');
 
             localStorage.setItem('auth_token', dados.token);
@@ -704,9 +741,9 @@ async function processarLoginSocial(provider, idToken, accessToken = null) {
         console.error(`❌ Erro no login ${provider}:`, erro);
         mostrarAlerta('❌ Erro de conexão com o servidor', 'error');
     } finally {
-        if (btn && originalHTML) {
-            btn.innerHTML = originalHTML;
-            btn.disabled = false;
+        if (!redirecionando) {
+            if (btn && originalHTML) btn.innerHTML = originalHTML;
+            bloquearLogin(false);
         }
     }
 }
