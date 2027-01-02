@@ -99,7 +99,7 @@ const rota = fn => (req, res) => fn(req, res).catch(e => {
 });
 const gerarProtocolo = () => 'EP-' + Array.from({ length: 7 }, () => '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'[crypto.randomInt(32)]).join('');
 const publico = c => ({
-    protocolo: c.protocolo, status: c.status, categoria: c.categoria, criadoEm: c.createdAt, atualizadoEm: c.updatedAt,
+    protocolo: c.protocolo, status: c.status, categoria: c.categoria, tema: c.tema, criadoEm: c.createdAt, atualizadoEm: c.updatedAt,
     mensagens: c.mensagens.map(m => ({ autor: m.autor, texto: descriptografar(m.texto), data: m.data, anexos: listar(m) }))
 });
 
@@ -190,6 +190,12 @@ router.post('/', limiteEnvio, opcional, anexos, rota(async (req, res) => {
     if (b.site) return res.status(400).json({ error: 'Envio recusado.' }); // armadilha contra robôs
     const texto = limpar(b.problema, 1000);
     if (texto.length < 10) return res.status(400).json({ error: 'Descreva o problema (mínimo de 10 letras).' });
+    const categoria = limpar(b.categoria, 40) || 'Outro';
+    let tema = '';
+    if (b.categoria === 'Outro') {
+        tema = limpar(b.tema, 60);
+        if (tema.length < 3) return res.status(400).json({ error: 'Informe o tema do chamado (mínimo de 3 letras).' });
+    }
     let d;
     if (req.userId) d = await dadosDaConta(req.userId); // dados vêm da conta, não do navegador
     else {
@@ -210,7 +216,7 @@ router.post('/', limiteEnvio, opcional, anexos, rota(async (req, res) => {
     const c = await Chamado.create({
         _id, ...d, nomeHash: hash(d.nome), telefoneHash: hash(telefone),
         nome: cifrar(d.nome), telefone: cifrar(telefone), email: cifrar(d.email), turma: cifrar(d.turma), curso: cifrar(d.curso),
-        protocolo: gerarProtocolo(), pagina: limpar(b.pagina, 100), categoria: limpar(b.categoria, 40) || 'Outro',
+        protocolo: gerarProtocolo(), pagina: limpar(b.pagina, 100), categoria, tema,
         mensagens: [{ autor: 'usuario', nome: cifrar(d.nome), texto: cifrar(texto), anexos: enviados }]
     });
     await avisarEquipe(c, 'Novo chamado');

@@ -150,7 +150,7 @@
             .map(([v, r]) => `<button data-f="${v}" aria-pressed="${filtro === v}"><b>${total(v)}</b>${r}</button>`).join('') + '</div>' +
             (visiveis.length ? visiveis.map(c => `<button class="ch-card" data-p="${esc(c.protocolo)}">
                 <span><small>Protocolo</small><b>${esc(c.protocolo)}</b></span><span class="ch-status ${esc(c.status)}">${STATUS[c.status]}</span>
-                <span class="ch-linha">${esc(c.categoria || 'Outro')} · aberto em ${dataHora(c.criadoEm)}</span>
+                <span class="ch-linha">${esc(c.categoria || 'Outro') + (c.tema ? ' · Tema: ' + esc(c.tema) : '')} · aberto em ${dataHora(c.criadoEm)}</span>
                 <span class="ch-linha">${c.status === 'resolvido' ? 'Resolvido' : 'Atualizado'} em ${dataHora(c.atualizadoEm)}${respostas(c) > (ler()[c.protocolo] || 0) ? ' · <b>nova resposta</b>' : ''}</span></button>`).join('')
                 : `<p class="ch-info">${itens.length ? 'Nenhum chamado nesta situação.' : 'Você ainda não abriu nenhum chamado.'}</p>`) +
             '<button data-novo>Abrir novo chamado</button>';
@@ -202,6 +202,7 @@
             (document.getElementById('ajudaTurma') ? campo('Turma', 'name="turma" placeholder="Ex: 101" maxlength="40"') + campo('Curso', 'name="curso" placeholder="Ex: Eventos" maxlength="60"') : '');
         formulario(`${pessoais}
             <label>Assunto *<select name="categoria" required><option value="">Selecione</option>${['Acesso e senha', 'Provas e notas', 'Cadastro', 'Inscrições e eventos', 'Outro'].map(o => `<option${sistema && o === 'Inscrições e eventos' ? ' selected' : ''}>${o}</option>`).join('')}</select></label>
+            <label data-outro hidden style="display:none">Tema *<input name="tema" placeholder="Escreva o tema do chamado" minlength="3" maxlength="60" disabled></label>
             <label>Problema enfrentado *<textarea name="problema" placeholder="Descreva o que está acontecendo..." required minlength="10" maxlength="1000" rows="4"></textarea></label>
             ${campoArquivos}
             <input name="site" tabindex="-1" autocomplete="off" style="display:none">
@@ -213,6 +214,17 @@
                 await detalhe(c.protocolo);
                 aviso.textContent = `✅ Mensagem recebida. Protocolo ${c.protocolo}.` + ' Anote este número.';
             });
+        // "Outro": mostra o campo e torna obrigatório dizer qual é
+        const assunto = corpo.querySelector('[name=categoria]');
+        const conferirOutro = () => {
+            const outro = assunto.value === 'Outro', caixa = corpo.querySelector('[data-outro]'), campoOutro = caixa.querySelector('input');
+            caixa.hidden = !outro;
+            caixa.style.display = outro ? '' : 'none';
+            campoOutro.disabled = !outro;
+            campoOutro.required = outro;
+        };
+        assunto.addEventListener('change', conferirOutro);
+        conferirOutro();
         if (!temOutros) corpo.querySelector('[data-voltar]').onclick = () => janela.close();
         corpo.querySelector('[data-consultar]')?.addEventListener('click', consultar);
         corpo.querySelector('[data-recuperar]')?.addEventListener('click', recuperar);
@@ -252,7 +264,7 @@
         marcar(false);
         const rascunho = corpo.querySelector('textarea[name=texto]')?.value || '';
         formulario(`<div class="ch-cabeca"><span><small>Protocolo</small><b>${c.protocolo}</b></span><span class="ch-status ${c.status}">${STATUS[c.status]}</span><button type="button" class="sec" data-copiar>Copiar</button></div>
-            <small>${esc(c.categoria || 'Outro')} · aberto em ${dataHora(c.criadoEm)}</small>
+            <small>${esc(c.categoria || 'Outro') + (c.tema ? ' · Tema: ' + esc(c.tema) : '')} · aberto em ${dataHora(c.criadoEm)}</small>
             ${c.mensagens.map(m => `<div class="ch-msg ${m.autor}"><small>${m.autor === 'equipe' ? 'Suporte' : 'Você'}, ${new Date(m.data).toLocaleString('pt-BR')}</small><br>${esc(m.texto)}${anexosDe(m)}</div>`).join('')}
             <textarea name="texto" required maxlength="1000" rows="2" aria-label="Nova mensagem" placeholder="Escreva uma resposta"></textarea>
             ${campoArquivos}

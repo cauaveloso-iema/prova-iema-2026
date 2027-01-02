@@ -35,7 +35,7 @@
         const visiveis = chamados.filter(c => (!filtro || c.status === filtro) && (!perfil || c.perfil === perfil) && (!origem || sistema(c) === origem) &&
             `${c.protocolo} ${c.nome} ${c.telefone} ${c.email || ''}`.toLowerCase().includes(busca));
         el('chLista').innerHTML = visiveis.map(c => `<button data-id="${c._id}" style="${caixa};display:block;width:100%;margin-bottom:8px;text-align:left;cursor:pointer;${c._id === selecionado ? 'border-color:#2563eb' : ''}">
-            <b>${c.naoLidoEquipe ? '🔴 ' : ''}${esc(c.nome)}</b> — ${STATUS[c.status]}<br>${selo(c)}<br><small>${c.protocolo} | ${esc(c.categoria)} | ${esc(c.perfil)}${c.prioridade === 'alta' ? ' | ⚠️ alta' : ''}<br>${data(c.updatedAt)}</small></button>`).join('') || 'Nenhum chamado encontrado.';
+            <b>${c.naoLidoEquipe ? '🔴 ' : ''}${esc(c.nome)}</b> — ${STATUS[c.status]}<br>${selo(c)}<br><small>${c.protocolo} | ${esc(c.categoria)}${c.tema ? ': ' + esc(c.tema) : ''} | ${esc(c.perfil)}${c.prioridade === 'alta' ? ' | ⚠️ alta' : ''}<br>${data(c.updatedAt)}</small></button>`).join('') || 'Nenhum chamado encontrado.';
     }
 
     const anexosDe = m => (m.anexos || []).map(a => new Date(a.expiraEm) < new Date()
@@ -54,7 +54,7 @@
         if (!c) return;
         el('chDetalhe').innerHTML = `<h3>${c.protocolo} — ${esc(c.nome)}</h3>
             <p style="margin:0 0 10px">${selo(c)}</p>
-            <dl style="display:grid;grid-template-columns:auto 1fr;gap:4px 14px">${[['Sistema', NOMES[sistema(c)]], ['Perfil', c.perfil], ['Assunto', c.categoria], ['Turma', c.turma], ['Curso', c.curso], ['Telefone', c.telefone], ['E-mail', c.email], ['Página', c.pagina], ['Aberto em', data(c.createdAt)]].filter(x => x[1]).map(([k, v]) => `<dt><b>${k}</b></dt><dd style="margin:0">${esc(v)}</dd>`).join('')}</dl>
+            <dl style="display:grid;grid-template-columns:auto 1fr;gap:4px 14px">${[['Sistema', NOMES[sistema(c)]], ['Perfil', c.perfil], ['Assunto', c.categoria], ['Tema', c.tema], ['Turma', c.turma], ['Curso', c.curso], ['Telefone', c.telefone], ['E-mail', c.email], ['Página', c.pagina], ['Aberto em', data(c.createdAt)]].filter(x => x[1]).map(([k, v]) => `<dt><b>${k}</b></dt><dd style="margin:0">${esc(v)}</dd>`).join('')}</dl>
             ${c.mensagens.map(m => `<div style="${caixa};margin-bottom:8px;white-space:pre-wrap;overflow-wrap:anywhere;${m.autor === 'equipe' ? 'background:#dbeafe;color:#0f172a' : ''}"><small>${esc(m.nome || (m.autor === 'equipe' ? 'Suporte' : ''))}, ${data(m.data)}</small><br>${esc(m.texto)}${anexosDe(m)}</div>`).join('')}
             <textarea id="chResposta" rows="3" maxlength="1000" placeholder="Resposta ao usuário" style="${caixa};width:100%;box-sizing:border-box"></textarea>
             <label style="display:block;margin:6px 0">Anexos (opcional, até 3 de 5 MB)<br><input id="chArquivos" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"></label>

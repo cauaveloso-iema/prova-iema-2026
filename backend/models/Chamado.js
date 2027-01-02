@@ -14,6 +14,7 @@ module.exports = mongoose.model('Chamado', new mongoose.Schema({
     turma: String,
     curso: String,
     categoria: { type: String, default: 'Outro' },
+    tema: String, // preenchido quando o assunto é "Outro"
     prioridade: { type: String, enum: ['baixa', 'normal', 'alta'], default: 'normal' },
     email: String,
     pagina: String,
