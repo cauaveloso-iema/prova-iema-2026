@@ -1734,7 +1734,7 @@ body.ev-body {
 
 
 /* ============================================================================
-   REFORMULAÇÃO VISUAL (2026-12)
+   REFORMULAÇÃO VISUAL (2027-12)
    ============================================================================ */
 /* Confirmações (toasts) */
 .ev-toast-container { position: fixed; top: 76px; right: 16px; z-index: 100000; display: grid; gap: 10px; width: min(360px, calc(100vw - 32px)); }

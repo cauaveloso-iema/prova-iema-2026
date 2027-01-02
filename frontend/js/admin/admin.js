@@ -786,6 +786,7 @@ class AdminPanel {
             protagonismo: 'Painel de Protagonismo',
             biblioteca: 'Painel de Biblioteca',
             'permissoes-especiais': 'Permissões Especiais',
+            'chamados': 'Chamados',
             'qrcode-management': 'Gerenciamento de QR Codes',
             'secretaria': 'Painel da Secretaria',
             'recepcao': 'Painel da Recepção',
@@ -866,6 +867,9 @@ class AdminPanel {
                 break;
             case 'biometrias-sistema':
                 await this.loadBiometria();
+                break;
+            case 'chamados':
+                await window.ChamadosAdmin.carregar();
                 break;
             case 'backups':
                 await this.loadBackups();

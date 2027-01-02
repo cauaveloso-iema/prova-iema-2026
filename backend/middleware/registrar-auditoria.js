@@ -8,7 +8,7 @@ const Auditoria = require('../models/Auditoria');
 const SENSIVEIS = [
     'psicologia', 'enfermaria', 'assistente-social', 'supervisao', 'aee',
     'acompanhamento', 'acompanhamento-compartilhado', 'atendimento-protagonismo',
-    'gestao-atendimento', 'gestao-geral', 'lgpd', 'admin/banco-dados/colecao', 'admin/auditoria'
+    'gestao-atendimento', 'gestao-geral', 'lgpd', 'admin/banco-dados/colecao', 'admin/auditoria', 'ajuda/admin'
 ];
 // Chamadas automáticas, que só fariam volume
 const IGNORAR = /\/(progresso|registrar-localizacao|validar-camera(-stream)?|lida|marcar-todas-lidas)$|^\/api\/(push|onesignal)\b/;
@@ -29,6 +29,7 @@ function moduloDe(caminho) {
 function limparRota(caminho) {
     return caminho.split('/').map(s => {
         if (/^[a-f0-9]{24}$/i.test(s)) return s;
+        if (/^EP-[A-Z0-9]{7}$/i.test(s)) return ':protocolo'; // o protocolo dá acesso ao chamado
         return (/\d{6,}|@|%40/.test(s) || s.length > 40) ? ':valor' : s;
     }).join('/').slice(0, 200);
 }

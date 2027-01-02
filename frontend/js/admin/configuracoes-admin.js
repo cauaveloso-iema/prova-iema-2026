@@ -1742,10 +1742,10 @@
                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 15px;">
                         <div>
                             <label style="font-weight: 600; display: block; margin-bottom: 5px;">Anos disponíveis no seletor</label>
-                            <input type="text" id="anoLetivo_anos" class="form-control" placeholder="2026, 2027"
+                            <input type="text" id="anoLetivo_anos" class="form-control" placeholder="2027, 2027"
                                    oninput="admin.atualizarOpcoesAnoLetivo()"
                                    style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #e5e7eb;">
-                            <small style="color: #6b7280;">Separe por vírgula. Ex.: <code>2026, 2027</code></small>
+                            <small style="color: #6b7280;">Separe por vírgula. Ex.: <code>2027, 2027</code></small>
                         </div>
                         <div>
                             <label style="font-weight: 600; display: block; margin-bottom: 5px;">Ano letivo vigente</label>

@@ -683,8 +683,8 @@ router.get('/dashboard', authenticateToken, verificarBiblioteca, async (req, res
     // ============================================
     // 🆕 CORREÇÃO PRINCIPAL: datas no fuso BRT
     // ============================================
-    const hojeBR = getDataHojeBR();                // "2026-11-04"
-    const inicioMesBR = getInicioMesBR();          // "2026-11-01"
+    const hojeBR = getDataHojeBR();                // "2027-11-04"
+    const inicioMesBR = getInicioMesBR();          // "2027-11-01"
     const inicioSemanaBR = getInicioSemanaBR();    // domingo da semana
 
     const inicioHojeDate = inicioDoDiaBrasil(hojeBR);

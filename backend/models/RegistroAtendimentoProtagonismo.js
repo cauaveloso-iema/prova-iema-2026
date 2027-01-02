@@ -2,7 +2,7 @@
 const mongoose = require('mongoose');
 
 const RegistroAtendimentoProtagonismoSchema = new mongoose.Schema({
-  // Código gerado automaticamente (ex: ATP-20261126-001)
+  // Código gerado automaticamente (ex: ATP-20271126-001)
   codigoProtocolo: { type: String, unique: true },
   
   // Quem registrou
@@ -16,7 +16,7 @@ const RegistroAtendimentoProtagonismoSchema = new mongoose.Schema({
   alunoTurma: { type: String, default: '' },
   alunoCurso: { type: String, default: '' },
 
-  // 🆕 ANO LETIVO (2026, 2027...). alunoTurma continua sendo a turma no momento do registro.
+  // 🆕 ANO LETIVO (2027, 2027...). alunoTurma continua sendo a turma no momento do registro.
   anoLetivo: { type: Number, index: true },
 
   // Detalhes do Atendimento

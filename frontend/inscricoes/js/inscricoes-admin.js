@@ -734,8 +734,8 @@ async function carregarConfig() {
         }
     } catch (err) {
         if (!isAdmin()) {
-            const ano = document.getElementById('hero-ano'); if (ano) ano.textContent = 'Ano letivo 2026';
-            const periodo = document.getElementById('hero-periodo'); if (periodo) periodo.textContent = '19/11/2026 a 19/01/2027';
+            const ano = document.getElementById('hero-ano'); if (ano) ano.textContent = 'Ano letivo 2027';
+            const periodo = document.getElementById('hero-periodo'); if (periodo) periodo.textContent = '19/11/2027 a 19/01/2027';
             const chip = document.getElementById('hero-status-chip');
             if (chip) { chip.className = 'adm-chip ok'; chip.innerHTML = '<i class="fas fa-circle-check"></i> Inscrições abertas'; }
             return;

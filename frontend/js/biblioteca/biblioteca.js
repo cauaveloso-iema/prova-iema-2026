@@ -2611,7 +2611,7 @@ function imprimirQRCode() {
       <h1>📚 Biblioteca Laura Rosa</h1>
       <p>Escaneie o QR Code para registrar sua visita</p>
       <img src="${qrUrl}">
-      <p>EducaPleno • 2026</p>
+      <p>EducaPleno • 2027</p>
     </div></body></html>`);
 }
 

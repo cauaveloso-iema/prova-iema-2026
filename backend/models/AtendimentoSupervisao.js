@@ -117,7 +117,7 @@ const AtendimentoSupervisaoSchema = new mongoose.Schema({
   alunoCurso: String,
   alunoFoto: String,
 
-  // 🆕 ANO LETIVO (2026, 2027...). alunoTurma continua sendo a turma no momento do registro.
+  // 🆕 ANO LETIVO (2027, 2027...). alunoTurma continua sendo a turma no momento do registro.
   anoLetivo: { type: Number, index: true },
   
   tipoTarefa: {

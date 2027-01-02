@@ -329,7 +329,7 @@
                         <div class="table-info"><span class="items-counter" id="itemsCounterBackup">0 backups</span></div>
                     </div>
                     <div class="bk-filtros" id="bkFiltros">
-                        <label class="busca">Buscar<input type="search" class="bk-input" id="bkBusca" placeholder="Nome do arquivo ou data (ex.: 20/12/2026)"></label>
+                        <label class="busca">Buscar<input type="search" class="bk-input" id="bkBusca" placeholder="Nome do arquivo ou data (ex.: 20/12/2027)"></label>
                         <label>Tipo<select class="bk-input" id="bkTipo">
                             <option value="">Todos</option>
                             <option value="manual">Manual</option>

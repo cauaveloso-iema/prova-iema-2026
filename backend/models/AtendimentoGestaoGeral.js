@@ -34,7 +34,7 @@ const atendimentoSchema = new mongoose.Schema({
   alunoCurso: { type: String, default: '' },
   alunoFoto: { type: String, default: '' },
 
-  // 🆕 ANO LETIVO (2026, 2027...). alunoTurma continua sendo a turma no momento do registro.
+  // 🆕 ANO LETIVO (2027, 2027...). alunoTurma continua sendo a turma no momento do registro.
   anoLetivo: { type: Number, index: true },
 
   // ============================================

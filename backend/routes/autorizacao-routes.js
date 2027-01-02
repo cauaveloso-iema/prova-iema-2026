@@ -22,7 +22,7 @@ function anoSomenteConsulta(req, res) {
     return false;
 }
 
-// 🆕 Conversão de turmas entre anos letivos (2026 => 101, 2027 => 201 quando o cadastro está em 2027)
+// 🆕 Conversão de turmas entre anos letivos (2027 => 101, 2027 => 201 quando o cadastro está em 2027)
 const turmaParaAno = (turma, req) => anoSvc.turmaParaAno(turma, req.anoLetivo, req.anoLetivoConfig);
 const turmaOrigemParaAno = (turma, req) => anoSvc.turmaOrigemParaAno(turma, req.anoLetivo, req.anoLetivoConfig);
 function exibirTurma(turma, req) {
@@ -431,8 +431,8 @@ router.get('/dashboard', authenticateToken, verificarGestaoGeral, async (req, re
         // ============================================
         // 🆕 CORREÇÃO PRINCIPAL: datas no fuso BRT
         // ============================================
-        const hojeBR = getDataHojeBR();               // "2026-11-04"
-        const inicioMesBR = getInicioMesBR();         // "2026-11-01"
+        const hojeBR = getDataHojeBR();               // "2027-11-04"
+        const inicioMesBR = getInicioMesBR();         // "2027-11-01"
         const inicioSemanaBR = getInicioSemanaBR();   // domingo da semana atual
         const trintaDiasAtrasBR = getDataNDiasAtrasBR(30);
 
@@ -517,7 +517,7 @@ router.get('/dashboard', authenticateToken, verificarGestaoGeral, async (req, re
         // ============ ÚLTIMOS 7 DIAS (🆕 BRT) ============
         const ultimos7Dias = [];
         for (let i = 6; i >= 0; i--) {
-            const diaStr = getDataNDiasAtrasBR(i);  // "2026-11-04", "2026-11-03", ...
+            const diaStr = getDataNDiasAtrasBR(i);  // "2027-11-04", "2027-11-03", ...
             const count = await Autorizacao.countDocuments({
                 tipo,
                 data: { 

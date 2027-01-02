@@ -3,12 +3,12 @@
 // Arquivo: services/ano-letivo-service.js
 //
 // A configuração fica na coleção Config, chave "sistema.anoLetivo":
-//   { habilitado, anoVigente, anos: [2026, 2027], anoBaseTurmas, serieMaxima }
+//   { habilitado, anoVigente, anos: [2027, 2027], anoBaseTurmas, serieMaxima }
 //
 // - habilitado = false  -> TUDO funciona como antes (sem filtro, sem seletor).
 // - habilitado = true   -> cada módulo filtra por ano letivo; o ano padrão é o anoVigente.
 // - anoBaseTurmas       -> ano a que User.turma (cadastro dos alunos) corresponde hoje.
-//                          Se o cadastro ainda está com as turmas de 2026, em 2027 o sistema
+//                          Se o cadastro ainda está com as turmas de 2027, em 2027 o sistema
 //                          mostra 101 como 201, 201 como 301. Depois que a escola realocar os
 //                          alunos no cadastro, o admin muda para 2027 e a conversão para.
 // ============================================================================
@@ -133,11 +133,11 @@ function comAno(filtro, ano, opts) {
   return { $and: [filtro, f] };
 }
 
-// ---------- Conversão de turmas entre anos (101 em 2026 => 201 em 2027) ----------
+// ---------- Conversão de turmas entre anos (101 em 2027 => 201 em 2027) ----------
 const REGEX_TURMA = /^(\d)(\d{2}.*)$/;
 
 // Turma do cadastro -> turma no ano escolhido (funciona para frente E para trás).
-//   anoBaseTurmas = 2027:  201 (cadastro) -> 2027: 201 | 2026: 101 | 2028: 301
+//   anoBaseTurmas = 2027:  201 (cadastro) -> 2027: 201 | 2027: 101 | 2028: 301
 // null = nesse ano o aluno não tinha turma (ainda não existia / já tinha concluído).
 function turmaParaAno(turma, ano, cfg) {
   if (!turma || turma === 'Não informada') return turma || null;
@@ -152,7 +152,7 @@ function turmaParaAno(turma, ano, cfg) {
 }
 
 // Turma escolhida no ano -> turma correspondente no cadastro (inverso do anterior).
-//   anoBaseTurmas = 2027:  2026: 101 => cadastro 201 | 2028: 301 => cadastro 201
+//   anoBaseTurmas = 2027:  2027: 101 => cadastro 201 | 2028: 301 => cadastro 201
 // null = não existe turma de origem no cadastro atual.
 function turmaOrigemParaAno(turma, ano, cfg) {
   if (!ano || !cfg) return turma;

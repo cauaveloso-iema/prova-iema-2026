@@ -103,7 +103,7 @@ async function listarTurmasDoAno(req) {
   const ano = req.anoLetivo;
   const doAno = await RegistroAtendimentoProtagonismo.distinct('alunoTurma', filtroAnoReq(req));
   // Turmas criadas no sistema (cadastro) convertidas para o ano escolhido, em QUALQUER ano:
-  // 2026 mostra as turmas antigas (101, 201...), 2027 as atuais (201, 301...). Quem ainda não existia vira null e sai.
+  // 2027 mostra as turmas antigas (101, 201...), 2027 as atuais (201, 301...). Quem ainda não existia vira null e sai.
   const turmasUsuarios = await User.distinct('turma', {
     role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] }
   });
@@ -235,7 +235,7 @@ router.get('/alunos-por-turma', authenticateToken, verificarProtagonismo, async 
     const query = { role: 'aluno', ativo: true };
 
     if (turma && String(turma).trim() !== '') {
-      // 🆕 a turma escolhida no ano corresponde a outra turma no cadastro (201 em 2027 = 101 em 2026)
+      // 🆕 a turma escolhida no ano corresponde a outra turma no cadastro (201 em 2027 = 101 em 2027)
       const turmaOrigem = turmaOrigemParaAno(String(turma).trim(), req);
       query.turma = turmaOrigem === null ? '__sem_turma_neste_ano__' : turmaOrigem;
     }
@@ -283,7 +283,7 @@ router.post('/registrar', authenticateToken, verificarProtagonismo, async (req, 
       return res.status(400).json({ success: false, error: 'Preencha os campos obrigatórios.' });
     }
 
-    // Gerar Código (Ex: ATP-20261126-001)
+    // Gerar Código (Ex: ATP-20271126-001)
     const dataStr = new Date(dataAtendimento).toISOString().slice(0, 10).replace(/-/g, '');
     const countHoje = await RegistroAtendimentoProtagonismo.countDocuments({
       dataAtendimento: {

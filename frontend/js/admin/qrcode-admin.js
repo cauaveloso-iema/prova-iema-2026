@@ -797,7 +797,7 @@
                                         </div>
                                         <div>
                                             <h2>EDUCAPLENO</h2>
-                                            <span>2026</span>
+                                            <span>2027</span>
                                         </div>
                                     </div>
                                     <div class="instituicao">

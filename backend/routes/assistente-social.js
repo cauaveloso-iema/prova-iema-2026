@@ -311,7 +311,7 @@ async function listarTurmasDoAno(req) {
   const ano = req.anoLetivo;
   const doAno = await AtendimentoAssistenteSocial.distinct('alunoTurma', filtroAnoReq(req));
   // Turmas criadas no sistema (cadastro) convertidas para o ano escolhido, em QUALQUER ano:
-  // 2026 mostra as turmas antigas (101, 201...), 2027 as atuais (201, 301...). Quem ainda não existia vira null e sai.
+  // 2027 mostra as turmas antigas (101, 201...), 2027 as atuais (201, 301...). Quem ainda não existia vira null e sai.
   const turmasUsuarios = await User.distinct('turma', {
     role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] }
   });
@@ -818,7 +818,7 @@ router.post('/remarcar', authenticateToken, verificarAssistenteSocial, async (re
     }
     
     // 🆕 Compara com a data de HOJE no fuso de Brasília (não UTC)
-    const hojeBR = getDataHojeBR(); // "2026-11-04"
+    const hojeBR = getDataHojeBR(); // "2027-11-04"
     if (dataRemarcacao < hojeBR) {
       return res.status(400).json({ success: false, error: 'A data deve ser hoje ou futura' });
     }
@@ -1106,8 +1106,8 @@ router.get('/dashboard', authenticateToken, verificarAssistenteSocial, async (re
     // 🆕 CORREÇÃO PRINCIPAL: usa data de HOJE no fuso BRT
     // (não mais hoje.toISOString() que retorna UTC)
     // ============================================
-    const hojeBR = refStr;               // "2026-11-04"
-    const inicioMesBR = getInicioMesBR(refStr);         // "2026-11-01"
+    const hojeBR = refStr;               // "2027-11-04"
+    const inicioMesBR = getInicioMesBR(refStr);         // "2027-11-01"
     const inicioSemanaBR = getInicioSemanaBR(refStr);   // domingo da semana atual
     const seteDiasAtrasBR = getDataNDiasAtrasBR(7, refStr);
     const trintaDiasAtrasBR = getDataNDiasAtrasBR(30, refStr);
@@ -1174,7 +1174,7 @@ router.get('/dashboard', authenticateToken, verificarAssistenteSocial, async (re
     // ============================================
     const ultimos7Dias = [];
     for (let i = 6; i >= 0; i--) {
-      const dataStr = getDataNDiasAtrasBR(i, refStr); // "2026-11-04", "2026-11-03", ...
+      const dataStr = getDataNDiasAtrasBR(i, refStr); // "2027-11-04", "2027-11-03", ...
       const count = await AtendimentoAssistenteSocial.countDocuments({ ...filtroAno,
         'entrada.dataHora': { 
           $gte: inicioDoDiaBrasil(dataStr), 

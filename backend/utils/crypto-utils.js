@@ -85,7 +85,7 @@ function isEncrypted(text) {
  */
 function hash(text) {
   if (!text || typeof text !== 'string') return text;
-  const salt = process.env.AUTH_HASH_SALT || 'educapleno-visitas-2026';
+  const salt = process.env.AUTH_HASH_SALT || 'educapleno-visitas-2027';
   return crypto.createHash('sha256').update(salt + text).digest('hex');
 }
 

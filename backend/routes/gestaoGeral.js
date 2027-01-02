@@ -68,7 +68,7 @@ async function listarTurmasDoAno(req) {
   const ano = req.anoLetivo;
   const doAno = await Atraso.distinct('alunoTurma', filtroAnoReq(req));
   // Turmas criadas no sistema (cadastro) convertidas para o ano escolhido, em QUALQUER ano:
-  // 2026 mostra as turmas antigas (101, 201...), 2027 as atuais (201, 301...). Quem ainda não existia vira null e sai.
+  // 2027 mostra as turmas antigas (101, 201...), 2027 as atuais (201, 301...). Quem ainda não existia vira null e sai.
   const turmasUsuarios = await User.distinct('turma', {
     role: 'aluno', ativo: true, turma: { $nin: [null, '', 'Não informada'] }
   });

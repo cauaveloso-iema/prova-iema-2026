@@ -180,7 +180,7 @@ function imprimirQRCode() {
                 </p>
                 
                 <div class="rodape">
-                    <i class="fas fa-graduation-cap"></i> EducaPleno • 2026
+                    <i class="fas fa-graduation-cap"></i> EducaPleno • 2027
                 </div>
             </div>
             

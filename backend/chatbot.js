@@ -1076,8 +1076,8 @@ const ENFERMARIA = {
     },
     'ano letivo': {
       titulo: '📅 Ano letivo',
-      descricao: 'Ao lado do seu perfil, no topo, fica o seletor de ano (ex.: 2026). Ele permite consultar os dados de anos anteriores.',
-      sinonimos: ['ano', 'trocar ano', 'ano anterior', 'seletor de ano', 'ano passado', '2026', '2027'],
+      descricao: 'Ao lado do seu perfil, no topo, fica o seletor de ano (ex.: 2027). Ele permite consultar os dados de anos anteriores.',
+      sinonimos: ['ano', 'trocar ano', 'ano anterior', 'seletor de ano', 'ano passado', '2027', '2027'],
       observacao: 'O seletor só aparece se o ano letivo estiver habilitado pelo administrador.'
     },
     'turno': {
@@ -1222,11 +1222,11 @@ function criarPerfilAtendimento({ setor, tipos, descricaoTipos, sigilo, extras =
     'ano letivo': {
       titulo: '📅 Ano letivo',
       descricao: 'Quando o administrador habilita o ano letivo, aparece um seletor de ano ao lado do seu perfil.',
-      sinonimos: ['ano', 'trocar ano', 'ano anterior', '2026', '2027', 'seletor de ano', 'ano passado'],
+      sinonimos: ['ano', 'trocar ano', 'ano anterior', '2027', '2027', 'seletor de ano', 'ano passado'],
       oQuePodeFazer: [
         '🔄 Trocar o ano para consultar os dados de anos anteriores (nada é apagado)',
         '📝 Os novos registros ficam no ano selecionado',
-        '🏫 A turma do aluno aparece conforme o ano (ex.: 101 em 2026 e 201 em 2027)'
+        '🏫 A turma do aluno aparece conforme o ano (ex.: 101 em 2027 e 201 em 2027)'
       ],
       observacao: 'O seletor só aparece se o ano letivo estiver habilitado em Configurações pelo administrador.'
     },
@@ -1350,7 +1350,7 @@ const PROTAGONISMO = {
         '3️⃣ Escolha a categoria',
         '4️⃣ Escreva o motivo principal, o encaminhamento realizado e observações',
         '5️⃣ Se houver, colete a assinatura do aluno ou responsável',
-        '6️⃣ Registre. O sistema gera um código de protocolo (ex.: ATP-20261126-001)'
+        '6️⃣ Registre. O sistema gera um código de protocolo (ex.: ATP-20271126-001)'
       ],
       tipos: ['📚 Pedagógico', '⚖️ Disciplinar', '🧭 Orientação', '🤗 Acolhimento', '📝 Outros (com descrição)']
     },
@@ -1375,7 +1375,7 @@ const PROTAGONISMO = {
     'ano letivo': {
       titulo: '📅 Ano letivo',
       descricao: 'Se o ano letivo estiver habilitado pelo administrador, o seletor de ano aparece ao lado do seu perfil e os atendimentos ficam separados por ano.',
-      sinonimos: ['ano', 'trocar ano', '2026', '2027', 'ano anterior']
+      sinonimos: ['ano', 'trocar ano', '2027', '2027', 'ano anterior']
     }
   }
 };
@@ -1421,7 +1421,7 @@ Object.assign(GESTAO_GERAL.funcionalidades, {
   'ano letivo': {
     titulo: '📅 Ano letivo',
     descricao: 'Se habilitado pelo administrador, o seletor de ano aparece ao lado do seu perfil. Os atendimentos e atrasos ficam separados por ano e nada é apagado.',
-    sinonimos: ['ano', 'trocar ano', '2026', '2027', 'ano anterior']
+    sinonimos: ['ano', 'trocar ano', '2027', '2027', 'ano anterior']
   }
 });
 

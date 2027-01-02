@@ -226,8 +226,8 @@ function _esconderControlesAdmin() {
         } catch (e) {
             console.warn('[InscriçõesGestao] período (usando fallback fixo):', e.message);
             periodo = {
-                anoLetivo: 2026,
-                dataAbertura: '2026-11-19',
+                anoLetivo: 2027,
+                dataAbertura: '2027-11-19',
                 dataFechamento: '2027-01-19',
                 abertas: true
             };

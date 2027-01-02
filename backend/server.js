@@ -1,5 +1,5 @@
 // ============================================================================
-// SERVIDOR EDUCAPLENO 2026
+// SERVIDOR EDUCAPLENO 2027
 // ============================================================================
 // Descrição: Backend principal do EducaPleno (rotas NÃO migradas)
 // Versão:    1.4 (PERFORMANCE: cache, throttle, autoIndex off, limites)
@@ -199,7 +199,7 @@ app.use(cookieParser());
 // CORS
 // ============================================================================
 const origensPermitidas = [
-  'https://prova-iema-2026.onrender.com',
+  'https://prova-iema-2027.onrender.com',
   'https://www.educapleno.com',
   'https://educapleno.com',
   'http://localhost:3000',
@@ -1344,6 +1344,7 @@ app.use('/api/setor-pedagogico', require('./routes/setor-pedagogico'));
 // ── Rotas de Cadastro, Auth, Face ID e WebAuthn ──
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/auth', require('./routes/face-id'));
+app.use('/api/ajuda', require('./routes/ajuda'));
 app.use('/api', require('./routes/webauthn'));
 
 // ── Rotas OMR (Correção de Cartão Resposta) ──
@@ -3165,7 +3166,7 @@ databaseConnectionPromise.then(() => {
     logger.info('='.repeat(50));
     logger.info(`🚀 EDUCAPLENO ONLINE - PRODUÇÃO`);
     logger.info(`📡 Servidor rodando na porta: ${PORT}`);
-    logger.info(`🌐 URL: https://prova-iema-2026.onrender.com`);
+    logger.info(`🌐 URL: https://prova-iema-2027.onrender.com`);
     logger.info(`💻 Local: http://localhost:3000/login.html`);
     logger.info(`🗄️  Banco: ${mongoose.connection.readyState === 1 ? '✅ Conectado' : '❌ Desconectado'}`);
     logger.info(`🔐 Autenticação: ${process.env.JWT_SECRET ? '✅ Configurada' : '⚠️  Configurar JWT_SECRET'}`);

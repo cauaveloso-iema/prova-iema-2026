@@ -134,9 +134,9 @@ const AtendimentoPsicologiaSchema = new mongoose.Schema({
   alunoCurso: String,
   alunoFoto: String,
 
-  // 🆕 ANO LETIVO (2026, 2027...). Separa os dados por ano sem apagar nada.
+  // 🆕 ANO LETIVO (2027, 2027...). Separa os dados por ano sem apagar nada.
   // alunoTurma continua sendo o "retrato" da turma no momento do registro:
-  // quem era 101 em 2026 permanece 101 nos registros de 2026.
+  // quem era 101 em 2027 permanece 101 nos registros de 2027.
   anoLetivo: { type: Number, index: true },
   
   tipoTarefa: {

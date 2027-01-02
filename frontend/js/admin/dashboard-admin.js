@@ -282,7 +282,7 @@
                                         <h3>Novos Usuários por Mês</h3>
                                     </div>
                                     <select class="dash-chart-filter" id="filtroAnoUsuarios">
-                                        <option value="2026">2026</option>
+                                        <option value="2027">2027</option>
                                         <option value="2025">2025</option>
                                     </select>
                                 </div>
